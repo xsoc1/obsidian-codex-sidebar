@@ -2,6 +2,8 @@
 
 ## Current scope
 
+- 2026-12-01 beta.28 delivery: Windows daily plugin installed and the public prerelease verified from immutable source `427be847af079b597e598a79f72a9d930d2074af`. The installed selection preview starts folded and expands on click. Saved session state and attachment behavior are unchanged. [Release receipt](docs/releases/2.0.0-beta.28.md).
+
 - 2026-12-01: User requested a collapsed default for the sidebar's captured note-selection preview. beta.28 leaves the summary visible and folds each new selection; refreshing the same selection respects its manual fold state. Attachment semantics and the separate context popover are unchanged. [Release record](docs/releases/2.0.0-beta.28.md).
 
 - 2026-11-24 beta.27 delivery: Windows daily plugin installed and GitHub prerelease verified from immutable source `5620687539eb904bd5404207c384eb3f3ef0abee`. The original reported answer now shows the graph and integer dimension slider, with raw JSON closed by default and no new model request. Regression and native evidence: [release receipt](docs/releases/2.0.0-beta.27.md).
