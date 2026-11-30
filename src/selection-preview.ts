@@ -37,7 +37,7 @@ export class SelectionPreview
 		const Identity = JSON.stringify([Snapshot.Path, Snapshot.Mapping, Snapshot.SelectedText, Snapshot.Text, Snapshot.Explanation, Snapshot.SelectedTruncated, Snapshot.ContextTruncated]);
 		if(Identity !== this.Identity)
 		{
-			this.Element.open = true; this.Source.open = false; this.Preview.setText(Snapshot.SelectedText); this.Raw.setText(Snapshot.Text); this.Identity = Identity;
+			this.Element.open = false; this.Source.open = false; this.Preview.setText(Snapshot.SelectedText); this.Raw.setText(Snapshot.Text); this.Identity = Identity;
 		}
 		this.Source.hidden = !Snapshot.Text || Snapshot.Mapping === "源文本" && !!Snapshot.Selection;
 		const Completeness = context_completeness(Snapshot);

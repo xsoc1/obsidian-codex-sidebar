@@ -22,16 +22,19 @@ class Element
 }
 const Source: ContextSnapshot = { Path: "original.md", Mode: "阅读", Kind: "选区", Mapping: "源块", Text: "$$\n\\alpha+\\beta=1\n$$", SelectedText: "α+β=1", LineStart: 2, LineEnd: 4, Heading: "", CapturedAt: "original-time", Truncated: true };
 
-test("selection card stays outside collapsed controls, preserves raw formulas and does not reopen on composer refresh", () =>
+test("new selections start folded and refreshes preserve manual folds and source formulas", () =>
 {
 	const Root = new Element(); let Cleared = 0;
 	const Card = new SelectionPreview(Root as any, () => Cleared++); Card.update(Source, true);
-	const Details = Root.children[0]; assert.equal(Details.hidden, false); assert.equal(Details.open, true);
+	const Details = Root.children[0]; assert.equal(Details.hidden, false); assert.equal(Details.open, false);
 	assert.equal(Details.children[2].textContent, "α+β=1");
 	assert.equal(Details.children[3].children[1].textContent, Source.Text);
 	assert.match(Details.children[1].textContent, /源块.*将附带.*已截断.*original-time/);
-	Details.open = false; Card.update(structuredClone(Source), false); assert.equal(Details.open, false); assert.match(Details.children[1].textContent, /未附带/);
-	Card.update({ ...Source, SelectedText: "新的选区" }, true); assert.equal(Details.open, true);
+	Details.open = true; Card.update(structuredClone(Source), false); assert.equal(Details.open, true); assert.match(Details.children[1].textContent, /未附带/);
+	Details.open = false; Card.update(structuredClone(Source), true); assert.equal(Details.open, false);
+	Details.open = true; Details.children[3].open = true;
+	Card.update({ ...Source, SelectedText: "新的选区" }, true); assert.equal(Details.open, false); assert.equal(Details.children[3].open, false);
+	assert.equal(Details.children[2].textContent, "新的选区");
 	Details.children[4].Listeners.get("click")!(); assert.equal(Cleared, 1);
 	Card.update(null, true); assert.equal(Details.hidden, true);
 	Card.update({ ...Source, Kind: "当前位置" }, true); assert.equal(Details.hidden, true);

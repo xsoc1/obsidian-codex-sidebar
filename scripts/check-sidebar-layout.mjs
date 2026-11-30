@@ -183,9 +183,11 @@ try
 			compose.open=false;Layout.reveal_sidebar_panel({Details:compose});input.focus();
 			const preserved=input.value==='中文草稿, 不因折叠丢失'&&input.selectionStart===2&&document.activeElement===input;
 			const sample={Path:'Original.md',Kind:'选区',Mapping:'源块',SelectedText:'x+y=1',Text:'$$ x+y=1 $$',CapturedAt:'original-time',Truncated:true};selectionCard.update(sample,true);
-			const card=root.querySelector('.codex-note-selection');const selectionVisible=card.checkVisibility()&&card.open&&!context_open()&&card.parentElement===root;
+			const card=root.querySelector('.codex-note-selection'),summary=card.querySelector('summary'),preview=card.querySelector('pre');
+			const selectionVisible=summary.checkVisibility()&&!preview.checkVisibility()&&!card.open&&!context_open()&&card.parentElement===root;
 			const rawPreserved=card.querySelectorAll('pre')[1].textContent.includes('$$');
-			const before=card.open;card.open=false;selectionCard.update(sample,true);const foldPreserved=!card.open;card.open=before;
+			summary.click();selectionCard.update({...sample},true);const staysOpen=card.open&&preview.checkVisibility();
+			summary.click();selectionCard.update({...sample},true);const foldPreserved=staysOpen&&!card.open&&!preview.checkVisibility();
 			nav.open=true;nav.open=false;options.open=true;options.open=false;
 			return {surface:'desktop',theme:'${Theme}',width:${Width},height:${Height},defaults,preserved,selectionVisible,rawPreserved,foldPreserved,messageHeight:root.querySelector('.codex-messages').clientHeight,overflow:root.scrollWidth>root.clientWidth,hover:root.querySelectorAll('[title],[aria-label]').length};
 		})()`, returnByValue: true });

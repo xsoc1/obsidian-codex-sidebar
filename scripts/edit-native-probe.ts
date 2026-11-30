@@ -33,7 +33,7 @@ export default class EditProbe extends Plugin
 			const Capture = new ContextCapture(this.app), Source = await Capture.capture("选区", View);
 			check(Source?.Selection?.From === From, "Native selection offsets missing");
 			const Selection = new SelectionPreview(Root, () => {}); Selection.update(Source, true);
-			check(!Selection.Element.hidden && Selection.Element.open && Selection.Element.querySelector("pre")?.textContent === Paragraph, "Native selected source did not display");
+			check(!Selection.Element.hidden && !Selection.Element.open && Selection.Element.querySelector("pre")?.textContent === Paragraph, "Native selected source should start folded");
 			Selection.update({ ...Source, Mapping: "源块", SelectedText: "渲染后的矩阵", Truncated: true }, false);
 			check(Selection.Element.textContent?.includes(Paragraph) && Selection.Element.textContent.includes("未附带") && Selection.Element.textContent.includes("已截断"), "Reading formula/raw selection lost");
 			for(const Name of ["codex-navigation", "codex-options", "codex-send-tools"])
