@@ -16,10 +16,14 @@ function automatic_y(Spec: PlotSpec): { min: number; max: number }
 	return { min: Math.max(-1e6, Min - Pad), max: Math.min(1e6, Max + Pad) };
 }
 
-export function render_plot(Parent: HTMLElement, Spec: PlotSpec, Values: Record<string, number> | undefined, Changed: (Values: Record<string, number>) => void, Active: () => boolean = () => true): { values: () => Record<string, number>; dispose: () => void }
+type Parameters = Record<string, number>;
+interface Comparison { initial?: Parameters; changed?: (Pinned: Parameters | undefined) => void; }
+
+export function render_plot(Parent: HTMLElement, Spec: PlotSpec, Values: Parameters | undefined, Changed: (Values: Parameters) => void, Active: () => boolean = () => true, Comparison: Comparison = {})
 {
 	const Plot = validate_plot(Spec), Defaults = plot_values(Plot), Doc = Parent.ownerDocument, Instance = ++PlotSequence;
 	let Current = plot_values(Plot, Values), Disposed = false;
+	let Pinned = Comparison.initial && Plot.parameters.length ? plot_values(Plot, Comparison.initial) : undefined;
 	const Root = Doc.createElement("section"); Root.className = "codex-plot";
 	function html<K extends keyof HTMLElementTagNameMap>(Tag: K, Class: string, Text?: string, Into: HTMLElement = Root): HTMLElementTagNameMap[K]
 	{
@@ -42,6 +46,8 @@ export function render_plot(Parent: HTMLElement, Spec: PlotSpec, Values: Record<
 	Root.appendChild(Chart);
 	svg("title", {}, Chart).textContent = Plot.title + ": y = " + Plot.expression;
 	const Description = svg("desc", {}, Chart), Y = Plot.y ?? automatic_y(Plot);
+	Description.id = `codex-plot-description-${Instance}`; Chart.setAttribute("aria-describedby", Description.id);
+	Chart.id = `codex-plot-chart-${Instance}`;
 	const Left = 50, Top = 18, Width = 280, Height = 174;
 	for(let Index = 0; Index <= 4; Index++)
 	{
@@ -59,6 +65,8 @@ export function render_plot(Parent: HTMLElement, Spec: PlotSpec, Values: Record<
 	svg("text", { x: "12", y: "14", fill: Axis, "font-size": "14" }, Chart).textContent = "y";
 	const Viewport = svg("svg", { x: String(Left), y: String(Top), width: String(Width), height: String(Height), viewBox: `0 0 ${Width} ${Height}`, overflow: "hidden" }, Chart);
 	const Path = svg("path", { class: "codex-plot-path", fill: "none", stroke: "var(--interactive-accent, #6b63d9)", "stroke-width": "2", "vector-effect": "non-scaling-stroke" }, Viewport);
+	const Legend = html("div", "legend"), LiveLabel = html("div", "expression", undefined, Legend), FixedLabel = html("div", "expression", undefined, Legend);
+	let Reference: SVGPathElement | undefined, LiveNote = "", FixedNote = "";
 	const Controls = html("div", "controls"), Inputs: HTMLInputElement[] = [], Outputs: HTMLOutputElement[] = [];
 	const Listeners: { element: HTMLElement; event: string; handler: () => void }[] = [];
 	function listen(Element: HTMLElement, Event: string, Handler: () => void): void
@@ -84,6 +92,17 @@ export function render_plot(Parent: HTMLElement, Spec: PlotSpec, Values: Record<
 		});
 	}
 	const Reset = html("button", "reset", "重置参数"); Reset.type = "button";
+	const Pin = Plot.parameters.length ? html("button", "pin", "固定作对照") : undefined;
+	if(Pin)
+	{
+		Pin.type = "button"; Pin.setAttribute("aria-controls", Chart.id);
+		listen(Pin, "click", () =>
+		{
+			if(Disposed || !Active()) { return; }
+			Pinned = Pinned ? undefined : { ...Current }; update_pin(); describe();
+			Comparison.changed?.(Pinned && { ...Pinned });
+		});
+	}
 	const Status = html("p", "status"); Status.setAttribute("role", "status");
 	if(Plot.caption) { html("p", "caption", Plot.caption); }
 	listen(Reset, "click", () =>
@@ -91,9 +110,9 @@ export function render_plot(Parent: HTMLElement, Spec: PlotSpec, Values: Record<
 		if(Disposed || !Active() || Reset.disabled) { return; }
 		Current = { ...Defaults }; update(); Changed({ ...Current });
 	});
-	function update(): void
+	function draw(Curve: SVGPathElement, Values: Parameters): string
 	{
-		const Points = sample_plot(Plot, Current);
+		const Points = sample_plot(Plot, Values);
 		let Data = "", Drawing = false, Missing = 0, Clipped = false;
 		for(let Index = 0; Index < Points.length; Index++)
 		{
@@ -103,18 +122,52 @@ export function render_plot(Parent: HTMLElement, Spec: PlotSpec, Values: Record<
 			const PX = Width * Index / (Points.length - 1), PY = Height * Math.max(-1e6, Math.min(1e6, 1 - (Value - Y.min) / (Y.max - Y.min)));
 			Data += `${Drawing ? "L" : "M"}${PX.toFixed(2)},${PY.toFixed(2)} `; Drawing = true;
 		}
-		Path.setAttribute("d", Data.trim());
+		Curve.setAttribute("d", Data.trim());
+		return (Missing === Points.length ? (Curve === Path ? "当前" : "对照") + "采样均无定义或非有限。" : Missing ? `${Missing} 个采样断点。` : "") + (Clipped ? "部分曲线超出纵轴范围。" : "");
+	}
+	function update_pin(): void
+	{
+		Legend.hidden = !Pinned;
+		if(!Pin) { return; }
+		Pin.textContent = Pinned ? "取消对照" : "固定作对照";
+		if(Pinned)
+		{
+			// Draw dashes above the live stroke so both styles remain visible where curves coincide.
+			Reference = svg("path", { class: "codex-plot-reference", fill: "none", stroke: "var(--text-normal, #444)", "stroke-dasharray": "6 4", "stroke-width": "2", "vector-effect": "non-scaling-stroke" }, Viewport);
+			FixedNote = draw(Reference, Pinned);
+		}
+		else { Reference?.remove(); Reference = undefined; }
+	}
+	function describe(): void
+	{
+		const parameters = (V: Parameters) => Plot.parameters.map(P => `${P.name} = ${V[P.name]}`).join(", ");
+		const Bounds = `x: ${display(Plot.x.min)} … ${display(Plot.x.max)}; y: ${display(Y.min)} … ${display(Y.max)}。`;
+		if(Pinned)
+		{
+			LiveLabel.textContent = `当前（实线）：${parameters(Current)}${LiveNote ? "。" + LiveNote : ""}`;
+			FixedLabel.textContent = `对照（虚线）：${parameters(Pinned)}${FixedNote ? "。" + FixedNote : ""}`;
+			Status.textContent = Bounds;
+			Description.textContent = [Bounds, LiveLabel.textContent, FixedLabel.textContent].join(" ");
+		}
+		else
+		{
+			LiveLabel.textContent = FixedLabel.textContent = "";
+			Status.textContent = Bounds + LiveNote;
+			Description.textContent = [Status.textContent, parameters(Current)].join(" ").trim();
+		}
+	}
+	function update(): void
+	{
+		LiveNote = draw(Path, Current);
 		for(let Index = 0; Index < Plot.parameters.length; Index++)
 		{
 			const P = Plot.parameters[Index], Value = String(Current[P.name]);
 			Inputs[Index].value = Value; Inputs[Index].setAttribute("aria-valuetext", Value); Outputs[Index].value = Value; Outputs[Index].textContent = Value;
 		}
 		Reset.disabled = Plot.parameters.every(P => Current[P.name] === Defaults[P.name]);
-		const Parameters = Plot.parameters.map(P => `${P.name} = ${Current[P.name]}`).join(", ");
-		Status.textContent = `x: ${display(Plot.x.min)} … ${display(Plot.x.max)}; y: ${display(Y.min)} … ${display(Y.max)}。${Missing === Points.length ? "当前采样均无定义或非有限。" : Missing ? `${Missing} 个采样断点。` : ""}${Clipped ? "部分曲线超出纵轴范围。" : ""}`;
-		Description.textContent = `${Status.textContent}${Parameters ? " 参数: " + Parameters : ""}`;
+		describe();
 	}
-	update(); Parent.appendChild(Root);
+	update_pin(); update(); Parent.appendChild(Root);
 	return {
 		values: () => ({ ...Current }),
 		dispose: () =>

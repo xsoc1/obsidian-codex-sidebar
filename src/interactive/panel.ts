@@ -6,6 +6,8 @@ import { plot_values } from "./plot";
 import { render_plot } from "./plot-view";
 import { render_symbol_detail, symbol_reading } from "./symbol-view";
 import { render_relation, render_walkthrough, structures_reading } from "./structures-view";
+import { mount_proof_basis } from "./proof-basis-view";
+import { proof_blocks } from "./proof-basis";
 
 export interface InteractivePanelOptions
 {
@@ -45,13 +47,37 @@ export async function render_interactive(Parent: HTMLElement, Body: HTMLElement,
 		try { Store?.save(State); Status.textContent = Store ? "交互状态已保存在本设备" : StorageError + "; 本次调整暂不保存"; }
 		catch(E) { Status.textContent = E instanceof Error ? E.message : "交互状态未保存"; }
 	};
+	const Pins = new Map<string, Record<string, number>>();
+	let Copy: HTMLButtonElement | undefined;
+	const copy_label = () => Pins.size ? "复制阅读版（含对照参数）" : Spec.relations?.length || Spec.walkthroughs?.length ? "复制阅读版与当前选择" : "复制阅读版与当前参数";
+	const plot_parameters = (Id: string, Delimiter = "") =>
+	{
+		const wrap = (V: Record<string, number>) => Delimiter + JSON.stringify(V) + Delimiter;
+		const Pinned = Pins.get(Id);
+		return "当前参数: " + wrap(State.Values[Id]) + (Pinned ? "; 对照参数: " + wrap(Pinned) : "");
+	};
 	for(const P of Spec.plots)
 	{
 		const Root = element(Panel, "div", "codex-interactive-plot");
-		const Plot = render_plot(Root, P, State.Values[P.id], Values => { if(Active()) { State.Values[P.id] = Values; Save(); } }, Active);
+		let PinStore = P.parameters.length ? Store?.plot_pin(P.id) : undefined, PinError = "";
+		try { const Initial = PinStore?.load(); if(Initial) { Pins.set(P.id, Initial); } }
+		catch { PinStore = undefined; PinError = "对照参数无法读取，本次对照暂不保存。"; }
+		const Plot = render_plot(Root, P, State.Values[P.id], Values => { if(Active()) { State.Values[P.id] = Values; Save(); } }, Active, {
+			initial: Pins.get(P.id),
+			changed: Pinned =>
+			{
+				if(!Active()) { return; }
+				if(Pinned) { Pins.set(P.id, Pinned); } else { Pins.delete(P.id); }
+				Ask.textContent = Pinned ? "带两组参数追问" : "带当前参数追问";
+				if(Copy) { Copy.textContent = copy_label(); }
+				try { if(PinStore) { PinStore.save(Pinned); PinStatus.textContent = ""; } }
+				catch(E) { PinStatus.textContent = "对照未保存：" + (E instanceof Error ? E.message : String(E)); }
+			}
+		});
 		Disposers.push(Plot.dispose);
-		const Ask = element(Root, "button", "codex-interactive-followup", "带当前参数追问"); Ask.type = "button";
-		Ask.addEventListener("click", () => { if(Active()) { Options.Followup(`请结合图“${P.title}”继续解释. 函数 y=${P.expression}; 当前参数: ${JSON.stringify(Plot.values())}. 请连接完整说明与这些参数的作用.`, P.expression); } });
+		const Ask = element(Root, "button", "codex-interactive-followup", Pins.has(P.id) ? "带两组参数追问" : "带当前参数追问"); Ask.type = "button";
+		Ask.addEventListener("click", () => { if(Active()) { Options.Followup(`请结合图“${P.title}”继续解释. 函数 y=${P.expression}; ${plot_parameters(P.id)}. 请连接完整说明与这些参数的作用.`, P.expression); } });
+		const PinStatus = element(Root, "div", "codex-interactive-status", PinError); PinStatus.setAttribute("role", "status");
 	}
 	if(Spec.symbols.length)
 	{
@@ -105,15 +131,21 @@ export async function render_interactive(Parent: HTMLElement, Body: HTMLElement,
 	for(const Group of [...(Spec.relations ?? []), ...(Spec.walkthroughs ?? [])])
 	{
 		if(!Active()) { break; }
-		const ViewOptions = { ...Options, Active, Status: (Message: string) => { if(Active()) { Status.textContent = Message; } }, Changed: (Id: string) => { if(Active()) { State.Views = { ...State.Views, [Group.id]: Id }; Save(); } } };
+		let ShowBasis: ((Id: string) => void) | undefined;
+		if("basis" in Group && Group.basis?.length && Output.From !== undefined && Output.To !== undefined)
+		{
+			const Basis = await mount_proof_basis(Body, Panel, Group, proof_blocks(Text, Output.From, Output.To), { ...Options, Active });
+			Disposers.push(Basis.dispose); ShowBasis = Basis.show;
+		}
+		const ViewOptions = { ...Options, Active, ShowBasis, Status: (Message: string) => { if(Active()) { Status.textContent = Message; } }, Changed: (Id: string) => { if(Active()) { State.Views = { ...State.Views, [Group.id]: Id }; Save(); } } };
 		const View = await ("nodes" in Group ? render_relation(Panel, Group, State.Views?.[Group.id], ViewOptions) : render_walkthrough(Panel, Group, State.Views?.[Group.id], ViewOptions));
 		Disposers.push(View.dispose);
 	}
-	const Copy = element(Panel, "button", "codex-interactive-copy", Spec.relations?.length || Spec.walkthroughs?.length ? "复制阅读版与当前选择" : "复制阅读版与当前参数"); Copy.type = "button";
+	Copy = element(Panel, "button", "codex-interactive-copy", copy_label()); Copy.type = "button";
 	Copy.addEventListener("click", () =>
 	{
 		if(!Active()) { return; }
-		const Reading = [interactive_markdown(Text, Output), ...Spec.plots.map(P => `### ${P.title}\n\n函数: \`${P.expression}\`; 当前参数: \`${JSON.stringify(State.Values[P.id])}\`.\n\n${P.caption ?? ""}`), ...(State.Symbol ? ["当前符号: " + Spec.symbols.find(S => S.id === State.Symbol)!.symbol] : []), ...Spec.symbols.map(S => `### ${S.symbol}\n\n${symbol_reading(S, Options)}`), ...structures_reading(Spec.relations ?? [], Spec.walkthroughs ?? [], State, Options)].join("\n\n");
+		const Reading = [interactive_markdown(Text, Output), ...Spec.plots.map(P => `### ${P.title}\n\n函数: \`${P.expression}\`; ${plot_parameters(P.id, "`")}.\n\n${P.caption ?? ""}`), ...(State.Symbol ? ["当前符号: " + Spec.symbols.find(S => S.id === State.Symbol)!.symbol] : []), ...Spec.symbols.map(S => `### ${S.symbol}\n\n${symbol_reading(S, Options)}`), ...structures_reading(Spec.relations ?? [], Spec.walkthroughs ?? [], State, Options)].join("\n\n");
 		void Options.Copy(Reading).then(() => { if(Active()) { Status.textContent = "已复制普通 Markdown 阅读版"; } }).catch(E => { if(Active()) { Status.textContent = String(E); } });
 	});
 	const Raw = element(Panel, "details", "codex-interactive-raw"); element(Raw, "summary", "", "交互数据"); element(Raw, "pre", "", Output.Raw);

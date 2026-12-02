@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { plot_values, sample_plot, validate_plot, type PlotSpec } from "../src/interactive/plot";
 import { render_plot } from "../src/interactive/plot-view";
+import { render_interactive } from "../src/interactive/panel";
+import { interactive_output } from "../src/interactive/protocol";
+import { InteractiveStateStore } from "../src/interactive/state";
 
 function heat(): PlotSpec
 {
@@ -143,6 +146,7 @@ class Element
 	id = "";
 	htmlFor = "";
 	disabled = false;
+	hidden = false;
 	Attributes = new Map<string, string>();
 	Listeners = new Map<string, Set<() => void>>();
 	classList = { add: (Name: string) => { this.className += (this.className ? " " : "") + Name; } };
@@ -150,12 +154,15 @@ class Element
 	constructor(readonly Tag: string = "div") {}
 	setAttribute(Key: string, Value: string): void { this.Attributes.set(Key, Value); if(Key === "class") { this.className = Value; } }
 	appendChild(Child: Element): Element { this.children.push(Child); Child.parentElement = this; return Child; }
+	append(Child: Element): void { this.appendChild(Child); }
+	querySelectorAll(Selector: string): Element[] { assert.equal(Selector, "pre code"); return []; }
 	addEventListener(Name: string, Listener: () => void): void { if(!this.Listeners.has(Name)) { this.Listeners.set(Name, new Set()); } this.Listeners.get(Name)!.add(Listener); }
 	removeEventListener(Name: string, Listener: () => void): void { this.Listeners.get(Name)?.delete(Listener); }
 	fire(Name: string): void { for(const Listener of this.Listeners.get(Name) ?? []) { Listener(); } }
 	remove(): void { if(this.parentElement) { this.parentElement.children = this.parentElement.children.filter(Child => Child !== this); this.parentElement = null; } }
 	all(): Element[] { return [this, ...this.children.flatMap(Child => Child.all())]; }
 	all_text(): string { return this.textContent + this.children.map(Child => Child.all_text()).join("\n"); }
+	by_class(Name: string): Element { const E = this.all().find(N => N.className === Name); assert.ok(E, Name); return E; }
 }
 
 test("DOM sliders update existing SVG/labels, emit copied parameter state, reset and dispose without side effects", () =>
@@ -220,4 +227,127 @@ test("automatic axes stay fixed during decay and multiple cards have distinct ac
 	const Second = render_plot(Parent as unknown as HTMLElement, Spec, { t: 1 }, () => {});
 	const Ids = Parent.all().filter(E => E.Tag === "input").map(E => E.id); assert.equal(new Set(Ids).size, 2);
 	First.dispose(); assert.deepEqual(Second.values(), { t: 1 }); assert.equal(Parent.children.length, 1); Second.dispose();
+});
+
+function power(): PlotSpec
+{
+	return { ...formula("x^n", 0, 1), id: "power", title: "幂函数", y: {min: 0, max: 1}, parameters: [{ name: "n", label: "指数 n", min: 1, max: 8, step: 1, value: 2 }] };
+}
+
+test("pin x^2, move to x^8 on the same axes; reset keeps the reference and unpin permits a new one", () =>
+{
+	const Root = new Element(), Pins: unknown[] = [];
+	let Active = true;
+	const View = render_plot(Root as unknown as HTMLElement, power(), undefined, () => {}, () => Active, { changed: V => { Pins.push(V && { ...V }); if(V) { V.n = 1; } } });
+	const Pin = Root.by_class("codex-plot-pin"), Legend = Root.by_class("codex-plot-legend"), Chart = Root.by_class("codex-plot-svg");
+	const Input = Root.by_class("codex-plot-slider"), Live = Root.by_class("codex-plot-path"), Reset = Root.by_class("codex-plot-reset");
+	const Axes = Chart.all().filter(E => E.Tag === "text").map(E => E.textContent);
+	const set = (N: number) => { Input.value = String(N); Input.fire("input"); };
+	assert.equal(Pin.Tag, "button"); assert.equal(Pin.type, "button"); assert.equal(Pin.Attributes.get("aria-controls"), Chart.id);
+	assert.ok(Legend.hidden); assert.equal(Pin.textContent, "固定作对照");
+	Pin.fire("click"); const Ref = Root.by_class("codex-plot-reference"), Original = Ref.Attributes.get("d")!;
+	assert.equal(Ref.parentElement, Live.parentElement); assert.equal(Original, Live.Attributes.get("d")); assert.ok(Ref.Attributes.get("stroke-dasharray")); assert.equal(Pin.textContent, "取消对照");
+	assert.ok(!Legend.hidden); set(8);
+	assert.match(Original, /L140\.00,130\.50 /); assert.match(Live.Attributes.get("d")!, /L140\.00,173\.32 /);
+	for(const Path of [Live, Ref]) { assert.match(Path.Attributes.get("d")!, /L280\.00,0\.00$/); }
+	assert.equal(Ref.Attributes.get("d"), Original); assert.deepEqual(Chart.all().filter(E => E.Tag === "text").map(E => E.textContent), Axes);
+	assert.match(Legend.all_text(), /当前（实线）：n = 8/); assert.match(Legend.all_text(), /对照（虚线）：n = 2/);
+	const Desc = Chart.all().find(E => E.Tag === "desc")!; assert.equal(Chart.Attributes.get("aria-describedby"), Desc.id); assert.match(Desc.textContent, /实线.*8.*虚线.*2/);
+	Reset.fire("click"); assert.equal(Ref.Attributes.get("d"), Live.Attributes.get("d")); assert.deepEqual(Pins, [{n: 2}]);
+	Active = false; Pin.fire("click"); assert.ok(Ref.parentElement); Active = true;
+	Pin.fire("click"); assert.ok(Legend.hidden); assert.equal(Ref.parentElement, null);
+	set(6); Pin.fire("click"); Reset.fire("click");
+	assert.match(Legend.all_text(), /当前（实线）：n = 2/); assert.match(Legend.all_text(), /对照（虚线）：n = 6/);
+	View.dispose(); Pin.fire("click"); assert.deepEqual(Pins, [{n: 2}, undefined, {n: 6}]);
+});
+
+test("each curve reports its own gaps and clipping, including an entirely undefined curve", () =>
+{
+	const Root = new Element(), Spec = power();
+	Spec.expression = "1/(x-n/4)"; Spec.y = { min: -2, max: 2 };
+	render_plot(Root as unknown as HTMLElement, Spec, {n: 8}, () => {}, undefined, { initial: {n: 2} });
+	const [Live, Ref] = Root.by_class("codex-plot-legend").children;
+	assert.doesNotMatch(Live.textContent, /断点|超出/); assert.match(Ref.textContent, /1 个采样断点.*超出/);
+	assert.equal(Root.by_class("codex-plot-reference").Attributes.get("d")!.match(/M/g)?.length, 2);
+	const Other = new Element(); Spec.expression = "sqrt(x-n+2)";
+	render_plot(Other as unknown as HTMLElement, Spec, {n: 8}, () => {}, undefined, { initial: {n: 2} });
+	assert.match(Other.by_class("codex-plot-legend").children[0].textContent, /均无定义/);
+	assert.doesNotMatch(Other.by_class("codex-plot-legend").children[1].textContent, /均无定义/);
+	const Static = new Element(); render_plot(Static as unknown as HTMLElement, formula("x"), undefined, () => {});
+	assert.ok(!Static.all().some(E => E.className === "codex-plot-pin"));
+});
+
+function storage()
+{
+	const Data = new Map<string, string>();
+	return { Data, getItem: (K: string) => Data.get(K) ?? null, setItem: (K: string, V: string) => { Data.set(K, V); } };
+}
+
+test("plot pins survive remount; only explicit copy/draft actions include both parameter sets for that plot", async () =>
+{
+	const Root = new Element(), Body = new Element(), S = storage(), Questions: string[][] = [], Copies: string[] = [];
+	const Spec = { schemaVersion: 1, plots: [power(), heat()], symbols: [] };
+	const Text = "完整解答。\n\n```codex-ui\n" + JSON.stringify(Spec) + "\n```", Output = interactive_output(Text, true);
+	const mount = () => render_interactive(Root as unknown as HTMLElement, Body as unknown as HTMLElement, Text, Output, {
+		Scope: "device", SessionId: "session", MessageId: "answer", Storage: S, Contexts: [], Sources: [],
+		Active: () => true, Markdown: async () => {}, OpenSource: async () => "", Copy: async T => { Copies.push(T); }, Followup: (Q, Selection) => Questions.push([Q, Selection])
+	});
+	let dispose = await mount();
+	const graph = () => Root.all().filter(E => E.className === "codex-interactive-plot");
+	graph()[0].by_class("codex-plot-pin").fire("click");
+	const Input = graph()[0].by_class("codex-plot-slider"); Input.value = "8"; Input.fire("input");
+	dispose(); dispose = await mount(); const [A, B] = graph();
+	assert.equal(Questions.length + Copies.length, 0);
+	assert.match(A.by_class("codex-plot-legend").all_text(), /实线.*8\s+对照（虚线）：n = 2/);
+	assert.ok(B.by_class("codex-plot-legend").hidden);
+	const Ask = A.by_class("codex-interactive-followup"); assert.equal(Ask.textContent, "带两组参数追问");
+	assert.match(Root.by_class("codex-interactive-copy").textContent, /含对照参数/);
+	Ask.fire("click"); assert.match(Questions[0][0], /当前参数: {"n":8}; 对照参数: {"n":2}/); assert.equal(Questions[0][1], "x^n");
+	B.by_class("codex-interactive-followup").fire("click"); assert.doesNotMatch(Questions[1][0], /对照/);
+	Root.by_class("codex-interactive-copy").fire("click"); assert.match(Copies[0], /完整解答。/); assert.match(Copies[0], /当前参数: `{"n":8}`; 对照参数: `{"n":2}`/); assert.doesNotMatch(Copies[0], /codex-ui/);
+	A.by_class("codex-plot-pin").fire("click"); dispose(); dispose = await mount(); assert.ok(graph()[0].by_class("codex-plot-legend").hidden);
+	assert.equal(Root.by_class("codex-interactive-copy").textContent, "复制阅读版与当前参数");
+	graph()[0].by_class("codex-interactive-followup").fire("click"); Root.by_class("codex-interactive-copy").fire("click");
+	assert.doesNotMatch(Questions[2][0] + Copies[1], /对照参数/); dispose();
+});
+
+test("v1 sliders remain readable and writable independently of pins; pin conflicts and corruption do not overwrite records", () =>
+{
+	const S = storage(), Spec = {schemaVersion: 1 as const, plots: [power()], symbols: []};
+	const store = (D = "d", Session = "s", Message = "m", V = Spec) => new InteractiveStateStore(S, D, Session, Message, V);
+	const A = store(), Legacy = JSON.stringify({schemaVersion: 1, Spec: JSON.stringify(Spec), Revision: 4, Values: {power: {n: 8}}, Symbol: ""});
+	S.setItem(A.Key, Legacy); const State = A.load(), Pin = A.plot_pin("power"), Stale = store().plot_pin("power");
+	assert.equal(State.Values.power.n, 8); assert.equal(Pin.load(), undefined); assert.equal(Stale.load(), undefined);
+	Pin.save({n: 2}); assert.equal(S.getItem(A.Key), Legacy); assert.throws(() => Stale.save({n: 6}), /重新打开/);
+	State.Values.power.n = 5; A.save(State); assert.deepEqual(Object.keys(JSON.parse(S.getItem(A.Key)!)).sort(), Object.keys(JSON.parse(Legacy)).sort());
+	assert.deepEqual(store().plot_pin("power").load(), {n: 2});
+	for(const Other of [store("other"), store("d","other"), store("d","s","other"), store("d","s","m",{...Spec, plots: [{...power(), expression: "n*x"}]})]) { assert.equal(Other.plot_pin("power").load(), undefined); }
+	const PinKey = [...S.Data.keys()].find(K => K !== A.Key)!;
+	assert.equal(S.getItem(PinKey), '{"n":2}');
+	for(const Values of [{}, {n: 2.5}, {n: 99}, {n: 3, stray: 0}, ["bad"]])
+	{
+		const Bad = JSON.stringify(Values); S.setItem(PinKey, Bad);
+		const Reader = store().plot_pin("power"); assert.throws(() => Reader.load()); assert.throws(() => Reader.save(undefined));
+		assert.equal(S.getItem(PinKey), Bad); assert.equal(store().load().Values.power.n, 5);
+	}
+});
+
+test("a failed pin write leaves the comparison usable and never prevents legacy slider saves", async () =>
+{
+	const Root = new Element(), S = storage(), Spec = power();
+	Spec.parameters.push({ name: "a", label: "振幅", min: 0, max: 4, step: 1, value: 3 }); Spec.expression = "a*x^n";
+	const Text = "```codex-ui\n" + JSON.stringify({schemaVersion: 1, plots: [Spec], symbols: []}) + "\n```";
+	let RefusePin = true;
+	const dispose = await render_interactive(Root as unknown as HTMLElement, new Element() as unknown as HTMLElement, Text, interactive_output(Text, true), {
+		Scope: "device", SessionId: "session", MessageId: "answer", Contexts: [], Sources: [], Active: () => true,
+		Storage: { ...S, setItem: (K, V) => { if(RefusePin && K.includes(":pin:")) { throw Error("quota"); } S.setItem(K, V); } },
+		Markdown: async () => {}, OpenSource: async () => "", Copy: async () => {}, Followup: () => {}
+	});
+	const Pin = Root.by_class("codex-plot-pin"), Input = Root.by_class("codex-plot-slider");
+	Pin.fire("click"); assert.match(Root.all_text(), /对照未保存：quota/); assert.equal(S.Data.size, 0);
+	Input.value = "8"; Input.fire("input");
+	assert.match(Root.by_class("codex-plot-legend").all_text(), /对照（虚线）：n = 2, a = 3/);
+	assert.match(Root.all_text(), /对照未保存：quota/); assert.deepEqual(JSON.parse([...S.Data.values()][0]).Values.power, {n: 8, a: 3});
+	RefusePin = false; Pin.fire("click"); assert.doesNotMatch(Root.all_text(), /quota/);
+	dispose();
 });

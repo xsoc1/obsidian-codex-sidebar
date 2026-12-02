@@ -4,8 +4,9 @@ import type { SymbolSpec } from "./symbols";
 import { validate_relation, validate_walkthrough, type RelationSpec, type WalkthroughSpec } from "./structures";
 import { render_symbol_detail, symbol_reading, ui_element as element } from "./symbol-view";
 import { ExplanationActions, explanation_question } from "../explanation-actions";
+import { proof_source } from "./proof-basis";
 
-type ViewOptions = InteractivePanelOptions & { Status: (Text: string) => void; Changed: (Id: string) => void };
+type ViewOptions = InteractivePanelOptions & { Status: (Text: string) => void; Changed: (Id: string) => void; ShowBasis?: (Id: string) => void };
 interface StructureView { dispose: () => void; }
 
 /** Both structures share one selection machine; each instance has its own async ticket. */
@@ -50,6 +51,11 @@ async function render_structure(Parent: HTMLElement, Spec: RelationSpec | Walkth
 			await render_symbol_detail(Content, S, { ...Options, Active: CurrentSelection });
 			if(!CurrentSelection()) { return; }
 			const Actions = element(Content, "div", "codex-structure-actions"); Actions.setAttribute("role", "group"); Actions.setAttribute("aria-label", Relation ? "解释当前节点" : "解释当前步骤");
+			if(!Relation && Spec.basis?.some(B => B.step === Id) && Options.ShowBasis)
+			{
+				const B = element(Actions, "button", "codex-proof-action", "查看这一步的依据"); B.type = "button";
+				B.addEventListener("click", () => { if(CurrentSelection()) { Options.ShowBasis?.(Id); } });
+			}
 			for(const Action of ExplanationActions)
 			{
 				const Button = element(Actions, "button", "codex-structure-action", Action.Label); Button.type = "button"; Button.setAttribute("data-action", Action.Id);
@@ -162,6 +168,15 @@ export function structures_reading(Relations: readonly RelationSpec[], Walkthrou
 	const Entry = (S: SymbolSpec, Index: number) => `#### ${Index + 1}. ${S.symbol}\n\n${symbol_reading(S, Options)}`;
 	return [
 		...Relations.map(R => `### ${R.title}\n\n当前节点: ${R.nodes.find(S => S.id === State.Views?.[R.id])?.symbol ?? R.nodes[0].symbol}\n\n方向关系:\n\n${R.edges.map(E => `- ${R.nodes.find(S => S.id === E.from)!.symbol} → ${R.nodes.find(S => S.id === E.to)!.symbol}: ${E.label}`).join("\n") || "无边"}\n\n${R.nodes.map(Entry).join("\n\n")}`),
-		...Walkthroughs.map(W => `### ${W.title}\n\n当前步骤: ${W.steps.findIndex(S => S.id === State.Views?.[W.id]) + 1 || 1} / ${W.steps.length} · ${W.steps.find(S => S.id === State.Views?.[W.id])?.symbol ?? W.steps[0].symbol}\n\n${W.steps.map(Entry).join("\n\n")}`)
+		...Walkthroughs.map(W => `### ${W.title}\n\n当前步骤: ${W.steps.findIndex(S => S.id === State.Views?.[W.id]) + 1 || 1} / ${W.steps.length} · ${W.steps.find(S => S.id === State.Views?.[W.id])?.symbol ?? W.steps[0].symbol}\n\n${W.steps.map((S, I) =>
+		{
+			const B = W.basis?.find(V => V.step === S.id);
+			return Entry(S, I) + (B ? "\n\n本步依据:\n" + B.needs.map(N =>
+			{
+				const Ref = N.sourceQuote && proof_source(N.sourceQuote, Options.Contexts.length === 1 ? Options.Contexts[0] : null, Options.Sources);
+				const Q = Ref ? N.sourceQuote : N.earlierQuote, Label = Ref ? "本题引句" : Q ? "引用的前文" : "未提供可定位的本题依据";
+				return "- " + N.condition + " · " + Label + (Q ? "\n\n" + Q.split("\n").map(L => "    " + L).join("\n") + "\n" : "");
+			}).join("\n") : "");
+		}).join("\n\n")}`)
 	];
 }

@@ -42,4 +42,32 @@ export class InteractiveStateStore
 		if(this.Storage.getItem(this.Key) !== Raw) { throw Error("交互状态保存未确认, 当前图仍可使用"); }
 		this.Expected = Raw;
 	}
+
+	/** Pinning is a separate user action. Keep slider writes readable by v1 clients. */
+	plot_pin(Id: string)
+	{
+		const Plot = this.Spec.plots.find(P => P.id === Id);
+		if(!Plot?.parameters.length) { throw Error("此图没有可对照的参数"); }
+		const Key = this.Key + ":pin:" + Id;
+		let Expected: string | null | undefined;
+		return {
+			load: (): Record<string, number> | undefined =>
+			{
+				const Raw = this.Storage.getItem(Key);
+				if(Raw === null) { Expected = null; return undefined; }
+				const Saved = JSON.parse(Raw);
+				const Values = Saved === null ? undefined : plot_values(Plot, Saved);
+				if(Values && Plot.parameters.some(P => Saved[P.name] !== Values[P.name])) { throw Error("对照参数不完整或不在滑块刻度上，原记录保留"); }
+				Expected = Raw; return Values;
+			},
+			save: (Values: Record<string, number> | undefined): void =>
+			{
+				if(Expected === undefined || this.Storage.getItem(Key) !== Expected) { throw Error("请重新打开会话核对本设备记录"); }
+				const Raw = JSON.stringify(Values ? plot_values(Plot, Values) : null);
+				this.Storage.setItem(Key, Raw);
+				if(this.Storage.getItem(Key) !== Raw) { throw Error("对照参数保存未确认"); }
+				Expected = Raw;
+			}
+		};
+	}
 }

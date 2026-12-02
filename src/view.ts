@@ -3,6 +3,7 @@ import type { SidebarOwner } from "./view-owner";
 import type { AnswerQuote, ContextSnapshot } from "./prompt";
 import { answer_quote, answer_status, bind_answer_blocks, quote_blocks } from "./quote";
 import { followup_summary } from "./followup";
+import { attach_followup_comparison } from "./followup-comparison-modal";
 import { ExplanationActionBar, explanation_draft, type ExplanationAction } from "./explanation-actions";
 import type { ChatMessage } from "./history";
 import { sidebar_panel, reveal_sidebar_panel, type SidebarPanel } from "./sidebar-layout";
@@ -266,7 +267,7 @@ export class CodexView extends ItemView
 		const RangeValue = SelectionValue?.rangeCount ? SelectionValue.getRangeAt(0) : null;
 		const NodeValue = RangeValue?.commonAncestorContainer;
 		const ElementValue = NodeValue?.nodeType === 1 ? NodeValue as Element : NodeValue?.parentElement;
-		const Body = ElementValue?.closest<HTMLElement>(".codex-assistant .codex-message-body");
+		const Body = ElementValue?.closest("details.codex-proof-basis") ? null : ElementValue?.closest<HTMLElement>(".codex-assistant .codex-message-body");
 		const Card = Body?.closest<HTMLElement>(".codex-message");
 		const Message = this.Owner.Session.Messages.find(Value => Value.Id === Card?.dataset.messageId && Value.Role === "assistant");
 		const Previous = Message?.TurnId ? this.Owner.Session.Messages.find(M => M.Role === "user" && M.TurnId === Message.TurnId)?.Quote : null;
@@ -1104,6 +1105,7 @@ export class CodexView extends ItemView
 				if(Related)
 				{
 					const Chain = Card.createEl("details", { cls: "codex-followup-chain" }); Chain.createEl("summary", { text: "追问关联" });
+					if(Related.ParentId) { attach_followup_comparison(Chain, this.app, RenderComponent, Message, this.Owner, Source?.Path ?? source_path(Messages, Message), () => this.Opened && RenderScope === this.draft_scope() && RenderSessionId === this.Owner.Session.Id); }
 					const Label = (Id: string) => { const M = this.Owner.Session.Messages.find(M => M.Id === Id); return M ? " · " + message_label(M) : ""; };
 					if(Related.RootId !== Message.Id) { this.button(Chain, "原始说明" + Label(Related.RootId), () => Navigate(Related.RootId)); }
 					if(Related.ParentId && Related.ParentId !== Related.RootId) { this.button(Chain, "上次引用的回答" + Label(Related.ParentId), () => Navigate(Related.ParentId!)); }

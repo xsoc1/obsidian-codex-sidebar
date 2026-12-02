@@ -2,6 +2,10 @@
 
 ## Current scope
 
+- 2026-12-02: User adopted the three reading actions in the [assessment](docs/research/intelligent-ui-reading-actions.md). beta.29 adds step/condition navigation restricted to frozen problem evidence, a read-only comparison against the quoted parent, and a single device-local reference curve. Keep the answer and bridge contracts; [reader and schema guide](docs/interactive-answers.md), [verification and delivery](docs/releases/2.0.0-beta.29.md).
+
+- 2026-12-02 research: User requested further Intelligent UI ideas after beta.28. [Reading-action assessment](docs/research/intelligent-ui-reading-actions.md) distinguishes existing steps, source popovers and follow-up links from three proposals: navigating between a proof step and its local hypotheses (preferred), comparing integrated replies with their actual quoted parent, and pinning a parameter curve. Synthetic sampling and a text-comparison probe checked the reuse limits. No implementation or release decision.
+
 - 2026-12-01 beta.28 delivery: Windows daily plugin installed and the public prerelease verified from immutable source `427be847af079b597e598a79f72a9d930d2074af`. The installed selection preview starts folded and expands on click. Saved session state and attachment behavior are unchanged. [Release receipt](docs/releases/2.0.0-beta.28.md).
 
 - 2026-12-01: User requested a collapsed default for the sidebar's captured note-selection preview. beta.28 leaves the summary visible and folds each new selection; refreshing the same selection respects its manual fold state. Attachment semantics and the separate context popover are unchanged. [Release record](docs/releases/2.0.0-beta.28.md).

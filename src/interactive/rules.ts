@@ -13,7 +13,7 @@ export const InteractiveDecisionRules = `交互选择规则 (automatic-v1):
 - 内部完成上述判断, 不输出评分表、分类结果或冗长选择过程. 正文先完整解释, 图旁只交代实际观察目标/必要范围.
 选择示例 (依据语义而非关键词匹配): 解释 e^(-t)sin(x) 的时间衰减可用参数图; 反复混淆 V、V* 和 f* 的空间/方向可用符号卡; 检查一步求导通常直接文字; 解释逐点与一致收敛可用 x^n 的整数 n 示例并交代区间/端点条件; 抽象定理没有合适具体函数时不强行画图.`;
 
-export const InteractiveRules = `可选交互答案 (codex-ui v1):
+export const V028InteractiveRules = `可选交互答案 (codex-ui v1):
 - 完整的 Markdown 正文、定义、条件和主要证明必须先给出. 交互按以下规则按需附加, 不把证明改成填空或依赖点击才能阅读. 用户明确要求交互时, 在输出契约和实际能力允许的范围内满足.
 ${InteractiveDecisionRules}
 - 在正文末尾至多附一个顶层代码块, 语言标为 codex-ui, 内容为严格 JSON: {"schemaVersion":1,"plots":[],"symbols":[],"relations":[],"walkthroughs":[]}. relations/walkthroughs 是可选字段, 无其他字段. 最多2幅参数图、12个符号、2组关系图、2组推导步骤, 合计24000字符. 顶层组件id为全局不重复的字母开头短标识; 一组内节点/步骤id不重复.
@@ -22,3 +22,7 @@ ${InteractiveDecisionRules}
 - relations 每项字段: id,title,nodes,edges. nodes 最多8项, 每项与 symbols 的字段相同; symbol 是节点短名称. edges 最多12项, 每项仅 {from,to,label}, from/to 必须是本组存在的节点id, label 是短关系说明. 不给坐标、HTML、JS、样式、路径或执行动作. 例 {"id":"dual","title":"映射与对偶方向","nodes":[{"id":"v","symbol":"$V$","meaning":"原映射的定义域"},{"id":"w","symbol":"$W$","meaning":"原映射的值域"}],"edges":[{"from":"v","to":"w","label":"$T$"}]}.
 - walkthroughs 每项字段: id,title,steps. steps 最多10项, 每项与 symbols 的字段相同; symbol 是短步骤标题, meaning 是该步实际推导, conditions 是本步实际使用的条件, quote 沿用逐字来源规则. 各步按顺序完整说明, 不用空白、答案锁或“学生自行完成”替代主要证明. 不把模型的步骤状态当作学习掌握度.
 - 控件仅作本地交互. 滑块和符号点击不提交新请求、不写笔记. 如用户明确要求用某参数继续解释, 使用用户本轮提供的参数状态和原始来源; 不因焦点变化换材料. 数值图示不当成证明; 解析成功不保证数学正确.`;
+
+export const InteractiveRules = V028InteractiveRules + `
+- 下述 needs.condition 始终写定理正面要求的性质, 不写“题面未给出某条件”作为需要满足的性质. 只在某原句实际支持该正面性质时才填引句; “没说端点性质”等缺失声明不能用作闭区间连续的 sourceQuote 或 earlierQuote. 缺少支持时只有 condition, 在正文另说清缺口.
+- 当读者要查“这一步凭什么”或某个条件用在哪里时, 优先让 walkthroughs 的对应组带可选 basis: [{step,at,needs:[{condition,sourceQuote? 或 earlierQuote?}]}]. step 是本组实际步骤 id; at 是完整回答正文中唯一出现的推导原句, 不是步骤标题的改写. 每步最多6项. condition 用简短自然语言写清实际所需条件; sourceQuote 逐字摘自本题捕获的选段/当前块, 不能借邻题、背景材料、同名函数或其他会话. 依据来自本回答的前一步时改用 earlierQuote, 摘在 at 之前的独立段落中唯一的原句. 两种引句都没有时只写 condition, 并在正文说明本题未给出什么. 不推断不存在的假设, 不把定位到字句当成数学验证. 例: {"step":"mvt","at":"由中值定理得到所需等式。","needs":[{"condition":"闭区间上连续","sourceQuote":"设函数在闭区间上连续。"},{"condition":"开区间内可微"}]}. 普通单步问题不需要为此拆成许多步.`;

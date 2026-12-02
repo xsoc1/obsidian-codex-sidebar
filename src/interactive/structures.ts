@@ -1,9 +1,10 @@
 import { validate_symbol, type SymbolSpec } from "./symbols";
 import { data_list, data_record } from "./validation";
+import { validate_basis, type ProofBasis } from "./proof-basis";
 
 export interface RelationEdge { from: string; to: string; label: string; }
 export interface RelationSpec { id: string; title: string; nodes: SymbolSpec[]; edges: RelationEdge[]; }
-export interface WalkthroughSpec { id: string; title: string; steps: SymbolSpec[]; }
+export interface WalkthroughSpec { id: string; title: string; steps: SymbolSpec[]; basis?: ProofBasis[]; }
 
 function heading(Value: Record<string, unknown>): { id: string; title: string }
 {
@@ -33,6 +34,6 @@ export function validate_relation(Value: unknown): RelationSpec
 
 export function validate_walkthrough(Value: unknown): WalkthroughSpec
 {
-	const V = data_record(Value, ["id", "title", "steps"]);
-	return { ...heading(V), steps: entries(V.steps, 10) };
+	const V = data_record(Value, ["id", "title", "steps", "basis"], ["id", "title", "steps"]), steps = entries(V.steps, 10);
+	return { ...heading(V), steps, ...(Object.hasOwn(V, "basis") ? { basis: validate_basis(V.basis, steps) } : {}) };
 }

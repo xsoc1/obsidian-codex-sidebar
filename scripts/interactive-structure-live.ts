@@ -12,6 +12,7 @@ import { answer_quote } from "../src/quote";
 import { explanation_draft } from "../src/explanation-actions";
 import { source_reference } from "../src/sources";
 import { locate_symbol } from "../src/interactive/symbols";
+import { proof_blocks, proof_source, unique_proof_block } from "../src/interactive/proof-basis";
 import { ProductVersion } from "../src/version";
 
 async function main()
@@ -50,6 +51,21 @@ async function main()
 			let Timer: ReturnType<typeof setTimeout>;
 			const Result = Done.get(Turn.turn.id) ?? await new Promise<any>((R, Reject) => { Waiting.set(Turn.turn.id, R); Timer = setTimeout(() => Reject(Error("Timed out; reconcile the original turn, never auto-resubmit")), 180000); }).finally(() => { clearTimeout(Timer); Waiting.delete(Turn.turn.id); });
 			const Text = Answers.get(Turn.turn.id) ?? ""; writeFileSync(join(Directory, Name + "-answer.md"), Text); assert.equal(Result.status, "completed"); return Text;
+		}
+		if(process.env.CODEX_BASIS_LIVE === "1")
+		{
+			const Metric = process.env.CODEX_BASIS_CASE === "contraction";
+			const Selected = Metric ? "乙题：非空度量空间上的自映射满足压缩估计，压缩常数为二分之一。" : "乙题：函数在开区间内可微。没有给出端点的性质。";
+			const Other = Metric ? "甲题：这里的非空度量空间是完备的。" : "甲题：函数在闭区间上连续，在开区间内可微。";
+			writeFileSync(join(Workspace, "original.md"), Other + "\n\n" + Selected);
+			const C: ContextSnapshot = { ...Context, Text: Selected, SelectedText: Selected, Kind: "选区", Mapping: "源文本", Heading: "乙题", LineStart: 2, LineEnd: 2, Selection: { From: Other.length + 2, To: Other.length + 2 + Selected.length }, Explanation: { Text: Other + "\n\n" + Selected, From: 0, To: Other.length + 2 + Selected.length, LineStart: 0, LineEnd: 2, Truncated: false, Closed: true, Blocks: [], Missing: [] } };
+			const Question = Metric ? "只看乙题，迭代列是基本列后能否直接推出空间内有极限和不动点？沿这两步区分用到的条件，给我能逐项查原句的推导和一个短反例。" : "只讨论选中的乙题。在区间 [0,1] 想用中值定理，哪项条件有、哪项缺？请写一个简短反例，并让我能点到每项依据。";
+			const Text = await run("basis", build_prompt(Question, C));
+			const O = interactive_output(Text, true); assert.equal(O.Status, "ready", O.Error); const Blocks = proof_blocks(Text, O.From!, O.To!), Needs = O.Spec!.walkthroughs?.flatMap(W => W.basis ?? []) ?? [];
+			const Linked = Needs.filter(B => unique_proof_block(Blocks, B.at)), N = Linked.flatMap(B => B.needs);
+			assert.ok(N.some(V => V.sourceQuote && proof_source(V.sourceQuote, C, source_reference(C))), "No linked literal for a given condition");
+			assert.ok(N.some(V => !V.sourceQuote && !V.earlierQuote && (Metric ? /完备/ : /连续/).test(V.condition)), "Missing condition not distinguished");
+			console.log(JSON.stringify({ tier: "actual isolated proof answer", model: Model.model, linkedSteps: Linked.length, skillVersion: SkillVersion })); return;
 		}
 		const First = await run("structures", build_prompt("我总把原映射与对偶映射的方向混淆. 请沿核验路线给出完整说明, 附一个可点对象的关系图, 再附一组逐步对照线性的推导步骤. 节点/步骤有对应原文时逐字引用. 正文先给完整证明, 不写笔记.", Context));
 		const Parsed = interactive_output(First, true); assert.equal(Parsed.Status, "ready", Parsed.Error);

@@ -742,3 +742,13 @@
 }
 
 .is-mobile .codex-structure :is(button.codex-structure-action, button.codex-walkthrough-next, button.codex-walkthrough-previous) { min-height: 40px; }
+
+.codex-proof-basis { margin: .25em 0 .65em; padding-inline-start: .65em; border-inline-start: 2px solid var(--background-modifier-border); }
+.codex-proof-basis > summary { width: fit-content; padding: .25em 0; cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small); }
+.codex-proof-basis[open] > summary { color: var(--text-normal); }
+.codex-proof-need { margin-block: .65em; }
+.codex-proof-condition > p, .codex-proof-quote > p { margin: .2em 0; }
+.codex-proof-basis blockquote.codex-proof-quote { font-size: .94em; margin: .3em 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.codex-proof-muted { color: var(--text-muted); font-size: var(--font-ui-small); }
+.codex-proof-action { margin: .18em .3em .18em 0; }
+.codex-message-body details.codex-proof-basis { -webkit-user-select: none; user-select: none; }
