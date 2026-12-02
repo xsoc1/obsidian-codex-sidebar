@@ -2,6 +2,8 @@
 
 ## Current scope
 
+- 2026-12-02 beta.29 delivery: installed in the Windows daily vault and published from immutable tag/source `82f3d36b9796b3766958ccd47f8291dd5a499016`. Native proof-to-source/focus return, mathematical gap and lazy typesetting passed; two other reading actions ran in Chromium. Native state/hidden local connection survived reload. [Release evidence](docs/releases/2.0.0-beta.29.md) distinguishes successful real inference from one unrecoverable timed-out fixture; iPad device not tested.
+
 - 2026-12-02: User adopted the three reading actions in the [assessment](docs/research/intelligent-ui-reading-actions.md). beta.29 adds step/condition navigation restricted to frozen problem evidence, a read-only comparison against the quoted parent, and a single device-local reference curve. Keep the answer and bridge contracts; [reader and schema guide](docs/interactive-answers.md), [verification and delivery](docs/releases/2.0.0-beta.29.md).
 
 - 2026-12-02 research: User requested further Intelligent UI ideas after beta.28. [Reading-action assessment](docs/research/intelligent-ui-reading-actions.md) distinguishes existing steps, source popovers and follow-up links from three proposals: navigating between a proof step and its local hypotheses (preferred), comparing integrated replies with their actual quoted parent, and pinning a parameter curve. Synthetic sampling and a text-comparison probe checked the reuse limits. No implementation or release decision.
