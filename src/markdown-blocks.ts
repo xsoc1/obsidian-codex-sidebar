@@ -51,10 +51,15 @@ function table_line(Line: string): boolean { return /^\s*\|.*\|\s*$/.test(Line) 
 function table_start(Lines: string[], Index: number): boolean { return table_line(Lines[Index]) || Lines[Index].includes("|") && /^\s*\|?\s*:?-{3,}/.test(Lines[Index + 1] ?? ""); }
 function separator(Line: string): boolean { return /^\s{0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/.test(Line); }
 
-export function markdown_blocks(Source: string): MarkdownBlock[]
+function line_table(Source: string)
 {
 	const Lines = Source.split("\n"), Offsets = [0];
 	for(let I = 0; I < Lines.length; I++) { Offsets.push(Offsets[I] + Lines[I].length + (I + 1 < Lines.length ? 1 : 0)); }
+	return { Lines, Offsets };
+}
+
+function parse_blocks(Source: string, { Lines, Offsets }: ReturnType<typeof line_table>): MarkdownBlock[]
+{
 	const Blocks: MarkdownBlock[] = [];
 	for(let I = 0; I < Lines.length;)
 	{
@@ -113,6 +118,33 @@ export function markdown_blocks(Source: string): MarkdownBlock[]
 	return Blocks;
 }
 
+export function markdown_blocks(Source: string): MarkdownBlock[]
+{
+	return parse_blocks(Source, line_table(Source));
+}
+
+/** Index only one immutable revision; the final offset is an end sentinel. */
+export function index_markdown(Source: string)
+{
+	const Table = line_table(Source), { Lines, Offsets } = Table, Blocks = parse_blocks(Source, Table);
+	const Headings = Blocks.filter(Block => Block.Kind === "heading").map(Block =>
+	{
+		const Match = Block.Text.match(/^\s*(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/)!;
+		return { heading: Match[2], level: Match[1].length, position: { start: { line: Block.LineStart } } };
+	});
+	const line_at = (Offset: number) =>
+	{
+		let Low = 0, High = Lines.length;
+		while(Low + 1 < High) { const Mid = Math.floor((Low + High) / 2); if(Offsets[Mid] <= Offset) { Low = Mid; } else { High = Mid; } }
+		return Low;
+	};
+	return { Source, Lines, Offsets, Blocks, Headings, line_at, excerpt(Start: number, End: number)
+	{
+		const First = Math.max(0, Start), Last = Math.min(End, Lines.length - 1);
+		return First > Last ? "" : Source.slice(Offsets[First], Offsets[Last] + Lines[Last].length);
+	} };
+}
+
 export interface ContextWindow
 {
 	Text: string;
@@ -126,10 +158,11 @@ export interface ContextWindow
 	Missing: { From: number; To: number }[];
 }
 
-export function context_window(Source: string, From: number, To: number, Budget = 24000): ContextWindow
+export function context_window(Input: string | ReturnType<typeof index_markdown>, From: number, To: number, Budget = 24000): ContextWindow
 {
+	const Source = typeof Input === "string" ? Input : Input.Source;
 	if(!Number.isSafeInteger(From) || !Number.isSafeInteger(To) || From < 0 || To < From || To > Source.length || Budget < 1) { throw new Error("上下文位置或预算无效"); }
-	const Blocks = markdown_blocks(Source), Selected = Blocks.filter(B => B.To >= From && B.From <= To);
+	const Blocks = typeof Input === "string" ? markdown_blocks(Source) : Input.Blocks, Selected = Blocks.filter(B => B.To >= From && B.From <= To);
 	const Focus = Selected.length ? Selected : Blocks.filter(B => B.From <= From).slice(-1);
 	let A = Focus[0]?.From ?? From, B = Focus.at(-1)?.To ?? To;
 	let NeededA = A; const NeededB = B;
@@ -151,5 +184,5 @@ export function context_window(Source: string, From: number, To: number, Budget 
 	const Included = Blocks.filter(Block => Block.To > A && Block.From < B), Missing: { From: number; To: number }[] = [];
 	if(A > NeededA) { Missing.push({ From: NeededA, To: A }); }
 	if(B < NeededB) { Missing.push({ From: B, To: NeededB }); }
-	return { Text: Source.slice(A, B), From: A, To: B, LineStart: Source.slice(0, A).split("\n").length - 1, LineEnd: Source.slice(0, B).split("\n").length - 1, Truncated: Missing.length > 0 || Included.some(Block => !Block.Closed), Closed: Included.every(Block => Block.Closed && Block.From >= A && Block.To <= B), Blocks: Included.map(({ Id, Kind, From: Start, To: End }) => ({ Id, Kind, From: Start, To: End })), Missing };
+	return { Text: Source.slice(A, B), From: A, To: B, LineStart: typeof Input !== "string" ? Input.line_at(A) : Source.slice(0, A).split("\n").length - 1, LineEnd: typeof Input !== "string" ? Input.line_at(B) : Source.slice(0, B).split("\n").length - 1, Truncated: Missing.length > 0 || Included.some(Block => !Block.Closed), Closed: Included.every(Block => Block.Closed && Block.From >= A && Block.To <= B), Blocks: Included.map(({ Id, Kind, From: Start, To: End }) => ({ Id, Kind, From: Start, To: End })), Missing };
 }

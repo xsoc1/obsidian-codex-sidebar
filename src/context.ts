@@ -1,12 +1,14 @@
 import { MarkdownView, type FileView, type TFile, type MarkdownPostProcessorContext, type App } from "obsidian";
-import { bound_text, heading_at, source_excerpt, type ContextSnapshot } from "./prompt";
+import { bound_text, heading_at, type ContextSnapshot } from "./prompt";
 import { version_of } from "./edit/document";
 import { PdfReader, is_pdf_view, pdf_location } from "./pdf/reader";
 import { BrowserPdfImages, type PdfImages } from "./pdf/image-store";
-import { context_window, markdown_blocks, type ContextWindow } from "./markdown-blocks";
+import { context_window, index_markdown, type ContextWindow } from "./markdown-blocks";
 import type { PdfCaptureRequest } from "./pdf/types";
 import { native_pdf_text_target } from "./pdf/native-view";
 import { PdfTextRangeError, type PdfTarget } from "./pdf/target";
+
+type CaptureDocument = { Path: string; Index: ReturnType<typeof index_markdown>; Version?: Promise<string> };
 
 export class ContextCapture
 {
@@ -18,6 +20,13 @@ export class ContextCapture
 	Suspended = false;
 	private Generation = 0;
 	private LastPath = "";
+	private Document: CaptureDocument | null = null;
+
+	private document_for(Path: string, Source: string)
+	{
+		if(this.Document?.Path !== Path || this.Document.Index.Source !== Source) { this.Document = { Path, Index: index_markdown(Source) }; }
+		return this.Document;
+	}
 
 	constructor(private App: App, Images: PdfImages = new BrowserPdfImages(App.vault.getName()))
 	{
@@ -82,8 +91,7 @@ export class ContextCapture
 		}
 		if(!(View instanceof MarkdownView)) { return null; }
 		const Generation = ++this.Generation;
-		const Source = View.getViewData();
-		let VersionSource = Source;
+		let Document: CaptureDocument | undefined;
 		let Text = "";
 		let SelectedText = "";
 		let Start: number | null = null;
@@ -102,6 +110,7 @@ export class ContextCapture
 			{
 				return null;
 			}
+			Document = this.document_for(Path, View.getViewData());
 			const From = Editor.getCursor(Kind === "选区" ? "from" : "head");
 			const To = Editor.getCursor(Kind === "选区" ? "to" : "head");
 			if(Kind === "选区" && SelectedText) { Selection = { From: Editor.posToOffset(From), To: Editor.posToOffset(To) }; }
@@ -110,11 +119,11 @@ export class ContextCapture
 			if(Kind === "选区") { Start = From.line; End = To.line; }
 			else
 			{
-				const Block = markdown_blocks(Source).find(B => B.From <= FromOffset && B.To >= FromOffset);
+				const Block = Document.Index.Blocks.find(B => B.From <= FromOffset && B.To >= FromOffset);
 				Start = Block?.LineStart ?? From.line; End = Block?.LineEnd ?? From.line;
 			}
-			Text = source_excerpt(Source, Start, End);
-			Explanation = context_window(Source, FromOffset, ToOffset);
+			Text = Document.Index.excerpt(Start, End);
+			Explanation = context_window(Document.Index, FromOffset, ToOffset);
 		}
 		else
 		{
@@ -128,12 +137,13 @@ export class ContextCapture
 			}
 			SelectedText = Kind === "选区" ? SelectionValue?.toString() ?? "" : "";
 			const Scroller = View.containerEl.querySelector(".markdown-preview-view") ?? View.containerEl;
-			const Bounds = Scroller.getBoundingClientRect();
+			const Bounds = Kind === "选区" ? null : Scroller.getBoundingClientRect();
 			const Sections: { Path: string; Start: number; End: number }[] = [];
 			for(const ElementValue of View.containerEl.querySelectorAll<HTMLElement>("[data-codex-source]"))
 			{
+				if(Kind === "选区" && !RangeValue!.intersectsNode(ElementValue)) { continue; }
 				const Rect = ElementValue.getBoundingClientRect();
-				const Included = Kind === "选区" ? RangeValue!.intersectsNode(ElementValue) : Rect.bottom > Bounds.top && Rect.top < Bounds.bottom;
+				const Included = !Bounds || Rect.bottom > Bounds.top && Rect.top < Bounds.bottom;
 				if(!Included || !Rect.height)
 				{
 					continue;
@@ -152,14 +162,15 @@ export class ContextCapture
 				Start = Math.min(...Sections.map(Section => Section.Start));
 				End = Math.max(...Sections.map(Section => Section.End));
 				const ContextFile = this.App.vault.getFileByPath(ContextPath);
-				const ContextSource = ContextPath === Path ? Source : ContextFile ? await this.App.vault.cachedRead(ContextFile) : null;
+				const ContextSource = ContextPath === Path ? View.getViewData() : ContextFile ? await this.App.vault.cachedRead(ContextFile) : null;
+				if(Signal?.aborted || Generation !== this.Generation) { return null; }
 				if(ContextSource !== null)
 				{
-					VersionSource = ContextSource;
-					Text = source_excerpt(ContextSource, Start, End);
+					Document = this.document_for(ContextPath, ContextSource);
+					Text = Document.Index.excerpt(Start, End);
 					Mapping = "源块";
-					const From = ContextSource.split("\n").slice(0, Start).reduce((N, Line) => N + Line.length + 1, 0);
-					Explanation = context_window(ContextSource, From, Math.min(ContextSource.length, From + Text.length));
+					const From = Document.Index.Offsets[Start] ?? ContextSource.length + 1;
+					Explanation = context_window(Document.Index, From, Math.min(ContextSource.length, From + Text.length));
 				}
 			}
 			if(!Text)
@@ -179,15 +190,18 @@ export class ContextCapture
 		}
 		const Bounded = bound_text(Text);
 		const ContextFile = this.App.vault.getFileByPath(ContextPath);
-		const SourceLines = VersionSource.split("\n"), CachedHeadings = ContextFile ? this.App.metadataCache.getFileCache(ContextFile)?.headings ?? [] : [];
-		const Headings = markdown_blocks(VersionSource).filter(Block => Block.Kind === "heading").map(Block => { const Match = Block.Text.match(/^\s*(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/)!; return { heading: Match[2], level: Match[1].length, position: { start: { line: Block.LineStart } } }; });
+		Document ??= this.document_for(Path, View.getViewData());
+		const { Lines: SourceLines, Headings: Parsed } = Document.Index;
+		const CachedHeadings = ContextFile ? this.App.metadataCache.getFileCache(ContextFile)?.headings ?? [] : [];
+		let Headings = Parsed;
 		for(const Heading of CachedHeadings)
 		{
 			const Line = Heading.position.start.line;
-			if(SourceLines[Line]?.trim() === Heading.heading && /^\s*(?:=+|-+)\s*$/.test(SourceLines[Line + 1] ?? "")) { Headings.push(Heading); }
+			if(SourceLines[Line]?.trim() === Heading.heading && /^\s*(?:=+|-+)\s*$/.test(SourceLines[Line + 1] ?? "")) { if(Headings === Parsed) { Headings = [...Parsed]; } Headings.push(Heading); }
 		}
-		Headings.sort((A, B) => A.position.start.line - B.position.start.line);
-		const Version = await version_of(VersionSource);
+		if(Headings !== Parsed) { Headings.sort((A, B) => A.position.start.line - B.position.start.line); }
+		const Entry = Document;
+		const Version = await (Entry.Version ??= version_of(Entry.Index.Source).catch(ErrorValue => { delete Entry.Version; throw ErrorValue; }));
 		if(Signal?.aborted || Generation !== this.Generation) { return null; }
 		this.Snapshot =
 		{
@@ -244,7 +258,7 @@ export class ContextCapture
 
 	close(): void
 	{
-		this.Generation++; this.Pdf.close();
+		this.Generation++; this.Document = null; this.Pdf.close();
 	}
-	clear(): void { this.Generation++; this.Snapshot = null; }
+	clear(): void { this.Generation++; this.Document = null; this.Snapshot = null; }
 }
