@@ -2,7 +2,7 @@
 
 ## Current scope
 
-- 2026-12-05: User requested a performance improvement. beta.30 reuses an index and version only for identical source text and path, and tests empty selections before materializing the editor document. Preserve the previous context boundaries and versioned write contract. Measured 9.60 to 0.10 ms median for repeated captures in the installed Windows runtime with a synthetic editor; not whole-window or model latency. [Reproduction, checks and rollback](docs/releases/2.0.0-beta.30.md).
+- 2026-12-05: User requested a performance improvement. beta.30 reuses an index and version only for identical source text and path, and tests empty selections before materializing the editor document. Preserve the previous context boundaries and versioned write contract. Repeated synthetic-editor captures measured 9.60 to 0.10 ms median in the installed Windows runtime. Windows daily installation, local Codex startup and public prerelease at tag 2.0.0-beta.30 (130a4b0) verified. [Reproduction, checks and rollback](docs/releases/2.0.0-beta.30.md).
 
 - 2026-12-02 beta.29 delivery: installed in the Windows daily vault and published from immutable tag/source `82f3d36b9796b3766958ccd47f8291dd5a499016`. Native proof-to-source/focus return, mathematical gap and lazy typesetting passed; two other reading actions ran in Chromium. Native state/hidden local connection survived reload. [Release evidence](docs/releases/2.0.0-beta.29.md) distinguishes successful real inference from one unrecoverable timed-out fixture; iPad device not tested.
 
