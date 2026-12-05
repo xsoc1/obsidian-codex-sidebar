@@ -1,6 +1,6 @@
 # Codex Sidebar maintenance
 
-- 2026-12-05: User approved paired selections and condition follow-ups and requested agent-selected cross-file reading. beta.31 keeps an explicit session attachment: the client shortlists bounded excerpts from links/sibling Markdown, the model selects a passage or abstains in the existing turn, and each side remains tied to its original revision. Ordinary questions do not opt in. [Interaction and limits](docs/interactive-answers.md#原文对读), [release](docs/releases/2.0.0-beta.31.md).
+- 2026-12-05: User approved paired selections and condition follow-ups and requested agent-selected cross-file reading. beta.31 keeps an explicit session attachment: the client shortlists bounded excerpts from links/sibling Markdown, the model selects a passage or abstains in the existing turn, and each side remains tied to its original revision. Ordinary questions do not opt in. Windows installed and reconnected; public beta.31 source `40fd993` and seven assets verified. [Interaction and limits](docs/interactive-answers.md#原文对读), [release](docs/releases/2.0.0-beta.31.md).
 
 ## Current scope
 
