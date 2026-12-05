@@ -140,3 +140,16 @@ test("an invalid cross-session quote blocks sending and preserves input instead 
 	const {V}=fixture();let Sends=0;V.Owner.send_chat=async()=>{Sends++;return true;};V.Owner.AnswerQuote.SessionId="foreign";V.Input.value="keep original input";
 	assert.equal(V.current_material().Context,null);await V.send_input("question");assert.equal(Sends,0);assert.equal(V.Input.value,"keep original input");assert.equal(V.Owner.AnswerQuote.SessionId,"foreign");assert.match(V.DraftError,/引用不属于/);
 });
+
+
+test("paired composer freezes B across restart, sends a default question once, and never attaches it to the next ordinary question",async()=>{
+	const {make_pair,excerpt}=await import("../src/paired-reading");
+	const A:ContextSnapshot={Path:"notes/A.md",Kind:"选区",Text:"alpha",SelectedText:"alpha",Mode:"编辑",Mapping:"源文本",Heading:"",Version:"1",CapturedAt:"fixture",LineStart:1,LineEnd:1,Truncated:false};
+	const B={...A,Text:"beta",SelectedText:"beta",LineStart:5,LineEnd:5};
+	const First=fixture(); First.V.Owner.AnswerQuote=null; First.V.Owner.Capture.Snapshot=A;
+	First.V.accept_attachment(make_pair(A,"manual",[excerpt(B)]),"scope","session");
+	const Next=fixture(First.Data), V=Next.V; V.Owner.AnswerQuote=null; V.Owner.Capture.Snapshot=B; V.sync_draft(); V.restore_material(V.DraftMaterial); V.DraftRestore=false;
+	V.Owner.State.Settings.AttachContext=false; assert.equal(V.current_material().Context,null); V.Owner.State.Settings.AttachContext=true;
+	let sent=0;V.Owner.send_chat=async(Q:string,S:ContextSnapshot)=>{assert.match(Q,/对读/);assert.equal(S.Pair?.Items[0].Text,"beta");sent++;return true;};
+	await V.send_input("question");assert.equal(sent,1);assert.equal(V.current_material().Context.Path,B.Path);assert.equal(V.current_material().Context.Pair,undefined);
+});

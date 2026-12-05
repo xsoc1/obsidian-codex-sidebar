@@ -752,3 +752,11 @@
 .codex-proof-muted { color: var(--text-muted); font-size: var(--font-ui-small); }
 .codex-proof-action { margin: .18em .3em .18em 0; }
 .codex-message-body details.codex-proof-basis { -webkit-user-select: none; user-select: none; }
+.codex-paired-controls, .codex-paired-result { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-block: 0.4em; }
+.codex-paired-controls .codex-message-context { flex-basis: 100%; }
+.codex-paired-excerpt { margin-block: 1em 1.5em; overflow-wrap: anywhere; }
+.codex-paired-excerpt h4 { margin-bottom: 0; }
+.codex-paired-excerpt small { color: var(--text-muted); }
+.codex-paired-excerpt pre { white-space: pre-wrap; }
+button.codex-paired-citation { display: inline; height: auto; padding: 0; border: 0; box-shadow: none; background: transparent; color: var(--link-color); font: inherit; text-decoration: underline; }
+.codex-explanation-actions button[hidden] { display: none; }

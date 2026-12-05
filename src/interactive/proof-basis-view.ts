@@ -5,7 +5,7 @@ import type { WalkthroughSpec } from "./structures";
 import { ui_element as el } from "./symbol-view";
 import { validate_symbol } from "./symbols";
 
-type Options = Pick<InteractivePanelOptions, "Contexts" | "Sources" | "OpenSource" | "Active" | "Markdown">;
+type Options = Pick<InteractivePanelOptions, "Contexts" | "Sources" | "OpenSource" | "Active" | "Markdown"> & Partial<Pick<InteractivePanelOptions,"Followup">>;
 
 /** Answer offsets come from the frozen Markdown block binding, never from formatted glyphs. */
 export async function mount_proof_basis(Body: HTMLElement, Panel: HTMLElement, Group: WalkthroughSpec, Blocks: readonly MarkdownBlock[], Options: Options)
@@ -89,6 +89,7 @@ export async function mount_proof_basis(Body: HTMLElement, Panel: HTMLElement, G
 					if(Origin) { const O = Origin; action(Row, "查看前一步", () => { O.tabIndex = -1; go(O); }); }
 				}
 				else { el(Row, "div", "codex-proof-muted", N.sourceQuote || N.earlierQuote ? "未能在本题选段或前一步中唯一定位这条依据。" : "未提供这项条件的依据。"); }
+				if(Options.Followup && (Ref || Prior)) { action(Row,"去掉这个条件呢？",()=>Options.Followup!("请只撤去「"+N.condition+"」，保留其余假设。说明原证明哪一步受影响、结论哪些部分仍成立；举反例时核对它满足其余全部条件，不能由证明失效断定结论为假。先解释，再整合重述，不改笔记。",B.at)); }
 				if(Target && (Ref || Prior))
 				{
 					const Key = (Ref ? N.sourceQuote : N.earlierQuote)!;

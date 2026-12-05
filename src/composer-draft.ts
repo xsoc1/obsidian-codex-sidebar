@@ -1,3 +1,4 @@
+import { validate_pair } from "./paired-reading";
 import { source_path } from "./edit/document";
 import type { ComposerMaterial } from "./composer-material";
 export type { ComposerMaterial } from "./composer-material";
@@ -22,7 +23,7 @@ export class ComposerDraftStore
 	private validate(D: ComposerDraft): void
 	{
 		if(!D || D.schemaVersion !== 1 || D.Scope !== this.Scope || D.SessionId !== this.SessionId || !Number.isSafeInteger(D.Revision) || D.Revision < 1 || typeof D.Text !== "string" || !("Context" in D) || !("Quote" in D)) { throw Error("草稿记录损坏或作用域不匹配, 原数据保留"); }
-		if(D.Context) { if(typeof D.Context.Path !== "string" || typeof D.Context.Text !== "string" || typeof D.Context.SelectedText !== "string" || typeof D.Context.CapturedAt !== "string") { throw Error("草稿来源快照损坏"); } source_path(D.Context.Path); }
+		if(D.Context) { if(typeof D.Context.Path !== "string" || typeof D.Context.Text !== "string" || typeof D.Context.SelectedText !== "string" || typeof D.Context.CapturedAt !== "string") { throw Error("草稿来源快照损坏"); } source_path(D.Context.Path); if(D.Context.Pair) { validate_pair(D.Context); } }
 		if(D.Quote && (D.Quote.SessionId !== this.SessionId || typeof D.Quote.MessageId !== "string" || typeof D.Quote.SelectedText !== "string" || typeof D.Quote.SourceText !== "string")) { throw Error("草稿引用不属于原会话或已损坏"); }
 		if(D.Quote?.SourcePath) { source_path(D.Quote.SourcePath); }
 		if(D.ContextOrigin !== undefined && !["explicit", "automatic"].includes(D.ContextOrigin)) { throw Error("草稿材料选择标记损坏, 原数据保留"); }

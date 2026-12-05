@@ -1,3 +1,6 @@
+import { as_snapshot, pair_choice, validate_pair } from "./paired-reading";
+import { safe_source_path } from "./safe-source-path";
+export { safe_source_path } from "./safe-source-path";
 import type { App } from "obsidian";
 import type { ContextSnapshot, AnswerQuote } from "./prompt";
 import { version_of, block_ids } from "./edit/document";
@@ -30,13 +33,7 @@ export interface SourceReference
 	Anchor?: string;
 }
 
-interface SourceMessage { Id: string; Role: string; TurnId?: string; Context?: ContextSnapshot | null; Quote?: AnswerQuote | null; Sources?: SourceReference[]; Task?: { Source?: ContextSnapshot | null }; }
-
-export function safe_source_path(Path: string): string
-{
-	if(typeof Path !== "string" || !Path || Path !== Path.trim() || Path.length > 8000 || /[\\:\u0000-\u001f<>"|?*]/.test(Path) || Path.split("/").some(Part => !Part || Part === "." || Part === ".." || Part.startsWith("."))) { throw new Error("来源必须是当前 vault 内准确的普通文件路径"); }
-	return Path;
-}
+interface SourceMessage { Text?:string; CompletionStatus?:string; Phase?:string|null; BackendResult?:{Status:string}; Id: string; Role: string; TurnId?: string; Context?: ContextSnapshot | null; Quote?: AnswerQuote | null; Sources?: SourceReference[]; Task?: { Source?: ContextSnapshot | null }; }
 
 export function validate_source_reference(Value: unknown): SourceReference
 {
@@ -115,6 +112,13 @@ export function answer_sources(Messages: readonly SourceMessage[], Message: Sour
 	const User = Message.Role === "user" ? Message : Messages.find(Value => Value.Role === "user" && !!Message.TurnId && Value.TurnId === Message.TurnId);
 	const Saved = [...usable_sources(User?.Quote?.SourceReferences), ...usable_sources(User?.Sources), ...usable_sources(Message.Sources)];
 	const Derived = User?.Context ? source_reference(User.Context) : User?.Task?.Source ? source_reference(User.Task.Source) : [];
+	if(User?.Context?.Pair && Message.Role==="assistant" && Message.Phase!=="commentary" && Message.CompletionStatus==="completed" && (!Message.BackendResult || Message.BackendResult.Status==="completed"))
+	{
+		try {
+			const P=validate_pair(User.Context), I=pair_choice(P,Message.Text ?? "");
+			if(typeof I==="number") { Derived.push(...source_reference(as_snapshot(P.Items[I]))); }
+		} catch { /* Corrupt legacy attachment: the primary source remains usable. */ }
+	}
 	const Sources = [...Derived.map(Ref =>
 	{
 		if(Ref.Kind !== "pdf") { return Ref; }

@@ -1779,6 +1779,7 @@ export default class CodexSidebarPlugin extends Plugin
 	async send_chat(Question: string, Context: ContextSnapshot | null, Quote: AnswerQuote | null, Options: { Mode?: ComposeAction; Scope?: EditScope; Role?: EditRole; MaterialOrigin?: "explicit" | "automatic" } = {}): Promise<boolean>
 	{
 		if(this.BackendSaveBlocked || this.Busy || this.ChatPreparing || this.Runtime.BlocksInput || this.SessionDeleting || this.Capture.Suspended || this.NoteSessions?.Switching) { return false; }
+		if(Context?.Pair && Options.Mode === "edit") { new Notice("对读材料只用于提问；请先清除对读，另选修改目标"); return false; }
 		if(Options.Mode !== "edit") { return this.send_message(Question, Context, Quote, null, undefined, { MaterialOrigin: Options.MaterialOrigin }); }
 		const Ticket = this.Runtime.begin(this.local_scope(), this.Session.Id);
 		this.ChatPreparing = true; this.StartedAt = Date.now(); this.Activity = "准备修改目标"; this.refresh();

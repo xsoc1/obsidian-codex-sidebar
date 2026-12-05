@@ -17,6 +17,9 @@ import { render_edit } from "./edit/panel";
 import { edit_scope } from "./edit/options";
 import { ComposerActions, type ComposeAction } from "./edit/composer";
 import { MessageList, type MessageNode } from "./message-list";
+import { make_pair, excerpt, validate_pair } from "./paired-reading";
+import { reading_candidates } from "./paired-candidates";
+import { preview_pair, render_pair_result } from "./paired-view";
 import { SelectionPreview, selection_in_source, explanation_preview } from "./selection-preview";
 import { accessible_name, error_text } from "./ui-helpers";
 import { HistoryWindow } from "./history-window";
@@ -77,6 +80,7 @@ export class CodexView extends ItemView
 	private StatusElement!: HTMLElement;
 	private ContextElement!: HTMLElement;
 	private ContextKey = "";
+	private ContextOwner = "";
 	private SelectionPreview!: SelectionPreview;
 	private CompletionElement!: HTMLElement;
 	private MessagesElement!: HTMLElement;
@@ -305,7 +309,7 @@ export class CodexView extends ItemView
 		if(!this.SelectedAnswer) { this.ExplanationBar?.hide(); }
 		const Quote = this.Owner.AnswerQuote ?? this.SelectedAnswer;
 		const CanStop = (this.Owner as SidebarOwner & { CanStop?: boolean }).CanStop ?? (this.Owner.Busy && !!this.Owner.TurnId);
-		this.ComposeActions?.refresh(this.input_blocked() || !!this.Owner.BackendSaveBlocked, CanStop, !!this.Owner.AnswerQuote);
+		this.ComposeActions?.refresh(this.input_blocked() || !!this.Owner.BackendSaveBlocked, CanStop, !!this.Owner.AnswerQuote || !!this.current_material().Context?.Pair);
 		this.Input.disabled = !!this.Owner.BackendSaveBlocked;
 		this.refresh_compose_summary();
 		if(this.QuoteValue === Quote && this.QuoteCommitted === !!this.Owner.AnswerQuote) { return; }
@@ -528,7 +532,7 @@ export class CodexView extends ItemView
 		this.sync_draft();
 		if(this.DraftRestore) { this.restore_material(this.DraftMaterial); this.DraftRestore = false; }
 		this.Attachment = { Scope, SessionId, Snapshot: structuredClone(Snapshot) };
-		this.Owner.Capture.Snapshot = this.Attachment.Snapshot;
+		if(!Snapshot.Pair) { this.Owner.Capture.Snapshot = this.Attachment.Snapshot; }
 		this.Owner.State.Settings.AttachContext = true;
 		this.save_draft(true); this.refresh();
 		return true;
@@ -536,13 +540,51 @@ export class CodexView extends ItemView
 	forget_attachment(): void { this.Attachment = null; }
 	private restore_material(Material: ComposerMaterial): void
 	{
-		this.Owner.Capture.Snapshot = structuredClone(Material.Context); this.Owner.AnswerQuote = structuredClone(Material.Quote);
-		this.Attachment = Material.Context && Material.ContextOrigin === "explicit" ? { Scope: this.draft_scope(), SessionId: this.Owner.Session.Id, Snapshot: this.Owner.Capture.Snapshot! } : null;
+		const Restored = structuredClone(Material.Context);
+		if(!Restored?.Pair) { this.Owner.Capture.Snapshot = Restored; } this.Owner.AnswerQuote = structuredClone(Material.Quote);
+		this.Attachment = Material.Context && Material.ContextOrigin === "explicit" ? { Scope: this.draft_scope(), SessionId: this.Owner.Session.Id, Snapshot: Restored! } : null;
 		if(Material.Context) { this.Owner.State.Settings.AttachContext = true; }
 	}
 	private clear_material(): void
 	{
 		this.forget_attachment(); this.Owner.clear_context(); this.save_draft(true); this.refresh();
+	}
+	private pair_action_button(Parent:HTMLElement, Label:string, Run:()=>Promise<void>): void
+	{
+		const B=this.button(Parent,Label,()=>{ if(this.input_blocked()) { return; } B.disabled=true; void Run().catch(E=>new Notice(error_text(E))).finally(()=>{B.disabled=false;}); });
+	}
+	private pair_controls(Parent:HTMLElement, S:ContextSnapshot): void
+	{
+		if(S.Pdf || S.PdfTarget || S.Kind!=="选区" || !S.Version || !["源块","源文本"].includes(S.Mapping)) { return; }
+		const Scope=this.draft_scope(), Id=this.Owner.Session.Id;
+		const Attached=this.Owner.State.Settings.AttachContext;
+		const Current=()=>Attached===this.Owner.State.Settings.AttachContext && Scope===this.draft_scope() && Id===this.Owner.Session.Id && this.material_snapshot()===S && !this.input_blocked();
+		const Attach=(P:ContextSnapshot)=>{if(!Current() || !this.accept_attachment(P,Scope,Id)) { throw Error("材料或会话已变，请在当前选区重试"); }};
+		const Row=Parent.createDiv({cls:"codex-paired-controls"});
+		if(!S.Pair)
+		{
+			this.pair_action_button(Row,"留作对照",async()=>Attach(make_pair(S,"pin")));
+		}
+		if(S.Pair?.Mode==="pin")
+		{
+			this.pair_action_button(Row,"用当前选区作乙段",async()=>{
+				const B=this.Owner.Capture.Snapshot;
+				const Next=await this.Owner.Capture.capture("选区") ?? B;
+				if(!Next) { throw Error("请先在同一笔记选取乙段"); }
+				Attach(make_pair(S,"manual",[excerpt(Next)]));
+			});
+		}
+		if(!S.Pair || S.Pair.Mode==="pin")
+		{
+			this.pair_action_button(Row,"AI 跨文件对读",async()=>{ const A=excerpt(S); const Items=await reading_candidates(this.app,A,this.Input.value); Attach(make_pair(S,"agent",Items)); });
+		}
+		if(S.Pair)
+		{
+			const P=validate_pair(S);
+			const Caption=P.Mode==="pin"?"已留甲段，请在正文选另一段":P.Mode==="manual"?"已选甲、乙两段":"发送时由 AI 从 "+new Set(P.Items.map(E=>E.Path)).size+" 篇笔记、"+P.Items.length+" 段中择一";
+			Row.createSpan({text:Caption,cls:"codex-message-context"});
+			if(P.Items.length) { this.button(Row,P.Mode==="agent"?"查看待发送候选":"对读甲乙原文",()=>preview_pair(this.app,S)); }
+		}
 	}
 	private supplement_pdf(Snapshot: ContextSnapshot): void
 	{
@@ -644,7 +686,9 @@ export class CodexView extends ItemView
 		try { if(Context?.Pdf || Context?.PdfTarget) { await this.Owner.Capture.Pdf.verify_snapshot(Context); } }
 		catch(ErrorValue) { this.DraftError = error_text(ErrorValue); this.refresh_draft_status(); new Notice(this.DraftError); return; }
 		if(Identity !== this.DraftStore?.Key || this.DraftStore?.Scope !== this.draft_scope() || this.DraftStore?.SessionId !== this.Owner.Session.Id || this.Input.value !== Text || JSON.stringify(this.current_material()) !== JSON.stringify(Material)) { return; }
-		const Accepted = await this.Owner.send_chat(Text, Context, Quote, { Mode, Scope: edit_scope(this.Owner.State.Settings.EditScope), Role: "auto", MaterialOrigin: Material.ContextOrigin });
+		if(Context?.Pair?.Mode==="pin") { new Notice("已留甲段，请先选乙段，或让 AI 跨文件选择"); return; }
+		const Question = !Text.trim() && Context?.Pair && Mode==="question" ? "请对读甲乙两段，解释关键联系、差异和各自的条件。" : Text;
+		const Accepted = await this.Owner.send_chat(Question, Context, Quote, { Mode, Scope: edit_scope(this.Owner.State.Settings.EditScope), Role: "auto", MaterialOrigin: Material.ContextOrigin });
 		if(Accepted && this.Input.value === Text && this.DraftStore?.Key === Identity && this.DraftStore?.Scope === this.draft_scope() && this.DraftStore?.SessionId === this.Owner.Session.Id)
 		{
 			this.Input.value = "";
@@ -717,7 +761,9 @@ export class CodexView extends ItemView
 		this.SelectionPreview.update(Snapshot, !!Material.Context);
 		this.refresh_compose_summary();
 		this.describe_context();
-		const ContextKey = this.ContextValue === Snapshot && this.ContextQuoteValue === Material.Quote ? this.ContextKey : JSON.stringify([Snapshot, Material.Quote]);
+		const ControlOwner = JSON.stringify([this.draft_scope(), Session.Id, this.Owner.State.Settings.AttachContext]);
+		const ContextKey = this.ContextOwner === ControlOwner && this.ContextValue === Snapshot && this.ContextQuoteValue === Material.Quote ? this.ContextKey : JSON.stringify([ControlOwner, Snapshot, Material.Quote]);
+		this.ContextOwner=ControlOwner;
 		this.ContextValue = Snapshot;
 		this.ContextQuoteValue = Material.Quote;
 		if(ContextKey !== this.ContextKey)
@@ -744,6 +790,7 @@ export class CodexView extends ItemView
 				});
 				Label.createSpan({ text: "附带到提问" });
 				this.button(Attachment, "清除上下文", () => this.clear_material());
+				this.pair_controls(this.ContextElement,Snapshot);
 				if(Snapshot.PdfTarget?.Kind === "text") { this.button(Attachment, "补充同页图像", () => this.supplement_pdf(Snapshot)); }
 				if(Snapshot.PdfTarget?.Kind === "text" && Snapshot.Pdf)
 				{
@@ -790,7 +837,7 @@ export class CodexView extends ItemView
 	private describe_context(): void
 	{
 		const Material = this.current_material(), Snapshot = Material.Context;
-		this.ContextPanel?.describe([Material.Quote ? "引用" : "", Snapshot ? `${Snapshot.Kind}${Snapshot.Pdf ? ` · ${Snapshot.Pdf.Pages.length}/2 图` : ""}` : ""].filter(Boolean).join(" + ") || "未附带");
+		this.ContextPanel?.describe([Material.Quote ? "引用" : "", Snapshot?.Pair ? ({pin:"已留甲段",manual:"甲乙对读",agent:"跨文件候选"}[Snapshot.Pair.Mode]) : Snapshot ? `${Snapshot.Kind}${Snapshot.Pdf ? ` · ${Snapshot.Pdf.Pages.length}/2 图` : ""}` : ""].filter(Boolean).join(" + ") || "未附带");
 	}
 
 	reveal_pdf_context(): void { this.ContextPanel?.show(true); }
@@ -1000,6 +1047,11 @@ export class CodexView extends ItemView
 			{
 				Card.createDiv({ cls: "codex-message-context", text: Message.ContextLabel });
 			}
+			if(Message.Role === "user" && Message.Context?.Pair)
+			{
+				const S=Message.Context;
+				this.button(Card,"查看本轮对读材料",()=>{ try { preview_pair(this.app,S); } catch(E) { new Notice(error_text(E)); } });
+			}
 			if(Message.Role === "user" && Message.InputLedger)
 			{
 				const Scope = this.draft_scope(), SessionId = this.Owner.Session.Id;
@@ -1056,13 +1108,14 @@ export class CodexView extends ItemView
 			}
 			else if(Message.Role === "assistant" || Message.Role === "reasoning")
 			{
-				const WorkTask = Messages.find(Value => Value.Role === "user" && Value.TurnId === Message.TurnId)?.Task;
+				const WorkUser = Message.TurnId ? Messages.find(Value => Value.Role === "user" && Value.TurnId === Message.TurnId) : undefined, WorkTask=WorkUser?.Task;
 				if(WorkTask && (WorkTask.Action !== "edit" || !safe_math_markdown(Message.Text))) { Body.createEl("pre", { text: Message.Text }); }
 				else
 				{
 					const Path = Source?.Path ?? source_path(Messages, Message);
 					await MarkdownRenderer.render(this.app, Message.Text || "...", Body, Path, RenderComponent);
 					const Directory = (P: string) => P.slice(0, P.lastIndexOf("/") + 1), Moved = (Source?.Sources ?? answer_sources(Messages, Message)).some(Ref => Ref.Path === Path && Ref.CurrentPath && Directory(Ref.CurrentPath) !== Directory(Path)), Missing = !!Path && typeof this.app?.vault?.getFileByPath === "function" && !this.app.vault.getFileByPath(Path);
+					if(WorkUser?.Context?.Pair && Message.Role==="assistant" && Message.Phase!=="commentary" && Message.CompletionStatus==="completed" && (!Message.BackendResult || Message.BackendResult.Status==="completed")) { render_pair_result(this.app, Body, Card, WorkUser.Context, Message.Text); }
 					bind_sidebar_links(Body, RenderComponent, this.LinkPreview, Path, Moved || Missing);
 					if(Message.Role === "assistant")
 					{

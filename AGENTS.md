@@ -1,6 +1,10 @@
 # Codex Sidebar maintenance
 
+- 2026-12-05: User approved paired selections and condition follow-ups and requested agent-selected cross-file reading. beta.31 keeps an explicit session attachment: the client shortlists bounded excerpts from links/sibling Markdown, the model selects a passage or abstains in the existing turn, and each side remains tied to its original revision. Ordinary questions do not opt in. [Interaction and limits](docs/interactive-answers.md#原文对读), [release](docs/releases/2.0.0-beta.31.md).
+
 ## Current scope
+
+- 2026-12-05 research: User requested further Intelligent UI research. The [paired-reading assessment](docs/research/intelligent-ui-paired-reading.md) recommends two explicitly chosen same-note excerpts with independently scoped citations; beta.30 synthetic probes confirmed the current composer sends a single note context and a shared literal is ambiguous without a side. A secondary [single-condition comparison](docs/research/one-condition-evidence.md) distinguishes failure of a proof step from loss of an existence guarantee. Compare with ordinary split view/manual paste and with the same examples as prose before adding UI. Recommendations only; no product changes, inference, install or release.
 
 - 2026-12-05: User requested a performance improvement. beta.30 reuses an index and version only for identical source text and path, and tests empty selections before materializing the editor document. Preserve the previous context boundaries and versioned write contract. Repeated synthetic-editor captures measured 9.60 to 0.10 ms median in the installed Windows runtime. Windows daily installation, local Codex startup and public prerelease at tag 2.0.0-beta.30 (130a4b0) verified. [Reproduction, checks and rollback](docs/releases/2.0.0-beta.30.md).
 

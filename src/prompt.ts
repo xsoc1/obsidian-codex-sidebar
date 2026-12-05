@@ -93,6 +93,7 @@ export function instruction_items(Instructions: string)
 
 export interface ContextSnapshot
 {
+	Pair?: import("./paired-reading").ReadingPair;
 	Path: string;
 	Mode: "编辑" | "阅读";
 	Kind: "选区" | "当前位置";
@@ -140,10 +141,13 @@ export function bound_text(Text: string, Limit = 24000): { Text: string; Truncat
 	return { Text: Text.slice(0, Limit), Truncated: Text.length > Limit };
 }
 
+import { pair_prompt } from "./paired-reading";
+
 export function build_prompt(Question: string, Context: ContextSnapshot | null, Quote: AnswerQuote | null = null): string
 {
 	let Prompt = Question;
-	if(Context)
+	if(Context?.Pair) { Prompt += "\n\n" + pair_prompt(Context); }
+	else if(Context)
 	{
 		const Location = Context.Pdf ? `PDF 第 ${Context.Pdf.Pages.map(Page => Page.Number).join(", ")} 页 / 共 ${Context.Pdf.PageCount} 页` : Context.PdfTarget ? `PDF 第 ${Context.PdfTarget.Page} 页` : Context.LineStart === null ? "源行未知" : `第 ${Context.LineStart + 1}-${(Context.LineEnd ?? Context.LineStart) + 1} 行`;
 		Prompt = [
