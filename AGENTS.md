@@ -6,7 +6,7 @@
 
 - 2026-12-05: User approved paired selections and condition follow-ups and requested agent-selected cross-file reading. beta.31 keeps an explicit session attachment: the client shortlists bounded excerpts from links/sibling Markdown, the model selects a passage or abstains in the existing turn, and each side remains tied to its original revision. Ordinary questions do not opt in. Windows installed and reconnected; public beta.31 source `40fd993` and seven assets verified. [Interaction and limits](docs/interactive-answers.md#原文对读), [release](docs/releases/2.0.0-beta.31.md).
 
-- 2026-12-07: User chose the latest public Obsidian as the minimum host and explicitly approved promoting 2.0.0 to GitHub Latest. Set 2.0.0 to 1.15.1 for all platforms, not the 1.16.0 early-access line. Preserve the last old-host stable option (1.1.0 with minimum 1.7.2) in the root compatibility map. No SDK upgrade, vault migration or bridge redeployment is required. [Host and update instructions](docs/releases/2.0.0.md).
+- 2026-12-07: User chose the latest public Obsidian as the minimum host and explicitly approved promoting 2.0.0 to GitHub Latest. Set 2.0.0 to 1.15.1 for all platforms, not the 1.16.0 early-access line. Preserve the last old-host stable option (1.1.0 with minimum 1.7.2) in the root compatibility map. 2.0.0 (96aa473) published as GitHub Latest; the two Actions runs, seven public assets and the Windows installation on 1.15.1 were verified. No SDK upgrade, vault migration or bridge redeployment is required. [Host and update instructions](docs/releases/2.0.0.md).
 
 ## Current scope
 
