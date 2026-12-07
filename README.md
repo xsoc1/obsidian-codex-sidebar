@@ -46,7 +46,7 @@ API 直连不需要 Codex CLI 或私有技能；选择远程 Codex 时，技能�
 
 iPad 可在插件设置中选择服务商和模型，填写临时 Key 或通过 **记住 API Key（可选）** 关联 Obsidian 密钥，再点 **启用 API 直连**。直连时电脑可以关机。使用独立远程桥时，在 iPad 填写电脑的私有 HTTPS 地址和配对密钥，点击 **保存并连接**。
 
-完整步骤见 [iPad 与 Windows 远程服务指南](docs/ipad-setup.md). iPad 的基础远程问答已有设备验证; 新版外观、分屏及软键盘布局仍需真机确认.
+完整步骤见 [iPad 与 Windows 远程服务指南](docs/ipad-setup.md). [RC.1 的 iPad 真机验收](docs/releases/2.0.0-rc.1.md)已通过 API 直连、重开后保留密钥，以及远程桥切出后返回原回答。
 
 ## 开始使用
 
