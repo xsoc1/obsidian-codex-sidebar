@@ -90,7 +90,7 @@ export class ContextCapture
 			return this.capture_pdf(View.file!, Location.Pages, View.containerEl.ownerDocument, Kind, Location.SelectedText, Location.Truncated, Signal);
 		}
 		if(!(View instanceof MarkdownView)) { return null; }
-		const Generation = ++this.Generation;
+		let Generation: number;
 		let Document: CaptureDocument | undefined;
 		let Text = "";
 		let SelectedText = "";
@@ -110,6 +110,7 @@ export class ContextCapture
 			{
 				return null;
 			}
+			Generation = ++this.Generation;
 			Document = this.document_for(Path, View.getViewData());
 			const From = Editor.getCursor(Kind === "选区" ? "from" : "head");
 			const To = Editor.getCursor(Kind === "选区" ? "to" : "head");
@@ -135,6 +136,7 @@ export class ContextCapture
 			{
 				return null;
 			}
+			Generation = ++this.Generation;
 			SelectedText = Kind === "选区" ? SelectionValue?.toString() ?? "" : "";
 			const Scroller = View.containerEl.querySelector(".markdown-preview-view") ?? View.containerEl;
 			const Bounds = Kind === "选区" ? null : Scroller.getBoundingClientRect();

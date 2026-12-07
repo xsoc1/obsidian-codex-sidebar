@@ -1,3 +1,4 @@
+import { LiveMarkdown } from "./live-markdown";
 import { ItemView, WorkspaceLeaf, Notice, MarkdownRenderer, Component, Platform } from "obsidian";
 import type { SidebarOwner } from "./view-owner";
 import type { AnswerQuote, ContextSnapshot } from "./prompt";
@@ -841,7 +842,7 @@ export class CodexView extends ItemView
 			{
 				this.RenderTimer = null;
 				void this.render_messages();
-			}, 100);
+			}, this.Owner.Busy ? 16 : 100);
 		}
 		void this.Owner.NoteSessions?.flush();
 	}
@@ -893,7 +894,8 @@ export class CodexView extends ItemView
 			const OperationKey = Operation ? [Operation.Status, Operation.Error, Operation.TurnId, Operation.Attempted] : null;
 			let LedgerKey: number | undefined;
 			if(Message.InputLedger) { LedgerKey = this.LedgerKeys.get(Message.InputLedger); if(LedgerKey === undefined) { LedgerKey = ++this.NextLedgerKey; this.LedgerKeys.set(Message.InputLedger, LedgerKey); } }
-			return { Id: Message.Id, Key: JSON.stringify([this.draft_scope(), State!.version(Message.Id), Source.Key, Followups.get(Message.Id), OperationKey, Message.Role === "user" ? [this.input_blocked(), this.EditingId === Message.Id, LedgerKey] : null, EditState]), Render: () => this.render_card(Message, Bound, Followups, Source, Context + ":" + Message.Id) };
+			const Live = this.Owner.Busy && !!Message.TurnId && Message.TurnId===this.Owner.TurnId && !Message.ArchivedOnly && !User?.Task && !Task && !Message.BackendResult && !Message.CompletionStatus && (Message.Role==="assistant" || Message.Role==="reasoning");
+			return { Id: Message.Id, ...(Live?{ StreamRevision: State!.version(Message.Id), LatestText:()=>Current.Text }:{}), Key: JSON.stringify([this.draft_scope(), Live?["live",Message.Role,Message.TurnId,Message.Phase,Message.OperationId]:State!.version(Message.Id), Source.Key, Followups.get(Message.Id), OperationKey, Message.Role === "user" ? [this.input_blocked(), this.EditingId === Message.Id, LedgerKey] : null, EditState]), Render: () => this.render_card(Message, Bound, Followups, Source, Context + ":" + Message.Id, Live) };
 		});
 		const Pending = this.Owner.PendingBackendSaves ?? [], Keep = new Set(Pending.map(P => P.Key));
 		for(const Id of this.PendingSaveKeys.keys()) { if(!Keep.has(Id)) { this.PendingSaveKeys.delete(Id); } }
@@ -905,7 +907,7 @@ export class CodexView extends ItemView
 			Items.push({ Id: "pending-save:" + Value.Key, Key: "pending-save:" + Revision, Render: () => this.render_pending_save(Value) });
 		}
 		const HistoryState = (this.Owner.State?.Sync as any)?.History?.[Session.Id]?.Status;
-		return { Session, Messages, Context, Visible, Items, HistoryState, Signature: JSON.stringify([Context, Visible.Signature, HistoryState, Items.map(Item => [Item.Id, Item.Key])]) };
+		return { Session, Messages, Context, Visible, Items, HistoryState, Signature: JSON.stringify([Context, Visible.Signature, HistoryState, Items.map(Item => [Item.Id, Item.Key, Item.StreamRevision])]) };
 	}
 	private async render_messages(): Promise<void>
 	{
@@ -972,8 +974,9 @@ export class CodexView extends ItemView
 		}
 	}
 
-	private async render_card(Message: ChatMessage, Messages: ChatMessage[], Followups = followup_index(Messages), Source?: ReturnType<HistoryRenderState["source"]>, MessageKey?: string): Promise<MessageNode>
+	private async render_card(Message: ChatMessage, Messages: ChatMessage[], Followups = followup_index(Messages), Source?: ReturnType<HistoryRenderState["source"]>, MessageKey?: string, Live = false): Promise<MessageNode>
 	{
+		let Stream:LiveMarkdown|undefined;
 		const RenderComponent = new Component(); RenderComponent.load();
 		const RenderScope = this.draft_scope(), RenderSessionId = this.Owner.Session.Id;
 		const Navigate = (Id: string, Quote?: AnswerQuote) =>
@@ -1114,6 +1117,14 @@ export class CodexView extends ItemView
 				await render_edit(this.app, Body, this.Owner.Edits, Structured, RenderComponent, () => this.Owner.refresh(), () => this.Owner.Edits!.retry_result(Structured.Id, this.Owner.Session.Messages));
 				const Raw = Body.createEl("details"); Raw.createEl("summary", { text: "查看原始修改输出" }); Raw.createEl("pre", { text: Message.Text });
 			}
+			else if(Live)
+			{
+				const Path=Source?.Path??source_path(Messages,Message), Directory=(P:string)=>P.slice(0,P.lastIndexOf("/")+1);
+				const Moved=(Source?.Sources??answer_sources(Messages,Message)).some(R=>R.Path===Path&&R.CurrentPath&&Directory(R.CurrentPath)!==Directory(Path));
+				const Missing=!!Path&&typeof this.app?.vault?.getFileByPath==="function"&&!this.app.vault.getFileByPath(Path);
+				Stream=new LiveMarkdown(Body,async(Text,Root,C)=>{await MarkdownRenderer.render(this.app,Text,Root,Path,C);bind_sidebar_links(Root,C,this.LinkPreview,Path,Moved||Missing);});
+				RenderComponent.register(()=>Stream!.dispose());
+			}
 			else if(Message.Role === "assistant" && Message.BackendResult && !Message.Text.trim())
 			{
 				Body.createDiv({ text: "未收到正文", cls: "codex-message-context" });
@@ -1177,7 +1188,7 @@ export class CodexView extends ItemView
 					if(Related.LatestId && Related.LatestId !== Message.Id) { this.button(Chain, (Related.LatestUnknown ? "最近历史说明 (完成状态未知)" : "最新整合说明") + Label(Related.LatestId), () => Navigate(Related.LatestId!)); }
 				}
 			}
-			return { Element: Card, Dispose: () => RenderComponent.unload() };
+			return { Element: Card, Dispose: () => RenderComponent.unload(), ...(Stream?{SetText:(Text:string)=>{Message.Text=Text;Stream!.set(Text);}}:{}) };
 		}
 		catch(ErrorValue) { RenderComponent.unload(); throw ErrorValue; }
 	}

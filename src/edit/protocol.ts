@@ -1,3 +1,4 @@
+import { renew_selection, SelectionRenewal } from "./selection-renewal";
 import { ChatWriteRules } from "./rules";
 import type { InputRole } from "./task";
 import type { TaskSpec, WriteTarget } from "./task";
@@ -62,10 +63,14 @@ export async function bind_edit(Host: WriteHost, Snapshot: ContextSnapshot, Scop
 	const Before = await Host.read_current(Snapshot.Path);
 	if(Before === null || Before.length > 500000) { throw new Error("目标不存在或超过 500000 字符, 请使用较小笔记"); }
 	const Version = await version_of(Before);
-	if(!Snapshot.Version || Snapshot.Version !== Version) { throw new Error("原文已变化或缺少原始版本, 请明确重新捕获后生成修改"); }
+	if(!Snapshot.Version || Snapshot.Version !== Version) {
+		const Fresh=Scope!=="note" && renew_selection(Snapshot,Before,Version);
+		if(Fresh) { throw new SelectionRenewal(Fresh); }
+		throw new Error("原文已变化或缺少原始版本, 请明确重新捕获后生成修改");
+	}
 	let From: number, To: number;
 	if(Scope === "note") { From = 0; To = Before.length; }
-	else if(Snapshot.Truncated) { throw new Error("捕获内容已截断, 请缩小选区后重新捕获"); }
+	else if(Snapshot.Truncated && !(Snapshot.Kind === "选区" && Snapshot.Mapping === "源文本" && Snapshot.Selection && Snapshot.ContextTruncated === true && Snapshot.SelectedTruncated === false)) { throw new Error("捕获内容已截断, 请缩小选区后重新捕获"); }
 	else if(Snapshot.Selection)
 	{
 		({ From, To } = Snapshot.Selection);

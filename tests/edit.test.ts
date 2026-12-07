@@ -1,3 +1,4 @@
+import { SelectionRenewal } from "../src/edit/selection-renewal";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ChatEdits } from "../src/edit/controller";
@@ -170,4 +171,28 @@ test("AI context window is bounded and a readonly neighbour cannot become the re
 	assert.equal(G.Sent[0].WriteUnit.Truncated, true); assert.ok(G.Sent[0].WriteUnit.Text.length <= 24000);
 	await assert.rejects(G.Controller.accept_result(G.Sent[0].Id, JSON.stringify({ ...Output, original: "unique-first" }), true), /不在本轮/);
 	assert.equal(G.Writes.length, 0);
+});
+
+test("a complete precise selection stays editable when only its surrounding source line was clipped",async()=>{
+ const f=await fixture(),source={...f.Source,Truncated:true,ContextTruncated:true,SelectedTruncated:false};
+ const target=await bind_edit(f.Host,source,"captured");assert.deepEqual(target.Target.Range,f.Source.Selection);
+ for(const change of [{SelectedTruncated:true},{Mapping:"渲染文本" as const},{Selection:undefined},{SelectedText:"不符"},{Version:"stale"}]){
+  await assert.rejects(bind_edit(f.Host,{...source,...change},"captured"));
+ }
+});
+
+test("stale selection renewal offers the unique exact text, rebinds only the approved revision, never authorizes a write",async()=>{
+ const f=await fixture(), original=structuredClone(f.Source), moved="新增前言。\n"+Before; f.Files.set(f.Source.Path,moved);
+ const ask=(s=f.Source)=>f.Controller.request("修正",s,"captured","note");
+ const e=await ask().catch(e=>e);assert.ok(e instanceof SelectionRenewal);assert.equal(f.Sent.length,0);assert.equal(f.Writes.length,0);
+ const fresh=e.Fresh;assert.deepEqual(f.Source,original);assert.equal(fresh.SelectedText,Old);assert.equal(fresh.Text,Old);assert.equal(fresh.Version,await version_of(moved));assert.equal(fresh.Selection!.From,moved.indexOf(Old));assert.equal(fresh.LineStart,5);
+ f.Files.set(f.Source.Path,"变化\n"+moved);await assert.rejects(ask(fresh),SelectionRenewal);assert.equal(f.Sent.length,0);
+ f.Files.set(f.Source.Path,moved);await ask(fresh);assert.equal(f.Sent.length,1);assert.equal(f.Writes.length,0);
+ for(const content of [Before.replace(Old,"已改"),Before+Old]){f.Files.set(f.Source.Path,content);await assert.rejects(ask(),e=>!(e instanceof SelectionRenewal));}
+ f.Files.set(f.Source.Path,moved);
+ for(const source of [{...original,Truncated:true},{...original,SelectedTruncated:true},{...original,Mapping:"渲染文本" as const}]){
+  await assert.rejects(ask(source),e=>!(e instanceof SelectionRenewal));
+ }
+ await assert.rejects(bind_edit(f.Host,original,"note"),e=>!(e instanceof SelectionRenewal));
+ await assert.rejects(bind_edit(f.Host,original,"captured","teacher-problem"),/只读/);
 });

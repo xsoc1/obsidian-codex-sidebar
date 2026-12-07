@@ -2,12 +2,14 @@ export interface MessageNode
 {
 	Element: HTMLElement;
 	Dispose: () => void;
+	SetText?: (Text:string)=>void;
 }
 export interface MessageRender
 {
 	Id: string;
 	Key: string;
 	Render: () => Promise<MessageNode>;
+	LatestText?: ()=>string;
 }
 interface Entry extends MessageNode { Id: string; Key: string; }
 interface CachedContext
@@ -173,6 +175,7 @@ export class MessageList
 			}
 			for(const Entry of Next.values()) { this.Observer?.observe(Entry.Element); }
 			this.Entries = Next; this.Context = Context; Committed = true;
+			for(const Item of Items) { if(Item.LatestText) { Next.get(Item.Id)?.SetText?.(Item.LatestText()); } }
 			if(Cached && !this.Follow && this.BackgroundScroll === null) { this.Root.scrollTop = Cached.ScrollTop; this.LastWritten = this.Root.scrollTop; }
 			this.trim_cache();
 			this.apply_scroll(); return true;

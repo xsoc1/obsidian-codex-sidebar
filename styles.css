@@ -763,3 +763,9 @@ button.codex-paired-citation { display: inline; height: auto; padding: 0; border
 
 .codex-skill-help:not([hidden]) { display:flex; flex-wrap:wrap; gap:var(--size-4-1); }
 .codex-skill-help span { flex-basis:100%; }
+
+.codex-live-block { display: contents; }
+.codex-live-block:first-child > :first-child { margin-top: 0; }
+.codex-live-block:last-child > :last-child { margin-bottom: 0; }
+
+.codex-renewal-text { white-space:pre-wrap; overflow:auto; max-height:45vh; }

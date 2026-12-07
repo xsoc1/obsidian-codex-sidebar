@@ -1,3 +1,5 @@
+import { SelectionRenewal } from "./edit/selection-renewal";
+import { confirm_renewal } from "./edit/renewal-dialog";
 import {
 	Plugin, ItemView, WorkspaceLeaf, PluginSettingTab, Setting, Notice,
 	MarkdownRenderer, MarkdownView, Component, FileSystemAdapter, Modal, editorInfoField, Platform, requestUrl, parseYaml, type App, type FileView, type TFile
@@ -446,6 +448,7 @@ export default class CodexSidebarPlugin extends Plugin
 	private ApprovalItems = new Map<string, unknown>();
 	private SaveQueue: Promise<void> = Promise.resolve();
 	private SessionDeletion: Promise<void> | null = null;
+	private DeltaTimer: ReturnType<typeof setTimeout> | null = null;
 	private CaptureTimer: ReturnType<typeof setTimeout> | null = null;
 	private PdfBoxCapture: { View: FileView; File: TFile; Abort: AbortController } | null = null;
 	private PdfToolbar = new PdfBoxToolbar(View =>
@@ -999,11 +1002,11 @@ export default class CodexSidebarPlugin extends Plugin
 		}
 		this.BoundDocuments.add(DocumentValue);
 		this.registerDomEvent(DocumentValue, "selectionchange", () => { if(selection_in_source(this.Capture.LastView?.containerEl, DocumentValue)) { this.queue_capture(); } });
-		this.registerDomEvent(DocumentValue, "pointerup", EventValue => { if(selection_in_source(this.Capture.LastView?.containerEl, DocumentValue, EventValue.target)) { this.queue_capture(); } });
-		this.registerDomEvent(DocumentValue, "keyup", EventValue => { if(selection_in_source(this.Capture.LastView?.containerEl, DocumentValue, EventValue.target)) { this.queue_capture(); } });
+		this.registerDomEvent(DocumentValue, "pointerup", EventValue => { if(selection_in_source(this.Capture.LastView?.containerEl, DocumentValue, EventValue.target)) { this.queue_capture(true); } });
+		this.registerDomEvent(DocumentValue, "keyup", EventValue => { if(selection_in_source(this.Capture.LastView?.containerEl, DocumentValue, EventValue.target)) { this.queue_capture(true); } });
 	}
 
-	private queue_capture(): void
+	private queue_capture(Finished = false): void
 	{
 		if(!this.State.Settings.AutoCapture || this.Capture.Suspended || this.NoteSessions?.Pending || this.NoteSessions?.Switching)
 		{
@@ -1013,7 +1016,7 @@ export default class CodexSidebarPlugin extends Plugin
 		{
 			clearTimeout(this.CaptureTimer);
 		}
-		this.CaptureTimer = setTimeout(() =>
+		const Capture = () =>
 		{
 			this.CaptureTimer = null;
 			if(this.NoteSessions?.Pending || this.NoteSessions?.Switching) { return; }
@@ -1025,7 +1028,10 @@ export default class CodexSidebarPlugin extends Plugin
 					this.refresh();
 				}
 			}).catch(() => {});
-		}, 150);
+		};
+		// Read the selection before clicking the composer can collapse it; debounce drag updates only.
+		if(Finished && this.Capture.LastView instanceof MarkdownView) { Capture(); }
+		else { this.CaptureTimer = setTimeout(Capture,150); }
 	}
 	clear_context(): void
 	{
@@ -1089,8 +1095,13 @@ export default class CodexSidebarPlugin extends Plugin
 		return Session ? { Key: JSON.stringify([Device, Id]), Turns: [...new Set(Session.Messages.filter(M => M.Role !== "reasoning" && M.TurnId && M.CompletionStatus === "completed" && !M.ArchivedOnly).map(M => M.TurnId!))] } : null;
 	}
 
+	private delta_refresh(): void
+	{
+		if(this.DeltaTimer===null && !this.Unloaded) { this.DeltaTimer=setTimeout(()=>{this.DeltaTimer=null;this.refresh();},40); }
+	}
 	refresh(): void
 	{
+		if(this.DeltaTimer!==null){clearTimeout(this.DeltaTimer);this.DeltaTimer=null;}
 		if(this.Unloaded)
 		{
 			return;
@@ -1799,7 +1810,17 @@ export default class CodexSidebarPlugin extends Plugin
 				this.Capture.track_view(); Context = await preparation_step(this.Capture.capture("选区", undefined, Ticket.Controller.signal), Ticket, this.Runtime) ?? await preparation_step(this.Capture.capture("当前位置", undefined, Ticket.Controller.signal), Ticket, this.Runtime);
 			}
 			if(!Context) { throw new Error("请先打开 Markdown 并捕获需要修改的选区或段落"); }
-			return await preparation_step(this.Edits.request(Question.trim(), structuredClone(Context), Options.Scope ?? edit_scope(this.State.Settings.EditScope), Options.Role ?? "auto", Ticket.Controller.signal), Ticket, this.Runtime);
+			const Scope=Options.Scope ?? edit_scope(this.State.Settings.EditScope);
+			const Request=(S:ContextSnapshot)=>preparation_step(this.Edits!.request(Question.trim(),structuredClone(S),Scope,Options.Role??"auto",Ticket.Controller.signal),Ticket,this.Runtime);
+			try { return await Request(Context); }
+			catch(E) {
+				if(!(E instanceof SelectionRenewal))throw E;
+				const Current=()=>this.Runtime.current(Ticket)&&this.State.ActiveId===Ticket.SessionId&&this.local_scope()===Ticket.Scope&&this.State.Settings.AttachContext&&this.Capture.LastView?.file?.path===E.Fresh.Path;
+				if(!Current())throw E;
+				this.Activity="等待核对原选区";this.refresh();
+				if(!await confirm_renewal(this.app,E.Fresh,Ticket.Controller.signal) || !Current()) { if(this.Runtime.current(Ticket))this.Runtime.finish(Ticket);return false; }
+				return await Request(E.Fresh);
+			}
 		}
 		catch(ErrorValue)
 		{
@@ -2472,7 +2493,7 @@ export default class CodexSidebarPlugin extends Plugin
 			this.history_changed(Session.Id, [Params.message.Id], !!Params.message.CompletionStatus);
 			if(Params.message.CompletionStatus) { this.persist_background(); }
 			else { this.stream_checkpoint(Session, Params.message.Id, Math.max(0, new TextEncoder().encode(Params.message.Text ?? "").byteLength - PreviousBytes)); }
-			if(Visible) { this.refresh(); } return;
+			if(Visible) { if(Params.message.CompletionStatus){this.refresh();}else{this.delta_refresh();} } return;
 		}
 		if(Message.method === "bridge/source-read") { if(Params.source) { this.add_read_source(Session, Params.turnId, Params.source); this.history_changed(Session.Id, Session.Messages.filter(M => M.TurnId === Params.turnId).map(M => M.Id), false); this.persist_background(); } if(Visible) { this.refresh(); } return; }
 		switch(Message.method)
@@ -2553,7 +2574,7 @@ export default class CodexSidebarPlugin extends Plugin
 		}
 		if(EventId) { this.history_changed(Session.Id, [EventId], Message.method === "item/completed"); }
 		else if(["turn/started", "turn/completed"].includes(Message.method ?? "")) { this.history_changed(Session.Id, Session.Messages.filter(M => M.TurnId === Params.turn.id).map(M => M.Id)); }
-		if(Visible) { this.refresh(); }
+		if(Visible) { if(Message.method==="item/agentMessage/delta" || Message.method==="item/reasoning/summaryTextDelta"){this.delta_refresh();}else{this.refresh();} }
 	}
 
 	private async handle_request(Message: RpcMessage): Promise<void>
@@ -2625,6 +2646,7 @@ export default class CodexSidebarPlugin extends Plugin
 
 	onunload(): void
 	{
+		if(this.DeltaTimer!==null){clearTimeout(this.DeltaTimer);this.DeltaTimer=null;}
 		const FinalTarget=this.state_target();
 		// Obsidian does not await Plugin.onunload; only fulfilled readback is durable.
 		void this.BackendSaves.close().then(()=>this.Checkpoints.close()).then(()=>this.persist_snapshot(this.target_state(FinalTarget),false,FinalTarget)).catch(E=>console.warn("Codex Sidebar: unload storage unfinished",error_text(E)));

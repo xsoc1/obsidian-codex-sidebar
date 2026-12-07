@@ -54,3 +54,9 @@ test("two simultaneous captures share the revision but only the latest selection
 	F.Capture.clear(); await F.run(); assert.equal(F.Counts.versions, 2);
 	F.File.path = "Other.md"; assert.equal((await F.run()).Path, "Other.md"); assert.equal(F.Counts.versions, 3);
 });
+
+test("focus loss during version lookup does not cancel the last non-empty selection", async () => {
+ const f=capture_fixture(); f.set("原文\n\n选择这句"); f.select(2);
+ const selected=f.run(); f.select(2,true); assert.equal(await f.run(),null);
+ const s=await selected; assert.equal(s?.SelectedText,"选择这句");assert.equal(f.Capture.Snapshot,s);
+});
