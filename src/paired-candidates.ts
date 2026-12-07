@@ -13,7 +13,8 @@ function terms(S: string): Set<string>
 	}
 	return T;
 }
-function score(Q: Set<string>, S: string): number { let N=0; for(const W of terms(S)) { if(Q.has(W)) { N++; } } return N; }
+const Generic = new Set("比较 对比 对照 原文 两段 指出 解释 区别 差异 相同 不同 什么 哪些 这里 这个 这段 一个 笔记 定义 条件 请问 the and for with that this".split(" "));
+function score(Q: Set<string>, S: string): number { let N=0; for(const W of terms(S)) { if(!Generic.has(W) && Q.has(W)) { N++; } } return N; }
 export async function reading_candidates(AppValue: App, A: ReadingExcerpt, Question: string): Promise<ReadingExcerpt[]>
 {
 	const Root=AppValue.vault.getFileByPath(A.Path); if(!Root) { throw Error("甲段文件不存在"); }
@@ -28,7 +29,7 @@ export async function reading_candidates(AppValue: App, A: ReadingExcerpt, Quest
 	for(const Child of (Root.parent?.children ?? [])) { if("extension" in Child) { offer(Child as TFile,false); } }
 	const Files=[...Pool.values()].map(X=>({...X,S:score(Q,X.File.basename+" "+(AppValue.metadataCache.getFileCache(X.File)?.headings ?? []).slice(0,24).map(H=>H.heading).join(" "))})).sort((X,Y)=>Number(Y.Linked)-Number(X.Linked)||Y.S-X.S||X.File.path.localeCompare(Y.File.path));
 	const Result:ReadingExcerpt[]=[], Leaves=AppValue.workspace.getLeavesOfType("markdown");
-	for(const {File} of Files.slice(0,3))
+	for(const {File,Linked} of Files.slice(0,3))
 	{
 		const Open=Leaves.map(L=>L.view as unknown as {file?:TFile;getViewData?:()=>string}).filter(V=>V.file?.path===File.path && typeof V.getViewData==="function");
 		const Buffers=[...new Set(Open.map(V=>V.getViewData!()))]; if(Buffers.length>1) { continue; }
@@ -39,12 +40,12 @@ export async function reading_candidates(AppValue: App, A: ReadingExcerpt, Quest
 			if(B.LineStart<Begin) { return []; }
 			if(B.Kind==="heading") { Heading=B.Text; return []; }
 			if(!B.Closed || !["paragraph","math","callout","list","table"].includes(B.Kind) || B.Text.length>1600 || B.Text.trim().length<3) { return []; }
-			return [{B,S:score(Q,B.Text)*2+score(Q,Heading)}];
+			const Relevance=score(Q,B.Text)*2+score(Q,Heading);
+			return Linked || Relevance>0 ? [{B,S:Relevance}] : [];
 		}).sort((X,Y)=>Y.S-X.S||X.B.From-Y.B.From).slice(0,2);
 		if(!Parts.length) { continue; }
 		const Version=await version_of(Text), CapturedAt=new Date().toISOString();
 		for(const {B} of Parts) { Result.push({Path,Text:B.Text,Version,CapturedAt,LineStart:B.LineStart,LineEnd:B.LineEnd,From:B.From,To:B.To,Mapping:"源文本"}); }
 	}
-	if(!Result.length) { throw Error("链接和同目录笔记中没有可用的短段落；可改用手选对读"); }
 	return Result;
 }

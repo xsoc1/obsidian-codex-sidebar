@@ -7,6 +7,23 @@ import { error_text } from "./ui-helpers";
 import { AgentNames, backend_name, type LocalAgent } from "./backend-profile";
 import { api_settings } from "./api-settings";
 
+function mount_api_settings(Root:HTMLElement, AppValue:App, Owner:SidebarOwner, Changed:()=>void):()=>void
+{
+	return api_settings(Root,Owner.Backend,async(Profile,Key,Catalog,SecretLink)=>{
+		try { await Owner.start_backend(Profile,Key,Catalog,SecretLink); return Owner.Status; }
+		finally { Changed(); }
+	},(Profile,Name,Catalog)=>Owner.save_connection_profile(Profile,Name,Catalog),
+	Owner.ApiSecrets?{ App:AppValue, Bindings:Owner.ApiSecrets }:undefined,Platform.isIosApp && Platform.isTablet);
+}
+
+export class ApiSetupModal extends Modal
+{
+	private Cleanup?:()=>void;
+	constructor(AppValue:App,private Owner:SidebarOwner) { super(AppValue); }
+	onOpen():void { this.titleEl.setText("配置 API 直连"); this.Cleanup=mount_api_settings(this.contentEl,this.app,this.Owner,()=>{}); }
+	onClose():void { this.Cleanup?.(); this.contentEl.empty(); }
+}
+
 export class CodexSettings extends PluginSettingTab
 {
 	private CloseApiSettings?: () => void;
@@ -47,11 +64,7 @@ export class CodexSettings extends PluginSettingTab
 				});
 			});
 		}
-		this.CloseApiSettings = api_settings(this.containerEl, Current, async (Profile, Key, Catalog, SecretLink) =>
-		{
-			try { await this.Owner.start_backend(Profile, Key, Catalog, SecretLink); return this.Owner.Status; }
-			finally { UpdateConnection(); }
-		}, (Profile,Name,Catalog)=>this.Owner.save_connection_profile(Profile,Name,Catalog), this.Owner.ApiSecrets ? { App: this.app, Bindings: this.Owner.ApiSecrets } : undefined);
+		this.CloseApiSettings = mount_api_settings(this.containerEl,this.app,this.Owner,UpdateConnection);
 		if(!Platform.isWin || Platform.isMobileApp) { return; }
 		let Agent: LocalAgent = Current?.Kind === "agent" ? Current.Agent : "claude";
 		let Path = Current?.Kind === "agent" ? Current.Path : "", AgentModel = Current?.Kind === "agent" ? Current.Model : "";
@@ -251,7 +264,7 @@ export class CodexSettings extends PluginSettingTab
 			catch(ErrorValue) { new Notice(error_text(ErrorValue)); }
 			finally { this.display(); }
 		}));
-		new Setting(this.containerEl).setName("行内补全").setDesc("编辑停顿后显示灰色建议. 在侧栏确认插入, Esc 取消, Ctrl+Alt+Space 手动请求. 保留 Obsidian 原生 Tab. 自动请求会消耗 Codex 用量, 使用当前模型的 low 档次.").addToggle(Toggle => Toggle.setValue(this.Owner.State.Settings.Completion).onChange(Value => this.Owner.set_completion(Value)));
+		new Setting(this.containerEl).setName("行内补全").setDesc("编辑停顿后显示灰色建议. 在侧栏确认插入, Esc 取消, Ctrl+Alt+Space 手动请求. 保留 Obsidian 原生 Tab. 开启后，输入停顿即向当前服务发送笔记路径、光标前最多 6000 和后最多 2000 个字符，可能消耗用量；确认只控制插入。").addToggle(Toggle => Toggle.setValue(this.Owner.State.Settings.Completion).onChange(Value => this.Owner.set_completion(Value)));
 		new Setting(this.containerEl).setName("补全等待时间 (毫秒)").setDesc("默认 1200, 最小 500. 继续输入或移动光标会取消旧请求.").addText(TextValue => TextValue.setValue(String(this.Owner.State.Settings.CompletionDelay)).onChange(async Value =>
 		{
 			const Delay = Number(Value);

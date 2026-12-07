@@ -8,15 +8,20 @@ type Labeled = { Label:string; E:ReadingExcerpt; Quote?:string };
 export class ReadingModal extends Modal
 {
 	private Renderer = new Component();
-	constructor(AppValue:App, private Rows:Labeled[], private Title:string) { super(AppValue); }
+	constructor(AppValue:App, private Rows:Labeled[], private Title:string, private Actions?:{Remove?:(Path:string)=>void; Confirm?:()=>void}) { super(AppValue); }
 	onOpen(): void
 	{
 		this.Renderer.load(); this.titleEl.setText(this.Title);
+		const Listed=new Set<string>();
 		for(const {Label,E,Quote} of this.Rows)
 		{
 			const Section=this.contentEl.createEl("section",{cls:"codex-paired-excerpt"});
 			Section.createEl("h4",{text:Label+" · "+E.Path});
 			Section.createEl("small",{text:"第 "+(E.LineStart+1)+"–"+(E.LineEnd+1)+" 行 · 捕获时原文"});
+			if(this.Actions?.Remove && Label.startsWith("候选") && !Listed.has(E.Path)) {
+				Listed.add(E.Path);
+				Section.createEl("button",{text:"移除此文件",attr:{type:"button","aria-label":"移除候选："+E.Path}}).onclick=()=>this.apply(()=>this.Actions!.Remove!(E.Path));
+			}
 			if(Quote) { Section.createEl("blockquote",{text:Quote}); }
 			if(E.Display && E.Display!==Quote) { Section.createEl("blockquote",{text:E.Display}); }
 			const Body=Section.createDiv({cls:"markdown-rendered"});
@@ -25,12 +30,18 @@ export class ReadingModal extends Modal
 			const B=Section.createEl("button",{text:"打开当前原文",attr:{type:"button"}});
 			B.onclick=()=>{ void open_source(this.app,source_reference(as_snapshot(E))[0]).then(R=>{ this.close(); if(R.Status!=="exact") { new Notice(R.Message); } }).catch(Err=>new Notice(String(Err))); };
 		}
+		if(this.Actions?.Confirm) { this.contentEl.createEl("button",{text:"使用这段作乙段",cls:"mod-cta",attr:{type:"button"}}).onclick=()=>this.apply(this.Actions!.Confirm!); }
 	}
+	private apply(Action:()=>void): void { try { Action(); this.close(); } catch(E) { this.close(); new Notice(E instanceof Error?E.message:String(E)); } }
 	onClose(): void { this.Renderer.unload(); this.contentEl.empty(); }
 }
-export function preview_pair(AppValue:App, S:ContextSnapshot): void
+export function confirm_cached_excerpt(AppValue:App,E:ReadingExcerpt,Confirm:()=>void):void
 {
-	const P=validate_pair(S); new ReadingModal(AppValue,[{Label:"甲",E:excerpt(S)},...P.Items.map((E,I)=>({Label:P.Mode==="agent"?"候选 B"+(I+1):"乙",E}))],P.Mode==="agent"?"跨文件对读候选":"原文对读").open();
+	new ReadingModal(AppValue,[{Label:"最近一次选区",E}],"没有当前选区，使用刚才捕获的这段？",{Confirm}).open();
+}
+export function preview_pair(AppValue:App, S:ContextSnapshot, Remove?:(Path:string)=>void): void
+{
+	const P=validate_pair(S); new ReadingModal(AppValue,[{Label:"甲",E:excerpt(S)},...P.Items.map((E,I)=>({Label:P.Mode==="agent"?"候选 B"+(I+1):"乙",E}))],P.Mode==="agent"?"跨文件对读候选":"原文对读",{Remove}).open();
 }
 export function render_pair_result(AppValue:App, Body:HTMLElement, Card:HTMLElement, S:ContextSnapshot, Answer:string): void
 {

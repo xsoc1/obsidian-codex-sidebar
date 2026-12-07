@@ -50,6 +50,13 @@ export function make_pair(S: ContextSnapshot, Mode: ReadingPair["Mode"], Items: 
 {
 	const A = as_snapshot(excerpt(S)); A.Heading = S.Heading; A.Pair = {schemaVersion:1, Mode, Items:structuredClone(Items)}; validate_pair(A); return A;
 }
+export function without_candidate_file(S: ContextSnapshot, Path: string): ContextSnapshot
+{
+	const P=validate_pair(S);
+	if(P.Mode!=="agent" || !P.Items.some(E=>E.Path===Path)) { throw Error("该文件不属于待发送候选"); }
+	const Items=P.Items.filter(E=>E.Path!==Path);
+	return make_pair(S,Items.length?"agent":"pin",Items);
+}
 function payload(E: ReadingExcerpt) { return {file:E.Path,lines:[E.LineStart+1,E.LineEnd+1],markdown:E.Text,...(E.Display ? {selected_rendered:E.Display}: {})}; }
 export function pair_prompt(S: ContextSnapshot): string
 {

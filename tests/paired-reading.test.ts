@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { as_snapshot, excerpt, make_pair, pair_choice, validate_pair } from "../src/paired-reading";
+import { as_snapshot, excerpt, make_pair, pair_choice, validate_pair, without_candidate_file } from "../src/paired-reading";
 import { reading_candidates } from "../src/paired-candidates";
 import { build_prompt, type ContextSnapshot } from "../src/prompt";
 import { answer_sources } from "../src/sources";
@@ -41,4 +41,19 @@ test("host shortlists links and nearby Markdown only; honours open editor, prove
 test("explicit condition followup distinguishes proof failure from counterexample",()=>{
  assert.ok(condition_selection("设空间完备"));assert.ok(!condition_selection("把两式相加"));
  assert.match(explanation_question("condition"),/其余假设/); assert.match(explanation_question("condition"),/整合后的完整说明/);
+});
+
+test("unlinked unrelated passages are not prepared for send; direct links survive vocabulary changes",async()=>{
+ const f=(path:string,body:string)=>({path,body,basename:path.split("/").pop(),extension:"md",stat:{size:100}});
+ const r=f(A.Path,""), b=f("讲义/目录.md","矩阵对角元求和。"), c=f("讲义/收据.md","苹果和香蕉。"), d=f("讲义/行程.md","前往火车站。");
+ Object.assign(r,{parent:{children:[r,b,c,d]}}); let linked=false;
+ const app:any={vault:{getFileByPath:()=>r,cachedRead:async(f:any)=>f.body},metadataCache:{getFileCache:(file:any)=>file===r&&linked?{links:[{link:b.path}]}:{},getFirstLinkpathDest:()=>b},workspace:{getLeavesOfType:()=>[]}};
+ assert.deepEqual(await reading_candidates(app,excerpt(A),"比较门槛"),[]);
+ linked=true;c.body+="\n\n门槛随位置变化。";
+ const items=await reading_candidates(app,excerpt(A),"比较门槛");
+ assert.deepEqual(items.map(i=>i.Text).sort(),[b.body,"门槛随位置变化。"].sort());
+ const original=make_pair(A,"agent",items), draft=without_candidate_file(original,b.path);
+ const replay=structuredClone(draft); assert.doesNotMatch(build_prompt("比较",replay,null),/对角元|苹果|火车站/);
+ assert.equal(validate_pair(draft).Items[0].Path,c.path);assert.equal(original.Pair!.Items.length,2);
+ assert.throws(()=>without_candidate_file(draft,b.path)); assert.throws(()=>build_prompt("比较",without_candidate_file(draft,c.path),null));
 });

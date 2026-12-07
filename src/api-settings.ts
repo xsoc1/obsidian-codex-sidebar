@@ -4,12 +4,15 @@ import { list_api_models } from "./api-models";
 import { error_text } from "./ui-helpers";
 import type { ApiSecretBindings } from "./api-secret-bindings";
 
-export function api_settings(Root: HTMLElement, Current: BackendProfile | null, Activate: (Profile: unknown, Key: string, Catalog?: ApiCatalogModel[], SecretLink?: string) => Promise<void | string>, Save?: (Profile: unknown, Name: string, Catalog?: ApiCatalogModel[]) => void, Secrets?: { App: App; Bindings: ApiSecretBindings }): () => void
+export function api_settings(Root: HTMLElement, Current: BackendProfile | null, Activate: (Profile: unknown, Key: string, Catalog?: ApiCatalogModel[], SecretLink?: string) => Promise<void | string>, Save?: (Profile: unknown, Name: string, Catalog?: ApiCatalogModel[]) => void, Secrets?: { App: App; Bindings: ApiSecretBindings }, IsIPad = false): () => void
 {
 	const Active = Current?.Kind === "api" ? Current : null;
 	let Provider: ApiProvider = Active?.Provider ?? "openai";
 	let Model = Active?.Model ?? "", Base = Active?.Provider === "compatible" ? Active.Base : "";
 	let Identity = Active?.Identity ?? "", Stream = Active?.Stream ?? "auto", Name = "";
+	const TransportChoices = new Map<ApiProvider,"auto"|"buffered">();
+	if(Active) { TransportChoices.set(Active.Provider, Stream); }
+	let TransportPicker: DropdownComponent | undefined;
 	let Selected: ApiProfile | undefined = Active ?? undefined, CatalogKnown = false;
 	let VisionToggle: ToggleComponent | undefined, ProtocolPicker: DropdownComponent | undefined, VisionSetting: Setting | undefined;
 	let ToolsToggle: ToggleComponent | undefined;
@@ -85,7 +88,7 @@ export function api_settings(Root: HTMLElement, Current: BackendProfile | null, 
 		.addDropdown(Dropdown =>
 		{
 			for(const [Id, Entry] of Object.entries(ApiProviders)) { Dropdown.addOption(Id, Entry.Label); }
-			Dropdown.setValue(Provider).onChange(Value => { Provider = Value as ApiProvider; HistoryTools=Provider!=="compatible"; ToolsToggle?.setValue(HistoryTools); ResetCredential(); Invalidate(); });
+			Dropdown.setValue(Provider).onChange(Value => { Provider = Value as ApiProvider; Stream = TransportChoices.get(Provider) ?? (IsIPad && Provider==="opencode"?"buffered":"auto"); TransportPicker?.setValue(Stream); HistoryTools=Provider!=="compatible"; ToolsToggle?.setValue(HistoryTools); ResetCredential(); Invalidate(); });
 		});
 	new Setting(Root).setName("自定义 HTTPS 基础地址").setDesc("仅自定义 OpenAI 兼容模式使用, 如 https://example.com/v1.")
 		.addText(Text => Text.setValue(Base).onChange(Value => { Base = Value; if(Provider === "compatible") { ResetCredential(); Invalidate(); } }));
@@ -183,7 +186,7 @@ export function api_settings(Root: HTMLElement, Current: BackendProfile | null, 
 	new Setting(Root).setName("请求协议").setDesc("与思考档次独立；默认根据服务商或模型目录选择，不会因错误自动换协议重发。")
 		.addDropdown(D => { ProtocolPicker = D; D.addOption("", "服务商或模型目录").addOption("chat", "Chat Completions").addOption("responses", "Responses").setValue("").onChange(V => PreviewSelection({ Protocol: V === "chat" || V === "responses" ? V : "auto" })); });
 	new Setting(Root).setName("响应传输").setDesc(`更改后须点「启用 API 直连」。${Active ? `打开设置时：${Active.Stream === "buffered" ? "原生整段" : "自动流式"}。` : ""}iPad 直连 OpenCode Go 建议选原生整段。`)
-		.addDropdown(D=>D.addOption("auto","自动流式").addOption("buffered","原生整段").setValue(Stream).onChange(V=>{Stream=V as typeof Stream;}));
+		.addDropdown(D=>{ TransportPicker=D; D.addOption("auto","自动流式").addOption("buffered","原生整段").setValue(Stream).onChange(V=>{Stream=V as typeof Stream; TransportChoices.set(Provider,Stream);}); });
 	new Setting(Root).setName("身份标签").setDesc("同一端点使用不同账号时填写不同标签。")
 		.addText(T=>T.setValue(Identity).onChange(V=>{Identity=V;ResetCredential();Invalidate();}));
 	new Setting(Root).setName("允许受限历史读取工具").setDesc("只允许读取当前会话的版本化原文。不支持工具的模型请关闭，改用宿主预算预取。").addToggle(T=>{ToolsToggle=T;T.setValue(HistoryTools).onChange(V=>{HistoryTools=V;});});

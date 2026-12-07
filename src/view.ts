@@ -17,9 +17,9 @@ import { render_edit } from "./edit/panel";
 import { edit_scope } from "./edit/options";
 import { ComposerActions, type ComposeAction } from "./edit/composer";
 import { MessageList, type MessageNode } from "./message-list";
-import { make_pair, excerpt, validate_pair } from "./paired-reading";
+import { make_pair, excerpt, validate_pair, without_candidate_file } from "./paired-reading";
 import { reading_candidates } from "./paired-candidates";
-import { preview_pair, render_pair_result } from "./paired-view";
+import { preview_pair, render_pair_result, confirm_cached_excerpt } from "./paired-view";
 import { SelectionPreview, selection_in_source, explanation_preview } from "./selection-preview";
 import { accessible_name, error_text } from "./ui-helpers";
 import { HistoryWindow } from "./history-window";
@@ -66,6 +66,7 @@ export class CodexView extends ItemView
 	private DraftError = "";
 	private DraftBlocked = false;
 	private DraftStatus!: HTMLElement;
+	private SkillHelp?: HTMLElement;
 	private DraftStatusKey = "";
 	private Attachment: CapturedMaterial | null = null;
 	private ConnectionRow!: HTMLElement;
@@ -246,6 +247,11 @@ export class CodexView extends ItemView
 		accessible_name(this.Input, "向 Codex 提问");
 		this.DraftStatus = this.ComposePanel.Body.createDiv({ cls: "codex-draft-state", attr: { role: "status" } });
 		this.Input.addEventListener("input", () => { this.save_draft(); this.refresh_compose_summary(); this.refresh_draft_status(); void this.Owner.NoteSessions?.flush(); });
+		this.SkillHelp=this.ComposePanel.Body.createDiv({cls:"codex-skill-help"});
+		this.SkillHelp.hidden=true;
+		this.SkillHelp.createSpan({text:"Codex 已连接，但缺少可用的 math-writing。"});
+		this.button(this.SkillHelp,"环境检查",()=>{void this.Owner.diagnose_environment().catch(E=>new Notice(error_text(E)));});
+		this.button(this.SkillHelp,"配置 API",()=>this.Owner.open_api_setup());
 		const Actions = this.ComposePanel.Body.createDiv({ cls: "codex-compose-actions" });
 		this.ComposeActions = new ComposerActions(Actions, this.Input, Mode => void this.send_input(Mode), () => void this.Owner.stop_turn());
 		this.ActivityTimer = setInterval(() => this.refresh_activity(), 1000);
@@ -309,7 +315,8 @@ export class CodexView extends ItemView
 		if(!this.SelectedAnswer) { this.ExplanationBar?.hide(); }
 		const Quote = this.Owner.AnswerQuote ?? this.SelectedAnswer;
 		const CanStop = (this.Owner as SidebarOwner & { CanStop?: boolean }).CanStop ?? (this.Owner.Busy && !!this.Owner.TurnId);
-		this.ComposeActions?.refresh(this.input_blocked() || !!this.Owner.BackendSaveBlocked, CanStop, !!this.Owner.AnswerQuote || !!this.current_material().Context?.Pair);
+		if(this.SkillHelp) { this.SkillHelp.hidden=!this.Owner.needs_math_setup; }
+		this.ComposeActions?.refresh(this.input_blocked() || !!this.Owner.needs_math_setup || !!this.Owner.BackendSaveBlocked, CanStop, !!this.Owner.AnswerQuote || !!this.current_material().Context?.Pair);
 		this.Input.disabled = !!this.Owner.BackendSaveBlocked;
 		this.refresh_compose_summary();
 		if(this.QuoteValue === Quote && this.QuoteCommitted === !!this.Owner.AnswerQuote) { return; }
@@ -569,21 +576,26 @@ export class CodexView extends ItemView
 		{
 			this.pair_action_button(Row,"用当前选区作乙段",async()=>{
 				const B=this.Owner.Capture.Snapshot;
-				const Next=await this.Owner.Capture.capture("选区") ?? B;
-				if(!Next) { throw Error("请先在同一笔记选取乙段"); }
-				Attach(make_pair(S,"manual",[excerpt(Next)]));
+				const Next=await this.Owner.Capture.capture("选区");
+				if(Next) { Attach(make_pair(S,"manual",[excerpt(Next)])); return; }
+				if(!B || !Current() || this.Owner.Capture.Snapshot!==B) { throw Error("请先在同一笔记选取乙段"); }
+				const E=excerpt(B), Pair=make_pair(S,"manual",[E]);
+				confirm_cached_excerpt(this.app,E,()=>{
+					if(this.Owner.Capture.Snapshot!==B) { throw Error("选区已变化，请重新选择乙段"); }
+					Attach(Pair);
+				});
 			});
 		}
 		if(!S.Pair || S.Pair.Mode==="pin")
 		{
-			this.pair_action_button(Row,"AI 跨文件对读",async()=>{ const A=excerpt(S); const Items=await reading_candidates(this.app,A,this.Input.value); Attach(make_pair(S,"agent",Items)); });
+			this.pair_action_button(Row,"AI 跨文件对读",async()=>{ const A=excerpt(S); const Items=await reading_candidates(this.app,A,this.Input.value); if(!Items.length) { throw Error("没有找到相关段落，可改用手选对读"); } Attach(make_pair(S,"agent",Items)); });
 		}
 		if(S.Pair)
 		{
 			const P=validate_pair(S);
 			const Caption=P.Mode==="pin"?"已留甲段，请在正文选另一段":P.Mode==="manual"?"已选甲、乙两段":"发送时由 AI 从 "+new Set(P.Items.map(E=>E.Path)).size+" 篇笔记、"+P.Items.length+" 段中择一";
 			Row.createSpan({text:Caption,cls:"codex-message-context"});
-			if(P.Items.length) { this.button(Row,P.Mode==="agent"?"查看待发送候选":"对读甲乙原文",()=>preview_pair(this.app,S)); }
+			if(P.Items.length) { this.button(Row,P.Mode==="agent"?"查看待发送候选":"对读甲乙原文",()=>preview_pair(this.app,S,P.Mode==="agent"?(Path)=>Attach(without_candidate_file(S,Path)):undefined)); }
 		}
 	}
 	private supplement_pdf(Snapshot: ContextSnapshot): void

@@ -920,6 +920,8 @@ test("question-only chat and answer quotes do not acquire edit tasks; missing sk
 		assert.equal(await F.Instance.send_chat("修改这里", Source, null, { Mode: "edit" }), false);
 		assert.equal(F.Instance.Edits.Store.Data.Writes.length, 0);
 		assert.match(F.Instance.Status, /math-writing|技能/);
+		assert.equal(F.Instance.needs_math_setup,true);
+		F.Instance.close_connection(); assert.equal(F.Instance.needs_math_setup,false);
 	}
 	finally { F.Instance.onunload(); }
 });
@@ -1154,16 +1156,18 @@ test("plugin settings own note routing and modification scope, persist choices, 
 
 test("loading legacy state normalizes an absent or unsupported edit range without changing chat snapshots", async () =>
 {
-	for(const Scope of [undefined, "all-vault", null])
+	for(const [Scope,Completion] of [[undefined,true],["all-vault",false],[null,undefined]])
 	{
 		const F = await mobile_fixture();
+		assert.equal(F.Instance.State.Settings.Completion,false);
 		F.Instance.Session.Messages.push({ Id: "saved", Role: "assistant", Text: "原文 $x=1$." });
 		await F.Instance.persist(); F.Instance.onunload();
-		const Path = `${F.Instance.manifest.dir}/remote-${F.Instance.Remote.CacheId}-state.json`, Data = JSON.parse(F.Files.get(F.Instance.RemoteStatePath)!); delete Data.SchemaVersion; Data.Settings.EditScope = Scope;
+		const Path = `${F.Instance.manifest.dir}/remote-${F.Instance.Remote.CacheId}-state.json`, Data = JSON.parse(F.Files.get(F.Instance.RemoteStatePath)!); delete Data.SchemaVersion; Data.Settings.EditScope = Scope; Data.Settings.Completion = Completion;
 		const History = JSON.stringify(Data.Sessions), LegacyRaw = JSON.stringify(Data), LegacyFiles = new Map([[Path, LegacyRaw]]);
 		const Restart = await mobile_fixture(undefined, { Files: LegacyFiles, Local: F.Local });
 		try
 		{
+			assert.equal(Restart.Instance.State.Settings.Completion,Completion ?? true);
 			assert.equal(Restart.Instance.State.Settings.EditScope, "ai");
 			assert.equal(JSON.stringify(Restart.Instance.State.Sessions), History);
 			assert.equal(LegacyFiles.get(Path), LegacyRaw, "migration keeps the original legacy file unchanged");

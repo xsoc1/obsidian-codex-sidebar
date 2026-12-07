@@ -760,3 +760,6 @@
 .codex-paired-excerpt pre { white-space: pre-wrap; }
 button.codex-paired-citation { display: inline; height: auto; padding: 0; border: 0; box-shadow: none; background: transparent; color: var(--link-color); font: inherit; text-decoration: underline; }
 .codex-explanation-actions button[hidden] { display: none; }
+
+.codex-skill-help:not([hidden]) { display:flex; flex-wrap:wrap; gap:var(--size-4-1); }
+.codex-skill-help span { flex-basis:100%; }

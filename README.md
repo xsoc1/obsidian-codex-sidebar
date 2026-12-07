@@ -4,7 +4,7 @@
 
 从 2.0.0-beta.4 起, iPad 和桌面可以用 API Key 直接连接 OpenAI、DeepSeek、OpenCode Go、Google AI Studio 或 OpenAI 兼容服务. 也可使用原有独立远程桥. Windows 另有后台 Agent 入口. [连接方式与设置](docs/backends.md)
 
-**[2.0.0-beta.31](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.0.0-beta.31)**：选中 Markdown 的一段，可以与同篇另一段对读，也可以让 AI 从其他笔记的候选段落中选乙段。回答中的短引可点回捕获时的原文。[速度设置](docs/backends.md#codex-速度) · [数学写作规则](docs/development.md#math-writing-是独立的私有依赖) · [交互说明](docs/interactive-answers.md)
+**[2.0.0-rc.1（候选版）](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.0.0-rc.1)**：比较同篇两段时，失焦后可核对刚才的选区。跨文件对读可先看候选、逐篇移除，再发给模型。回答中的短引可点回捕获时的原文。[速度设置](docs/backends.md#codex-速度) · [数学写作规则](docs/development.md#math-writing-是独立的私有依赖) · [交互说明](docs/interactive-answers.md)
 
 <img src="docs/assets/sidebar-glass.png" width="420" alt="Codex Sidebar 磨砂界面示例, 展示数学回答与提问区">
 
@@ -17,7 +17,7 @@
 - **回答追问**: 选中回答中的一段继续提问, 可将补充解释融入完整原说明, 方便连接上下文.
 - **会话管理**: 随笔记切换对应会话, 保留历史; 优先恢复当前会话, 其他正文按需读取, 长会话分段浏览. 问题先保存再提交, 断线后核对原操作. 支持设备本地草稿、编辑问题、分支重发、确认删除与完整会话导出, 沿用原始来源快照.
 - **链接预览与来源回跳**: 普通点击在浮窗预览库内文件, 网页链接照常打开. 来源清单预览保留原定位; 版本变化时明确说明可核对的位置. 连续追问可跳回原说明与最新整合回答.
-- **行内补全**: 编辑停顿后提出短续写, 在侧栏确认插入. 保留 Obsidian 原生 Tab 和中文输入法行为.
+- **行内补全**: 新安装默认关闭。在设置中开启后，编辑停顿时提出短续写, 在侧栏确认插入. 保留 Obsidian 原生 Tab 和中文输入法行为.
 - **模型选择**: 选择实际可用的模型、思考档次与 Codex 速度, 自动保存选择; 按需显示上下文占用和请求状态.
 - **磨砂界面**: 顶部工具区与输入区采用局部磨砂, 正文保持清晰. 支持明暗主题、窄栏和独立折叠; 系统要求减少透明效果时使用不透明表面.
 
@@ -25,21 +25,21 @@
 
 ### Windows
 
-电脑需安装完整的 Codex CLI 运行包, 并在 Codex 中启用 `math-writing` 技能. 插件每轮会显式加载该技能. CLI 路径留空时会查找 PATH 和 Windows 上的 Codex 应用缓存.
+若选择 **启动本机 Codex**，电脑需安装完整的 Codex CLI 运行包, 并在 Codex 中启用 `math-writing` 技能. 插件每轮会显式加载该技能. CLI 路径留空时会查找 PATH 和 Windows 上的 Codex 应用缓存.
 
-在 beta.4 的插件设置中点击 **启动本机 Codex** 即可连接电脑已有的登录. 本机 Codex 也可以用临时 OpenAI API Key 登录. 若要使用其他本机 Agent, 在 **Windows 本机 Agent** 中选择 Claude Code、Antigravity 或 DeepSeek Harness.
+在插件设置中点击 **启动本机 Codex** 即可连接电脑已有的登录. 本机 Codex 也可以用临时 OpenAI API Key 登录. 若要使用其他本机 Agent, 在 **Windows 本机 Agent** 中选择 Claude Code、Antigravity 或 DeepSeek Harness.
 
 `math-writing` 目前是独立私有依赖, 本仓库不提供其下载包, 也不承诺它由 OpenAI 官方供应. 已取得技能的用户按 Codex 支持目录安装启用, 再在插件设置中运行“环境检查”. 获取边界与安装说明见 [开发与依赖](docs/development.md).
 
-**使用 BRAT**: 在 BRAT 中添加仓库 `xsoc1/obsidian-codex-sidebar`, 安装最新正式版, 然后在 Obsidian 的社区插件中启用 Codex Sidebar.
+**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，试用本轮请选择确切版本 **2.0.0-rc.1**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
 
 **手动安装**:
 
-1. 从 [Releases](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 下载 `codex-sidebar-版本号.zip`.
+1. 从[所选版本的发布页](https://github.com/xsoc1/obsidian-codex-sidebar/releases) 下载 `codex-sidebar-版本号.zip`.
 2. 将包内文件放入笔记库的 `.obsidian/plugins/codex-sidebar/`.
 3. 在 Obsidian 中启用插件. 升级时只替换插件程序, 保留会话、事务日志和设备缓存.
 
-`2.0.0-beta.31` 属于预发布版本，在 BRAT 中需指定此版本。beta.15 独立桥可继续用标准或 Fast；远程 Ultrafast 需要更新独立桥。[升级说明](docs/migration.md)
+API 直连不需要 Codex CLI 或私有技能；选择远程 Codex 时，技能安装在运行桥的电脑上。beta.15 独立桥可继续用标准或 Fast；远程 Ultrafast 需要更新独立桥。[升级说明](docs/migration.md)
 
 
 ### iPad

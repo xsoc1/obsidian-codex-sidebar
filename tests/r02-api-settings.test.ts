@@ -11,7 +11,7 @@ import { direct_api } from "../src/direct-api";
 import { ApiSecretBindings } from "../src/api-secret-bindings";
 
 const Code = buildSync({ entryPoints: ["src/api-settings.ts"], bundle: true, platform: "browser", format: "cjs", external: ["obsidian"], write: false }).outputFiles[0].text;
-function settings_fixture(Http: (Request: any) => Promise<any>, Current: ApiProfile | null = null, Bindings?: ApiSecretBindings)
+function settings_fixture(Http: (Request: any) => Promise<any>, Current: ApiProfile | null = null, Bindings?: ApiSecretBindings, IsIPad = false)
 {
 	const Settings: any[] = [], Attempts: any[] = [], Saved: any[] = [];
 	let FailActivation = false;
@@ -56,7 +56,7 @@ function settings_fixture(Http: (Request: any) => Promise<any>, Current: ApiProf
 	{
 		Attempts.push({ Profile, Key, Catalog, ...(Alias ? { Alias } : {}) });
 		if(FailActivation) { throw Error("original activation failure"); }
-	}, (Profile: any, Name: string, Catalog?: any[]) => Saved.push({ Profile, Name, Catalog }), Bindings ? { App: {}, Bindings } : undefined);
+	}, (Profile: any, Name: string, Catalog?: any[]) => Saved.push({ Profile, Name, Catalog }), Bindings ? { App: {}, Bindings } : undefined, IsIPad);
 	const Row = (Name: string) => { const Found = Settings.find(S => S.Name === Name); assert.ok(Found, Name); return Found; };
 	const Control = (Name: string, Type: string) => { const Found = Row(Name).Controls.find((C: any) => C.Type === Type); assert.ok(Found, Name + Type); return Found; };
 	return { Row, Control, Attempts, Saved, Close, fail_activation: (Value: boolean) => { FailActivation = Value; } };
@@ -267,4 +267,17 @@ test("R02 legacy image enablement does not cross a model, endpoint or provider c
 		assert.equal(F.Saved.at(-1).Profile.Vision, false); assert.equal(F.Saved.at(-1).Profile.Selection.Vision.Manual, undefined);
 	}
 	finally { F.Close(); }
+});
+
+test("only new iPad Go drafts prefer the native response; saved and explicit choices survive", () => {
+ for(const [tablet, active, expected] of [[true,false,"buffered"],[false,false,"auto"],[true,true,"auto"]] as const) {
+  const profile=active ? backend_profile({Kind:"api",Provider:"opencode",Model:"test"}) as ApiProfile : null;
+  const f=settings_fixture(async()=>assert.fail("draft must not submit"),profile,undefined,tablet);
+  try {
+   const provider=f.Control("API 直连","dropdown"), transport=f.Control("响应传输","dropdown");
+   provider.Change("opencode"); assert.equal(transport.Value,expected);
+   transport.Change("auto"); provider.Change("deepseek"); provider.Change("opencode");
+   assert.equal(transport.Value,"auto"); assert.equal(f.Attempts.length,0);
+  } finally { f.Close(); }
+ }
 });

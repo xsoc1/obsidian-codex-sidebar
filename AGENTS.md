@@ -1,5 +1,9 @@
 # Codex Sidebar maintenance
 
+- 2026-12-07: User approved a release candidate before the stable cut. RC.1 requires consent for a cached second selection, excludes unlinked zero-match passages, supports removing candidate files before send, and changes only fresh defaults for completion and iPad Go transport. Missing Codex skill offers diagnosis or explicit API setup. Windows 1.1.0 direct upgrade, real frozen-source branch and confirmed write/undo passed in an original scratch vault; daily Windows RC restored its prior local connection. Keep stable gated on device and minimum-host checks. [Acceptance, installation and rollback](docs/releases/2.0.0-rc.1.md).
+
+- 2026-12-07: User requested improvements and a readiness assessment before the 2.0 stable release. [RC priorities, reproducible probes and device gates](docs/research/stable-2-readiness.md) distinguish two reproduced beta.31 pairing issues from onboarding recommendations. [Channel audit](docs/research/stable-2-channel.md) distinguishes GitHub Latest, BRAT prereleases and the archived Tandem entry sharing this ID. No stable release or implementation decision was made.
+
 - 2026-12-05: User approved paired selections and condition follow-ups and requested agent-selected cross-file reading. beta.31 keeps an explicit session attachment: the client shortlists bounded excerpts from links/sibling Markdown, the model selects a passage or abstains in the existing turn, and each side remains tied to its original revision. Ordinary questions do not opt in. Windows installed and reconnected; public beta.31 source `40fd993` and seven assets verified. [Interaction and limits](docs/interactive-answers.md#原文对读), [release](docs/releases/2.0.0-beta.31.md).
 
 ## Current scope

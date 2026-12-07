@@ -16,7 +16,7 @@ import type { RpcMessage } from "./rpc";
 import { RemoteConnection, remote_url, type RemoteConfig, type RpcConnection } from "./remote";
 import { browser_http, type BrowserRequest } from "./browser-http";
 import { native_http } from "./native-http";
-import { math_writing_skill, skill_input, type SkillInput } from "./skills";
+import { MissingMathWriting, math_writing_skill, skill_input, type SkillInput } from "./skills";
 import { selected_model, initial_selection, run_speed, speed_options, run_options, context_usage, type ModelInfo, type RunSettings, type RunSpeed } from "./controls";
 import { ObsidianWriteHost } from "./edit/obsidian-host";
 import { task_prompt, type TaskSpec } from "./edit/task";
@@ -42,7 +42,7 @@ import { new_session, prune_sessions, restore_sessions, delete_session_plan, mes
 import { DeleteSessionDialog } from "./session-dialog";
 import type { CacheContext } from "./edit/cache";
 import { CodexView } from "./view";
-import { CodexSettings } from "./settings";
+import { ApiSetupModal, CodexSettings } from "./settings";
 import { environment_diagnostics, type DiagnosticProbe } from "./diagnostics";
 import { RunLifecycle, PreparationCancelled, preparation_step, type PreparationTicket } from "./runtime/lifecycle";
 import { send_intent, validate_outbox, normalize_outbox, type SendIntent } from "./runtime/outbox";
@@ -435,6 +435,9 @@ export default class CodexSidebarPlugin extends Plugin
 	private BackendReasoning = new Map<string, ApiCatalogModel["Reasoning"]>();
 	private HostInfo: { cwd: string; vault: string; cli: string; client: string; mathWritingVersion?: string; pdfPageImages?: number } | null = null;
 	private Connecting: Promise<void> | null = null;
+	private MissingSkillOn: RpcConnection | null = null;
+	get needs_math_setup():boolean { return !!this.Connection && !this.Backend && this.Connection===this.MissingSkillOn; }
+	open_api_setup():void { new ApiSetupModal(this.app,this).open(); }
 	private LoadingSkill: Promise<SkillInput> | null = null;
 	private LoadedThread: string | null = null;
 	private Generation = 0;
@@ -475,6 +478,7 @@ export default class CodexSidebarPlugin extends Plugin
 		this.MathWritingSkill = null;
 		this.LoadingSkill = null;
 		this.SkillStatus = "math-writing: 连接后检查";
+		this.MissingSkillOn = null;
 	}
 
 	connection_choices(): { Id: string; Label: string; Active: boolean }[]
@@ -646,7 +650,7 @@ export default class CodexSidebarPlugin extends Plugin
 		}
 		this.State = prune_sessions({
 			...Saved, SchemaVersion: 2 as const,
-			Settings: { CliPath: "", Model: "", Effort: "", Fast: false, ShowUsage: true, Instructions: DefaultInstructions, AttachContext: true, AutoCapture: true, Completion: !this.Backend, CompletionDelay: 1200, ObsidianCliPath: "", ...Saved?.Settings, EditScope: edit_scope(Saved?.Settings?.EditScope) },
+			Settings: { CliPath: "", Model: "", Effort: "", Fast: false, ShowUsage: true, Instructions: DefaultInstructions, AttachContext: true, AutoCapture: true, Completion: !!Saved && !this.Backend, CompletionDelay: 1200, ObsidianCliPath: "", ...Saved?.Settings, EditScope: edit_scope(Saved?.Settings?.EditScope) },
 			Sessions,
 			ActiveId: Sessions.some(Value => Value.Id === Saved?.ActiveId) ? Saved!.ActiveId! : Sessions[0].Id,
 			...(Saved?.DeletedSessionIds !== undefined ? { DeletedSessionIds: Saved.DeletedSessionIds } : {})
@@ -954,10 +958,10 @@ export default class CodexSidebarPlugin extends Plugin
 				}
 				if(!this.Remote.Enabled && !this.Desktop!.existsSync(Skill.path))
 				{
-					throw new Error("math-writing 的 SKILL.md 不存在, 请重新安装技能并重连");
+					throw new MissingMathWriting("math-writing 的 SKILL.md 不存在, 请重新安装技能并重连");
 				}
 				const Version = this.Remote.Enabled ? this.HostInfo?.mathWritingVersion ?? "未确认" : this.Desktop!.skill_version(Skill.path);
-				this.MathWritingSkill = Skill;
+				this.MissingSkillOn = null; this.MathWritingSkill = Skill;
 				this.SkillStatus = `math-writing 就绪 (${Version}), 每次请求加载${Version === "未确认" ? "; 入门使用内置等效规则" : ""}`;
 				this.refresh();
 				return Skill;
@@ -966,6 +970,7 @@ export default class CodexSidebarPlugin extends Plugin
 			{
 				if(this.Connection === Connection && !this.Unloaded)
 				{
+					this.MissingSkillOn = ErrorValue instanceof MissingMathWriting ? Connection : null;
 					this.SkillStatus = `math-writing 未就绪: ${error_text(ErrorValue)}`;
 					this.refresh();
 				}
@@ -1238,7 +1243,7 @@ export default class CodexSidebarPlugin extends Plugin
 		this.RemoteStatePath = this.state_path(true);
 		this.save_remote_config();
 		localStorage.setItem(this.BackendStorage, JSON.stringify(Backend));
-		this.State = prune_sessions(Saved?.Sessions?.length ? Saved : { Settings: { ...this.State.Settings, Model: "", Effort: "", Fast: false, Speed: undefined, Completion: !Backend }, Sessions: [new_session()], ActiveId: "" });
+		this.State = prune_sessions(Saved?.Sessions?.length ? Saved : { Settings: { ...this.State.Settings, Model: "", Effort: "", Fast: false, Speed: undefined, Completion: false }, Sessions: [new_session()], ActiveId: "" });
 		this.State.Settings.EditScope = edit_scope(this.State.Settings.EditScope);
 		if(!this.State.Sessions.some(Value => Value.Id === this.State.ActiveId))
 		{
@@ -2432,7 +2437,7 @@ export default class CodexSidebarPlugin extends Plugin
 
 	private handle_message(Message: RpcMessage): void
 	{
-		if(Message.method === "skills/changed") { this.MathWritingSkill = null; this.SkillStatus = "math-writing 已变更, 下次请求重新检查"; this.refresh(); return; }
+		if(Message.method === "skills/changed") { this.MissingSkillOn=null; this.MathWritingSkill = null; this.SkillStatus = "math-writing 已变更, 下次请求重新检查"; this.refresh(); return; }
 		if(Message.id !== undefined && Message.method) { void this.handle_request(Message); return; }
 		const Params = Message.params;
 		if(Message.method === "bridge/recovering") { this.Runtime.stage("recovering"); this.Status = Params?.message ?? "正在核对状态与恢复事件监听"; this.refresh(); return; }
