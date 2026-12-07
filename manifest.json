@@ -1,8 +1,8 @@
 {
 	"id": "codex-sidebar",
 	"name": "Codex Sidebar",
-	"version": "2.0.0-rc.1",
-	"minAppVersion": "1.7.2",
+	"version": "2.0.0",
+	"minAppVersion": "1.15.1",
 	"description": "Private Codex chat sidebar with note context, PDF reading and reviewed note edits.",
 	"author": "HuangZY",
 	"isDesktopOnly": false

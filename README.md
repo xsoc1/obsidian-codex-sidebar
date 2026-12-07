@@ -4,7 +4,7 @@
 
 从 2.0.0-beta.4 起, iPad 和桌面可以用 API Key 直接连接 OpenAI、DeepSeek、OpenCode Go、Google AI Studio 或 OpenAI 兼容服务. 也可使用原有独立远程桥. Windows 另有后台 Agent 入口. [连接方式与设置](docs/backends.md)
 
-**[2.0.0-rc.1（候选版）](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.0.0-rc.1)**：比较同篇两段时，失焦后可核对刚才的选区。跨文件对读可先看候选、逐篇移除，再发给模型。回答中的短引可点回捕获时的原文。[速度设置](docs/backends.md#codex-速度) · [数学写作规则](docs/development.md#math-writing-是独立的私有依赖) · [交互说明](docs/interactive-answers.md)
+**[2.0.0 正式版](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.0.0)**：比较同篇两段时，失焦后可核对刚才的选区。跨文件对读可先看候选、逐篇移除，再发给模型。回答中的短引可点回捕获时的原文。[速度设置](docs/backends.md#codex-速度) · [数学写作规则](docs/development.md#math-writing-是独立的私有依赖) · [交互说明](docs/interactive-answers.md)
 
 <img src="docs/assets/sidebar-glass.png" width="420" alt="Codex Sidebar 磨砂界面示例, 展示数学回答与提问区">
 
@@ -23,6 +23,8 @@
 
 ## 安装
 
+本版要求 **Obsidian 1.15.1 或更高版本**，桌面与 iPad 相同。旧宿主请先更新 Obsidian；若暂不升级宿主，可继续使用已装的插件版本。需要旧正式版时请选 [1.1.0](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/1.1.0)（要求 Obsidian 1.7.2+）。
+
 ### Windows
 
 若选择 **启动本机 Codex**，电脑需安装完整的 Codex CLI 运行包, 并在 Codex 中启用 `math-writing` 技能. 插件每轮会显式加载该技能. CLI 路径留空时会查找 PATH 和 Windows 上的 Codex 应用缓存.
@@ -31,7 +33,7 @@
 
 `math-writing` 目前是独立私有依赖, 本仓库不提供其下载包, 也不承诺它由 OpenAI 官方供应. 已取得技能的用户按 Codex 支持目录安装启用, 再在插件设置中运行“环境检查”. 获取边界与安装说明见 [开发与依赖](docs/development.md).
 
-**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，试用本轮请选择确切版本 **2.0.0-rc.1**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
+**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **2.0.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
 
 **手动安装**:
 
