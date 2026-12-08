@@ -109,6 +109,7 @@ export class CodexView extends ItemView
 	private LinkPreview: SidebarLinkPreview;
 	private HistoryStates = new Map<string, HistoryRenderState>();
 	private EditState = new EditViewState();
+	private RenderSession = "";
 	private RenderTimer: ReturnType<typeof setTimeout> | null = null;
 	private LastRendered = "";
 	private Rendering = false;
@@ -836,13 +837,16 @@ export class CodexView extends ItemView
 		const Background = this.ContextElement.querySelector<HTMLElement>(".codex-explanation-background");
 		if(Background) { Background.hidden = !Material.Context; }
 
+		const Switched = this.RenderSession !== Session.Id;
+		this.RenderSession = Session.Id;
+		if(Switched && this.RenderTimer) { clearTimeout(this.RenderTimer); this.RenderTimer = null; }
 		if(!this.RenderTimer)
 		{
 			this.RenderTimer = setTimeout(() =>
 			{
 				this.RenderTimer = null;
 				void this.render_messages();
-			}, this.Owner.Busy ? 16 : 100);
+			}, Switched ? 0 : this.Owner.Busy ? 16 : 100);
 		}
 		void this.Owner.NoteSessions?.flush();
 	}

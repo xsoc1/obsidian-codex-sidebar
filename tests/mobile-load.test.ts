@@ -738,6 +738,59 @@ test("native note event handlers in the mobile-safe bundle switch locally withou
 	finally { P.onunload(); }
 });
 
+test("warm note switches expose the right source before disk I/O, queued revisits keep the last focus and full history", async () =>
+{
+	const F = await mobile_fixture(), P = F.Instance, Gate = deferred();
+	const visit = (Name: string) => { source_view(F, Name + ".md", "# " + Name); F.emit("file-open"); return P.NoteSessions.flush(); };
+	try
+	{
+		await visit("A"); const A = P.Session.Id;
+		P.Session.Messages.push({ Id:"a", Role:"assistant", Text:"A 的原回答" });
+		await visit("B"); const B = P.Session.Id;
+		const Before = P.Writes.Stats.coalesced;
+		const Block = P.Writes.enqueue(() => Gate.Promise);
+		for(const [Name, Id] of [["A", A], ["B", B], ["A", A]])
+		{
+			const Done = visit(Name);
+			await wait_until(() => P.Session.Id === Id && !P.NoteSessions.Switching, "warm note ready without releasing disk");
+			await Done; assert.equal(P.Capture.Snapshot.Path, Name + ".md");
+		}
+		assert.equal(P.Writes.Stats.coalesced - Before, 2);
+		assert.equal(JSON.parse(F.Files.get(P.RemoteStatePath)!).ActiveId, B);
+		P.Session.Messages.push({ Id:"later", Role:"assistant", Text:"not part of the earlier checkpoint" });
+		Gate.resolve(); await Block; await P.SaveQueue;
+		const Durable = JSON.parse(F.Files.get(P.RemoteStatePath)!);
+		assert.equal(Durable.ActiveId, A); assert.equal(Durable.Sessions.find((s:any)=>s.Id===A).Messages[0].Text, "A 的原回答");
+		assert.equal(Durable.Sessions.find((s:any)=>s.Id===A).Messages.length,1);
+		const NewGate=deferred(), Hold=P.Writes.enqueue(()=>NewGate.Promise);
+		const Cold=visit("C");
+		try {
+			await wait_until(()=>P.Session.Id!==A,"first local session selected");
+			assert.equal(P.NoteSessions.Switching,true);
+		} finally { NewGate.resolve(); }
+		await Hold; await Cold;
+		assert.equal(JSON.parse(F.Files.get(P.RemoteStatePath)!).ActiveId,P.Session.Id);
+		assert.equal(F.browser_requests(),0);
+	}
+	finally { Gate.resolve(); P.onunload(); }
+});
+
+for(const Fails of [false, true]) test("obsolete history load cannot select or block the new note: " + (Fails ? "failed" : "finished"), async () =>
+{
+	const F = await mobile_fixture(), P = F.Instance, Enter = deferred(), Release = deferred();
+	const visit = (Name:string) => { source_view(F,Name+".md","# "+Name); F.emit("file-open"); return P.NoteSessions.flush(); };
+	try
+	{
+		await visit("A"); const A = P.Session.Id; await visit("B"); const B = P.Session.Id;
+		await visit("C"); const seen:string[] = [], refresh = P.refresh.bind(P), load=P.ensure_session_history.bind(P);
+		P.refresh=()=>{seen.push(P.Session.Id);refresh();};
+		P.ensure_session_history=async(id:string)=>{if(id===A){Enter.resolve();await Release.Promise;if(Fails)throw Error("obsolete load failed");}return load(id);};
+		const first=visit("A"); await Enter.Promise; void visit("B"); Release.resolve(); await first; await P.NoteSessions.flush();
+		assert.equal(P.Session.Id,B);assert.ok(!seen.includes(A));assert.equal(P.Capture.Snapshot.Path,"B.md");
+	}
+	finally { Release.resolve(); P.onunload(); }
+});
+
 test("bridge restore retains locally linked note sessions and the intended active conversation and client edit scope without mixing local mappings into remote state", async () =>
 {
 	for(const ServerScope of [undefined, "ai"])

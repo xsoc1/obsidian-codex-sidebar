@@ -1,4 +1,4 @@
-// Only replaceable stream bodies use this lane. Durable operation barriers use enqueue without a key.
+// Only replaceable stream bodies and local note-focus checkpoints use keys. Durable operation barriers use enqueue without a key.
 interface Job
 {
 	Key?: string;

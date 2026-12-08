@@ -1,5 +1,8 @@
 # Codex Sidebar maintenance
 
+- 2026-12-08: User requested faster note-linked chat switching. Prioritize rendering the new conversation and permit warm navigation once its context is ready. Freeze snapshots at enqueue time; only automatic local focus saves are coalescible, never first creation, history hydration, manual selection or send/write barriers. Obsolete hydration must not activate an earlier note or block the latest one. Native Windows warm-switch median (correct answer visible and route ready) was 246 ms on 2.0.1 versus 25.5 ms on 2.0.2 in the same 4 MB original fixture. [Reproduction, limits and rollback](docs/releases/2.0.2.md).
+
+
 - 2026-12-08: User reported discontinuous local streaming animation and repeated source selection on edit preview. 2.0.1 keeps live answer cards and completed Markdown blocks stable, paces newly received prose, and preserves complete editor selections across sidebar focus loss and background-only truncation. When only other text changed, offer an explicitly confirmed unique verbatim selection in the same document; never relocate replay or write approval. Windows synthetic native flow: retained formula DOM and exact terminal text; cancellation sends nothing and confirmation requests one preview without writing. Run `npm run build`, `npm test` and the synthetic native probe in `scripts/check-live-typing.cjs`. Stable 2.0.1 (03fe48f) installed with original local connection and session restored. A real Codex turn streamed a complete math answer; another produced the exact requested preview without writing. Both CI workflows passed; Latest and public program files read back. [Release and rollback](docs/releases/2.0.1.md).
 
 

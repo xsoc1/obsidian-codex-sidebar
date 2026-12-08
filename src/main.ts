@@ -784,10 +784,14 @@ export default class CodexSidebarPlugin extends Plugin
 				activate: async (Id, Path) =>
 				{
 					if(this.note_switch_blocked()) { throw new Error("当前会话尚未空闲, 未自动切换"); }
-					if(!this.State.Sessions.some(Value => Value.Id === Id)) { this.State.Sessions.push({ ...new_session(), Id, Title: Path.split("/").at(-1)!.replace(/\.(md|pdf)$/i, "") }); }
-					await this.choose_session(Id, true);
-					if(this.CaptureTimer) { clearTimeout(this.CaptureTimer); this.CaptureTimer = null; }
-					this.Capture.clear(); this.Capture.track_view();
+					const Router = this.NoteSessions;
+					const Current = () => !this.Unloaded && this.NoteSessions === Router && Router?.Path === Path && Router.Data.Enabled && !Router.Manual;
+					const Exists = this.State.Sessions.some(S => S.Id === Id);
+					const Revisit = Exists && this.State.Sync?.History?.[Id]?.Status !== "unloaded";
+					if(!Exists) { this.State.Sessions.push({ ...new_session(), Id, Title: Path.split("/").at(-1)!.replace(/\.(md|pdf)$/i, "") }); }
+					await this.choose_session(Id, true, { Current, Revisit });
+					if(!Current() || Router?.Pending || this.State.ActiveId !== Id) { return; }
+					this.Capture.track_view();
 					const View = this.Capture.LastView;
 					if(this.State.Settings.AutoCapture && note_file_path(View) === Path) { await this.Capture.capture("选区", View) ?? await this.Capture.capture("当前位置", View); }
 				}
@@ -2063,7 +2067,7 @@ export default class CodexSidebarPlugin extends Plugin
 		return this.SessionDeletion;
 	}
 
-	async choose_session(Id?: string, Automatic = false): Promise<void>
+	async choose_session(Id?: string, Automatic = false, Route?: { Current(): boolean; Revisit: boolean }): Promise<void>
 	{
 		if((this.Runtime.BlocksInput && (Automatic || this.Runtime.Stage !== "submission-unknown")) || this.Busy || this.ChatPreparing || this.SessionDeleting || (!Automatic && this.NoteSessions?.Switching))
 		{
@@ -2074,8 +2078,13 @@ export default class CodexSidebarPlugin extends Plugin
 		if(Id)
 		{
 			if(!this.State.Sessions.some(Value => Value.Id === Id)) { throw new Error("选择的会话已不存在"); }
-			await this.ensure_session_history(Id);
-			if(Choice !== this.SessionChoice || Scope !== this.local_scope() || this.Unloaded) { return; }
+			try { await this.ensure_session_history(Id); }
+			catch(E) { if(Route && !Route.Current()) { return; } throw E; }
+			if(Choice !== this.SessionChoice || Scope !== this.local_scope() || this.Unloaded || (Route && !Route.Current())) { return; }
+			if(Route && this.NoteSessions && this.note_switch_blocked())
+			{
+				this.NoteSessions.Pending = this.NoteSessions.Path; return;
+			}
 			if(!this.State.Sessions.some(Value => Value.Id === Id) || this.State.DeletedSessionIds?.includes(Id)) { throw new Error("加载期间会话已删除, 未恢复旧会话"); }
 			this.State.ActiveId = Id;
 		}
@@ -2090,6 +2099,11 @@ export default class CodexSidebarPlugin extends Plugin
 			this.NoteSessions?.manual();
 			if(!Id && this.NoteSessions?.Data.Enabled && this.NoteSessions.Path) { try { this.NoteSessions.bind_current(); } catch(ErrorValue) { this.NoteSessionError = error_text(ErrorValue); } }
 		}
+		if(Route)
+		{
+			if(this.CaptureTimer) { clearTimeout(this.CaptureTimer); this.CaptureTimer = null; }
+			this.Capture.clear();
+		}
 		this.AnswerQuote = null;
 		this.Runtime.finish();
 		this.LoadedThread = null;
@@ -2099,8 +2113,21 @@ export default class CodexSidebarPlugin extends Plugin
 		this.Status = this.Session.Messages.length ? "历史会话, 发送后继续" : "新会话, 可以提问";
 		this.restore_runtime();
 		if(this.Runtime.Stage === "submission-unknown") { this.Status = "本会话有提交结果待核对; 原问题保留, 不自动重发"; }
-		await this.persist(!Automatic);
-		this.refresh();
+		if(Route) { this.refresh(); }
+		if(Route?.Revisit && !this.Busy && !this.Runtime.BlocksInput && !this.BackendSaveBlocked)
+		{
+			// Only automatic navigation checkpoints are replaceable. Ordinary writes remain barriers.
+			const Target = this.state_target();
+			const Save = this.persist_snapshot(this.State, false, Target, "focus:" + Target.Scope);
+			void Save.catch(E => {
+				if(!this.Unloaded && Scope === this.local_scope() && Choice === this.SessionChoice)
+				{
+					this.show_error(new Error("会话位置保存失败，重开时可能回到上一会话：" + error_text(E)));
+				}
+			});
+		}
+		else { await this.persist(!Automatic); }
+		if(!Route) { this.refresh(); }
 	}
 
 	async continue_answer(Id: string): Promise<boolean>
