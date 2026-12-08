@@ -1828,7 +1828,7 @@ export default class CodexSidebarPlugin extends Plugin
 		}
 		catch(ErrorValue)
 		{
-			if(Ticket.Controller.signal.aborted || ErrorValue instanceof PreparationCancelled) { return false; }
+			if(Ticket.Controller.signal.aborted || ErrorValue instanceof PreparationCancelled) { return !!Ticket.Submitted; }
 			if(this.Runtime.current(Ticket)) { this.Runtime.finish(Ticket); this.show_error(ErrorValue); } return false;
 		}
 		finally { if(!this.Runtime.Active || this.Runtime.Active === Ticket) { this.ChatPreparing = false; if(!this.Busy) { this.Activity = ""; } this.refresh(); } }

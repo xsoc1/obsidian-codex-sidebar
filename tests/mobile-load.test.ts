@@ -880,6 +880,24 @@ test("the actual composer handler preserves drafts and quotes on rejected or sup
 	finally { P.onunload(); }
 });
 
+for(const Mode of ["edit","question"]) test("click clears before handoff and retains a rejected draft separately from new typing: "+Mode, async()=>{
+	const F=await mobile_fixture(), P=F.Instance, V=F.Views.get("codex-sidebar-view")!({}), Gate=deferred();
+	V.refresh_quote=()=>{}; V.Input={value:"原文  "}; let n=0;
+	P.send_chat=async(text:string)=>{n++;assert.equal(text,"原文  ");await Gate.Promise;return false;};
+	try {
+		const Pending=V.send_input(Mode);
+		assert.equal(V.Input.value,""); assert.equal(V.DraftStore.load().Text,"");
+		V.Input.value="新草稿"; V.composer_input_changed(); await V.send_input(Mode);
+		Gate.resolve(); await Pending; assert.equal(n,1);
+		assert.equal(V.Input.value,"新草稿"); assert.equal(V.DraftStore.load().Text,"新草稿");
+		const Reopened=F.Views.get("codex-sidebar-view")!({}); Reopened.Input={value:""}; Reopened.refresh=()=>{}; Reopened.sync_draft();
+		assert.equal(Reopened.Input.value,"新草稿"); const Saved=Reopened.HeldDrafts[0]; assert.equal(Saved.Text,"原文  ");
+		Reopened.recover_held(Reopened.DraftStore,Saved); assert.equal(Reopened.Input.value,"新草稿");
+		Reopened.Input.value=""; Reopened.composer_input_changed(); Reopened.recover_held(Reopened.DraftStore,Saved);
+		assert.equal(Reopened.Input.value,"原文  "); assert.equal(Reopened.DraftStore.held().length,0); assert.equal(n,1);
+	} finally { Gate.resolve(); P.onunload(); }
+});
+
 test("accepting and cancelling an answer quote immediately refreshes the explicit preview action", async () =>
 {
 	const F = await mobile_fixture(), P = F.Instance, View = F.Views.get("codex-sidebar-view")!({});
@@ -1615,7 +1633,7 @@ test("cancelling connection preparation preserves the actual composer draft, quo
 	const Sending = View.send_input("question");
 	try
 	{
-		await Reached.Promise; assert.equal(P.CanStop, true); await P.stop_turn(); await Sending;
+		await Reached.Promise; assert.equal(View.Input.value, ""); assert.equal(P.CanStop, true); await P.stop_turn(); await Sending;
 		assert.equal(View.Input.value, "展开这一步"); assert.equal(P.AnswerQuote, Quote);
 		const User = P.Session.Messages.find((M: any) => M.Role === "user"); assert.ok(User); assert.equal(P.operation_state(User.OperationId).Status, "cancelled");
 		Gate.resolve(); await wait_until(() => !P.Connecting, "late metadata completes only its read-only connection work");

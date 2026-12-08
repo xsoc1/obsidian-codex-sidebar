@@ -4,7 +4,7 @@
 
 从 2.0.0-beta.4 起, iPad 和桌面可以用 API Key 直接连接 OpenAI、DeepSeek、OpenCode Go、Google AI Studio 或 OpenAI 兼容服务. 也可使用原有独立远程桥. Windows 另有后台 Agent 入口. [连接方式与设置](docs/backends.md)
 
-**[2.0.3 正式版](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.0.3)**：提问或生成修改预览后，已发出的文字不再留在输入框里；等待期间新写的草稿会保留。
+**[2.0.4 正式版](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.0.4)**：点击「提问」或「生成修改预览」，输入框立即腾空，可以接着写。没发出去时，原文会恢复；如果你已经动过输入框，可在下方展开「保留的发送草稿」找回原文。
 
 在已聊过的笔记间切换，侧栏优先显示对应回答；恢复上下文即可接着聊，不用等整份历史写盘。流式回答在原卡片内续写。编辑视图选好原文即可切到侧栏生成预览；如果只改了笔记别处，可以核对仍然唯一的原选区，不必再框选。
 
@@ -37,7 +37,7 @@
 
 `math-writing` 目前是独立私有依赖, 本仓库不提供其下载包, 也不承诺它由 OpenAI 官方供应. 已取得技能的用户按 Codex 支持目录安装启用, 再在插件设置中运行“环境检查”. 获取边界与安装说明见 [开发与依赖](docs/development.md).
 
-**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **2.0.3**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
+**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **2.0.4**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
 
 **手动安装**:
 

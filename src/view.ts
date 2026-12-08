@@ -33,7 +33,7 @@ import { followup_index, operation_label } from "./history-view-state";
 import { HistoryRenderState } from "./history-render-state";
 import { EditViewState } from "./edit-view-state";
 import { render_sync_conflicts } from "./conflict-view";
-import { ComposerDraftStore, type ComposerMaterial } from "./composer-draft";
+import { ComposerDraftStore, type ComposerDraft, type ComposerMaterial } from "./composer-draft";
 import { resolve_material, context_completeness, type CapturedMaterial } from "./composer-material";
 import { locate_answer_blocks, inherited_quote_session, capture_reading_block, locate_reading_block } from "./quote-location";
 import { render_input_ledger } from "./input-ledger-view";
@@ -62,6 +62,8 @@ export class CodexView extends ItemView
 	private QuoteCommitted = false;
 	private DraftStore: ComposerDraftStore | null = null;
 	private ComposerInputVersion = 0;
+	private SendingDraft: ComposerDraft | null = null;
+	private HeldDrafts: ComposerDraft[] = [];
 	private DraftRevision = 0;
 	private DraftMaterial: ComposerMaterial = { Context: null, Quote: null };
 	private DraftRestore = false;
@@ -319,7 +321,7 @@ export class CodexView extends ItemView
 		const Quote = this.Owner.AnswerQuote ?? this.SelectedAnswer;
 		const CanStop = (this.Owner as SidebarOwner & { CanStop?: boolean }).CanStop ?? (this.Owner.Busy && !!this.Owner.TurnId);
 		if(this.SkillHelp) { this.SkillHelp.hidden=!this.Owner.needs_math_setup; }
-		this.ComposeActions?.refresh(this.input_blocked() || !!this.Owner.needs_math_setup || !!this.Owner.BackendSaveBlocked, CanStop, !!this.Owner.AnswerQuote || !!this.current_material().Context?.Pair);
+		this.ComposeActions?.refresh(!!this.SendingDraft || this.input_blocked() || !!this.Owner.needs_math_setup || !!this.Owner.BackendSaveBlocked, CanStop, !!this.Owner.AnswerQuote || !!this.current_material().Context?.Pair);
 		this.Input.disabled = !!this.Owner.BackendSaveBlocked;
 		this.refresh_compose_summary();
 		if(this.QuoteValue === Quote && this.QuoteCommitted === !!this.Owner.AnswerQuote) { return; }
@@ -629,8 +631,8 @@ export class CodexView extends ItemView
 				return;
 			}
 			if(this.DraftStore && !this.save_draft()) { return; }
-			const Draft = Next.load(), Existing = this.Input.value, First = !this.DraftStore;
-			this.DraftStore = Next; this.DraftRevision = Draft?.Revision ?? 0; this.DraftError = ""; this.DraftRestore = false; this.DraftBlocked = false;
+			const Draft = Next.load(), Held = Next.held(), Existing = this.Input.value, First = !this.DraftStore;
+			this.DraftStore = Next; this.HeldDrafts = Held; this.DraftRevision = Draft?.Revision ?? 0; this.DraftError = ""; this.DraftRestore = false; this.DraftBlocked = false;
 			this.DraftMaterial = Draft ? { Context: Draft.Context, Quote: Draft.Quote, ...(Draft.ContextOrigin ? { ContextOrigin: Draft.ContextOrigin } : {}) } : this.current_material();
 			if(First && Existing && Draft && Existing !== Draft.Text)
 			{
@@ -668,9 +670,11 @@ export class CodexView extends ItemView
 	private refresh_draft_status(): void
 	{
 		if(!this.DraftStatus) { return; }
-		const Key = JSON.stringify([this.DraftStore?.Key, this.DraftError, this.DraftRestore, this.DraftMaterial, this.input_blocked()]);
+		const Rows = this.HeldDrafts.filter(D => D.Revision !== this.SendingDraft?.Revision || D.Scope !== this.SendingDraft.Scope || D.SessionId !== this.SendingDraft.SessionId);
+		const CanRestore = this.can_restore_held();
+		const Key = JSON.stringify([Rows.map(D => D.Revision), CanRestore, this.DraftStore?.Key, this.DraftError, this.DraftRestore, this.DraftMaterial, this.input_blocked()]);
 		if(Key === this.DraftStatusKey) { return; }
-		this.DraftStatusKey = Key; this.DraftStatus.empty(); this.DraftStatus.hidden = !this.DraftError && !this.DraftRestore;
+		this.DraftStatusKey = Key; this.DraftStatus.empty(); this.DraftStatus.hidden = !this.DraftError && !this.DraftRestore && !Rows.length;
 		if(this.DraftError) { this.DraftStatus.createDiv({ text: "草稿未保存: " + this.DraftError }); }
 		if(this.DraftRestore)
 		{
@@ -685,6 +689,41 @@ export class CodexView extends ItemView
 			});
 			Restore.disabled = this.input_blocked();
 		}
+		for(const D of Rows)
+		{
+			const Panel = this.DraftStatus.createEl("details");
+			Panel.createEl("summary", { text: "保留的发送草稿 · " + (D.Text.trim().slice(0, 20) || "附带材料") });
+			Panel.createEl("pre", { text: D.Text });
+			const Store = this.DraftStore!;
+			const Restore = this.button(Panel, "恢复到空输入框", () => this.recover_held(Store, D));
+			Restore.disabled = !CanRestore;
+			this.button(Panel, "移除此备份", () => {
+				if(this.DraftStore !== Store || Store.Key !== this.draft_key()) { return; }
+				try { Store.release(D.Revision); this.HeldDrafts = Store.held(); }
+				catch(E) { this.DraftError = error_text(E); }
+				this.refresh_draft_status();
+			});
+		}
+	}
+
+	private can_restore_held(): boolean
+	{
+		return !this.SendingDraft && !this.input_blocked() && !this.DraftBlocked && !this.DraftRestore && !this.Input.value && !this.Owner.AnswerQuote && !(this.Attachment?.Scope === this.draft_scope() && this.Attachment.SessionId === this.Owner.Session.Id);
+	}
+
+	private recover_held(Store: ComposerDraftStore, D: ComposerDraft): void
+	{
+		if(!this.can_restore_held() || Store !== this.DraftStore || Store.Key !== this.draft_key()) { return; }
+		try
+		{
+			if(!Store.held().some(R => R.Revision === D.Revision)) { return; }
+			// Commit against the displayed revision before touching an editor or its source.
+			const Saved = Store.save(D.Text, D, this.DraftRevision);
+			this.DraftRevision = Saved?.Revision ?? 0; this.Input.value = D.Text; this.restore_material(D);
+			Store.release(D.Revision); this.HeldDrafts = Store.held(); this.DraftError = "";
+			this.refresh();
+		}
+		catch(E) { this.DraftError = error_text(E); this.refresh_draft_status(); }
 	}
 
 	private composer_input_changed(): void
@@ -695,6 +734,7 @@ export class CodexView extends ItemView
 	private async send_input(Mode: ComposeAction): Promise<void>
 	{
 		if(this.Owner.BackendSaveBlocked) { new Notice("回答已收到, 尚未保存; 请先重试保存, 不会重发推理"); return; }
+		if(this.SendingDraft || this.input_blocked()) { return; }
 		const Issues=this.resolved_material().Issues;
 		if(Issues.length){this.DraftError=Issues.join("; ");this.refresh_draft_status();new Notice(this.DraftError);return;}
 		this.sync_draft();
@@ -702,28 +742,64 @@ export class CodexView extends ItemView
 		if(!this.save_draft(true)) { this.refresh_draft_status(); return; }
 		const Text = this.Input.value;
 		const Material = this.current_material(), { Quote, Context } = Material;
-		const Store = this.DraftStore, InputVersion = this.ComposerInputVersion;
-		try { if(Context?.Pdf || Context?.PdfTarget) { await this.Owner.Capture.Pdf.verify_snapshot(Context); } }
-		catch(ErrorValue) { this.DraftError = error_text(ErrorValue); this.refresh_draft_status(); new Notice(this.DraftError); return; }
-		if(Store !== this.DraftStore || InputVersion !== this.ComposerInputVersion || this.DraftStore?.Scope !== this.draft_scope() || this.DraftStore?.SessionId !== this.Owner.Session.Id || this.Input.value !== Text || JSON.stringify(this.current_material()) !== JSON.stringify(Material)) { return; }
 		if(Context?.Pair?.Mode==="pin") { new Notice("已留甲段，请先选乙段，或让 AI 跨文件选择"); return; }
 		const Question = !Text.trim() && Context?.Pair && Mode==="question" ? "请对读甲乙两段，解释关键联系、差异和各自的条件。" : Text;
-		const Accepted = await this.Owner.send_chat(Question, Context, Quote, { Mode, Scope: edit_scope(this.Owner.State.Settings.EditScope), Role: "auto", MaterialOrigin: Material.ContextOrigin });
-		if(Accepted && this.Input.value === Text && this.DraftStore === Store && this.ComposerInputVersion === InputVersion && this.DraftStore?.Scope === this.draft_scope() && this.DraftStore?.SessionId === this.Owner.Session.Id)
+		if(!Question.trim()) { new Notice(Mode === "edit" ? "请写明修改要求" : "请先输入问题"); return; }
+		const Store = this.DraftStore, Version = this.ComposerInputVersion, Attachment = this.Attachment;
+		if(!Store) { return; }
+		const Same = () => this.DraftStore === Store && Store.Scope === this.draft_scope() && Store.SessionId === this.Owner.Session.Id;
+		const Scope = edit_scope(this.Owner.State.Settings.EditScope);
+		let Held: ComposerDraft;
+		try { Held = Store.hold(this.DraftRevision); }
+		catch(E) { this.DraftError = error_text(E); this.refresh_draft_status(); return; }
+		this.SendingDraft = Held; this.Input.value = "";
+		if(this.Owner.AnswerQuote === Quote) { this.Owner.AnswerQuote = null; }
+		if(this.Attachment?.Snapshot === Context) { this.Attachment = null; }
+		const VacatedAttachment = this.Attachment, Cleared = this.current_material(), AttachEnabled = this.Owner.State.Settings.AttachContext;
+		const SameMaterial = () => { const M = this.current_material(); return AttachEnabled === this.Owner.State.Settings.AttachContext && M.Context === Cleared.Context && M.Quote === Cleared.Quote && M.ContextOrigin === Cleared.ContextOrigin; };
+		let Accepted = false, Failure = "";
+		try
 		{
-			this.Input.value = "";
-			if(this.Owner.AnswerQuote === Quote)
+			if(!this.save_draft(true))
 			{
-				this.Owner.AnswerQuote = null;
-				this.refresh_quote();
+				this.Input.value = Text; this.Owner.AnswerQuote = Quote; this.Attachment = Attachment;
+				if(Store.load()?.Revision === Held.Revision) { Store.release(Held.Revision); }
+				throw Error(this.DraftError);
 			}
-			if(this.Attachment?.Snapshot === Context) { this.Attachment = null; }
-			this.DraftRestore = false; this.DraftMaterial = { Context: null, Quote: null }; this.save_draft();
-			this.refresh_compose_summary(); this.refresh_draft_status();
+			this.refresh_compose_summary(); this.refresh_quote();
+			if(Context?.Pdf || Context?.PdfTarget)
+			{
+				await this.Owner.Capture.Pdf.verify_snapshot(Context);
+				if(!Same() || !SameMaterial()) { return; }
+			}
+			Accepted = await this.Owner.send_chat(Question, Context, Quote, { Mode, Scope, Role: "auto", MaterialOrigin: Material.ContextOrigin });
 		}
-		void this.Owner.NoteSessions?.flush();
+		catch(E) { Failure = error_text(E); new Notice(Failure); }
+		finally
+		{
+			try
+			{
+				if(Accepted) { Store.release(Held.Revision); }
+				else if(Same() && !this.Input.value && this.ComposerInputVersion === Version && !this.Owner.AnswerQuote && this.Attachment === VacatedAttachment)
+				{
+					// A different window may have edited the draft while this one was waiting.
+					const Saved = Store.save(Text, Material, this.DraftRevision);
+					this.DraftRevision = Saved?.Revision ?? 0; this.Input.value = Text;
+					if(SameMaterial()) { this.Owner.AnswerQuote = Quote; this.Attachment = Attachment; }
+					else { this.DraftRestore = true; }
+					this.DraftMaterial = Material;
+					Store.release(Held.Revision);
+				}
+				if(this.DraftStore?.Key === Store.Key) { this.HeldDrafts = Store.held(); }
+			}
+			catch(E) { Failure = error_text(E); if(this.DraftStore === Store) { this.HeldDrafts = [Held, ...this.HeldDrafts.filter(D => D.Revision !== Held.Revision)]; } }
+			this.SendingDraft = null;
+			if(Same() && Failure) { this.DraftError = Failure; }
+			this.refresh_compose_summary(); this.refresh_quote(); this.refresh_draft_status();
+			void this.Owner.NoteSessions?.flush();
+		}
 	}
-	has_pending_input(): boolean { return !!this.Input?.value.trim() || !!this.EditingId; }
+	has_pending_input(): boolean { return !!this.SendingDraft || !!this.Input?.value.trim() || !!this.EditingId; }
 
 	refresh(): void
 	{

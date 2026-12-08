@@ -4,7 +4,7 @@ import type { ComposerMaterial } from "./composer-material";
 export type { ComposerMaterial } from "./composer-material";
 
 export interface ComposerDraft extends ComposerMaterial { schemaVersion: 1; Scope: string; SessionId: string; Revision: number; Text: string; }
-interface StorageLike { getItem(Key: string): string | null; setItem(Key: string, Value: string): void; }
+interface StorageLike { getItem(Key: string): string | null; setItem(Key: string, Value: string): void; removeItem?(Key: string): void; }
 export class ComposerDraftStore
 {
 	readonly Key: string;
@@ -19,6 +19,35 @@ export class ComposerDraftStore
 		const D = JSON.parse(Raw) as ComposerDraft;
 		this.validate(D);
 		return structuredClone(D);
+	}
+	// A second slot keeps an in-flight draft independent of the editable one.
+	held(): ComposerDraft[]
+	{
+		const Raw = this.Storage.getItem(this.Key + ":held");
+		if(!Raw) { return []; }
+		const Rows = JSON.parse(Raw);
+		if(!Array.isArray(Rows)) { throw Error("保留的发送草稿损坏，原数据未改动"); }
+		for(const D of Rows) { this.validate(D); }
+		return Rows;
+	}
+	hold(Expected: number): ComposerDraft
+	{
+		const D = this.load(), Rows = this.held();
+		if(!D || D.Revision !== Expected || Rows.some(R => R.Revision === D.Revision)) { throw Error("此草稿未就绪或已在发送，请先核对"); }
+		this.write_held([...Rows, D]); return D;
+	}
+	release(Revision: number): void
+	{
+		const Rows = this.held(), Rest = Rows.filter(D => D.Revision !== Revision);
+		if(Rest.length !== Rows.length) { this.write_held(Rest); }
+	}
+	private write_held(Rows: ComposerDraft[]): void
+	{
+		const Key = this.Key + ":held";
+		if(!Rows.length && this.Storage.removeItem) { this.Storage.removeItem(Key); return; }
+		const Raw = JSON.stringify(Rows);
+		this.Storage.setItem(Key, Raw);
+		if(this.Storage.getItem(Key) !== Raw) { throw Error("保留发送草稿失败，请先核对"); }
 	}
 	private validate(D: ComposerDraft): void
 	{

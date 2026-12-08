@@ -70,11 +70,30 @@ test("failed original-image/source verification retains the exact draft and neve
 	await V.send_input("chat"); assert.equal(Sent, 0); assert.equal(V.Input.value, "keep input"); assert.equal(V.DraftStore.load().Context.Path, Snapshot.Path); assert.match(V.DraftError, /原图缺失/);
 });
 
+test("waiting for PDF verification clears immediately and sends the frozen text, not the next draft", async()=>{
+	const {V}=fixture(); V.Owner.AnswerQuote=null;
+	V.accept_attachment({...Snapshot,PdfTarget:{Kind:"rect",Page:1,Values:[1,2,3,4]}},"scope","session"); V.Input.value="first";
+	let resume!:()=>void, sent=""; V.Owner.Capture.Pdf.verify_snapshot=()=>new Promise<void>(r=>resume=r);
+	V.Owner.send_chat=async(t:string)=>{sent=t;return true;};
+	const sending=V.send_input("question"); assert.equal(V.Input.value,""); V.Input.value="next"; V.composer_input_changed();
+	resume(); await sending; assert.equal(sent,"first"); assert.equal(V.Input.value,"next"); assert.equal(V.DraftStore.load().Text,"next"); assert.equal(V.DraftStore.held().length,0);
+});
+
+test("a failed local draft handoff never sends or leaves the original stuck as an in-flight draft",async()=>{
+	const {V}=fixture(); V.Input.value="first"; V.sync_draft(); V.save_draft(true);
+	const S=V.DraftStore, write=S.save.bind(S); let sends=0;
+	S.save=(t:string,...args:any[])=>{if(t==="")throw Error("quota fixture");return write(t,...args);};
+	V.Owner.send_chat=async()=>{sends++;return true;}; await V.send_input("question");
+	assert.equal(sends,0);assert.equal(V.Input.value,"first");assert.equal(S.load().Text,"first");assert.equal(S.held().length,0);
+});
+
 test("attachment verification rechecks composer identity after awaiting the PDF reader", async () =>
 {
 	const { V } = fixture(); V.sync_draft(); V.accept_attachment({ ...Snapshot, PdfTarget: { Kind: "rect", Page: 1, Values: [1, 2, 3, 4] } } as any, "scope", "session"); V.Input.value = "question";
 	let Resume!: () => void, Sent = 0; V.Owner.Capture.Pdf.verify_snapshot = () => new Promise<void>(R => Resume = R); V.Owner.send_chat = async () => { Sent++; return true; };
-	const Sending = V.send_input("chat"); V.Owner.Session.Id = "other"; Resume(); await Sending; assert.equal(Sent, 0); assert.equal(V.Input.value, "question");
+	const Sending = V.send_input("chat"); assert.equal(V.Input.value, ""); V.Owner.Session.Id = "other"; Resume(); await Sending;
+	assert.equal(Sent, 0); V.sync_draft(); assert.equal(V.Input.value, ""); assert.equal(V.HeldDrafts.length, 0);
+	V.Owner.Session.Id = "session"; V.sync_draft(); assert.equal(V.HeldDrafts[0].Text, "question"); assert.equal(V.HeldDrafts[0].Context.Path, Snapshot.Path);
 });
 
 test("the material resolver never infers explicit intent from a current snapshot", () =>
