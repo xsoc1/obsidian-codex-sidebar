@@ -833,6 +833,29 @@ test("question actions never infer a preview from request text, including the fo
 	}
 });
 
+for(const Mode of ["edit","question"]) test("a completed turn racing its submit receipt consumes the sent composer draft: "+Mode, async()=>{
+	const Requests:any[]=[], http=bootstrap_http(), F=await mobile_fixture(async params=>{
+		if(params.body) Requests.push(JSON.parse(params.body));return http(params);
+	}), P=F.Instance, V=F.Views.get("codex-sidebar-view")!({});
+	P.Remote.Url="https://example.test";P.Remote.Token="fixture";V.refresh_quote=()=>{};
+	const text="在原句末尾加句号", before="定义核";
+	V.Input={value:text};let label="";V.ComposePanel={Summary:{setText:(s:string)=>label=s}};V.refresh_compose_summary();assert.equal(label,"提问与发送 · 有草稿");
+	P.Edits.Host.read_current=async()=>before;P.Edits.Host.protected_source=()=>false;
+	P.Capture.Snapshot={Path:"original.md",Mode:"编辑",Kind:"选区",Text:before,SelectedText:before,Selection:{From:0,To:before.length},Mapping:"源文本",Heading:"",LineStart:0,LineEnd:0,Truncated:false,CapturedAt:"original-time",Version:await version_of(before)};
+	const commit=P.commit_send_receipt.bind(P);
+	P.commit_send_receipt=async(...args:any[])=>{
+		const r=await commit(...args);
+		P.handle_message({method:"turn/completed",params:{threadId:P.Session.ThreadId,turn:{...r.turn,status:"completed"}}});return r;
+	};
+	try{
+		await V.send_input(Mode);await P.SaveQueue;
+		assert.equal(Requests.filter(r=>r.method==="turn/start").length,1);
+		const user=P.Session.Messages.find((m:any)=>m.Role==="user");
+		assert.equal(user.CompletionStatus,"completed");assert.equal(P.operation_state(user.OperationId).Status,"completed");
+		assert.equal(V.Input.value,"");assert.equal(V.DraftStore.load().Text,"");assert.equal(label,"提问与发送");
+	}finally{P.onunload();}
+});
+
 test("the actual composer handler preserves drafts and quotes on rejected or superseded submissions", async () =>
 {
 	const F = await mobile_fixture(), P = F.Instance, View = F.Views.get("codex-sidebar-view")!({});
@@ -848,6 +871,10 @@ test("the actual composer handler preserves drafts and quotes on rejected or sup
 		P.send_chat = async (...Args: any[]) => { Calls.push(Args); return new Promise<boolean>(Resolve => Release = Resolve); };
 		const Pending = View.send_input("edit"); View.Input.value = "新的草稿"; Release(true); await Pending;
 		assert.equal(View.Input.value, "新的草稿"); assert.deepEqual(JSON.parse(JSON.stringify(Calls[1][3])), { Mode: "edit", Scope: "captured", Role: "auto" });
+		const Retyped = View.send_input("edit");
+		View.Input.value = ""; View.composer_input_changed();
+		View.Input.value = "新的草稿"; View.composer_input_changed(); Release(true); await Retyped;
+		assert.equal(View.Input.value, "新的草稿", "same words entered again are a new draft"); assert.equal(View.DraftStore.load().Text, "新的草稿");
 		P.send_chat = async () => true; await View.send_input("question"); assert.equal(View.Input.value, "");
 	}
 	finally { P.onunload(); }

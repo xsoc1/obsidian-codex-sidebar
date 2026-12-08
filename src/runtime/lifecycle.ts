@@ -40,11 +40,26 @@ export class RunLifecycle
 	}
 	close(): void { this.Ticket?.Controller.abort(); this.Generation++; this.Ticket = null; this.Stage = "offline"; }
 }
-export async function preparation_step<T>(Work: Promise<T>, Ticket: PreparationTicket, Runtime: RunLifecycle): Promise<T>
+// A normal turn/completed event retires the preparation ticket. It must not
+// revoke the result of the very submission that handed off that ticket.
+export function submission_step<T>(Work: Promise<T>, Ticket: PreparationTicket, Runtime: RunLifecycle): Promise<T>
+{
+	return wait_step(Work, Ticket, Runtime, true);
+}
+export function preparation_step<T>(Work: Promise<T>, Ticket: PreparationTicket, Runtime: RunLifecycle): Promise<T>
+{
+	return wait_step(Work, Ticket, Runtime, false);
+}
+async function wait_step<T>(Work: Promise<T>, Ticket: PreparationTicket, Runtime: RunLifecycle, Submission: boolean): Promise<T>
 {
 	Runtime.check(Ticket);
 	let Abort!: () => void;
 	const Cancel = new Promise<never>((_Resolve, Reject) => { Abort = () => Reject(new PreparationCancelled()); Ticket.Controller.signal.addEventListener("abort", Abort, { once: true }); });
-	try { const Value = await Promise.race([Work, Cancel]); Runtime.check(Ticket); return Value; }
+	try
+	{
+		const Value = await Promise.race([Work, Cancel]);
+		if(!Submission || !Ticket.Submitted || Ticket.Controller.signal.aborted) { Runtime.check(Ticket); }
+		return Value;
+	}
 	finally { Ticket.Controller.signal.removeEventListener("abort", Abort); }
 }

@@ -1,5 +1,7 @@
 # Codex Sidebar maintenance
 
+- 2026-12-09: User reported an already completed edit request still in the composer. A terminal notification could retire the submission ticket before its accepted edit returned. Keep preparation cancellation strict; accept the original submitted receipt without reviving the turn, and consume only the unchanged originating draft. Regression tests inject the terminal event before the submit promise returns; distinguish typed-again identical text from the sent draft. Windows native edit preview, persisted empty composer and no unconfirmed write verified. [Reproduction and rollback](docs/releases/2.0.3.md).
+
 - 2026-12-08: User requested faster note-linked chat switching. Prioritize rendering the new conversation and permit warm navigation once its context is ready. Freeze snapshots at enqueue time; only automatic local focus saves are coalescible, never first creation, history hydration, manual selection or send/write barriers. Obsolete hydration must not activate an earlier note or block the latest one. Native Windows warm-switch median (correct answer visible and route ready) was 246 ms on 2.0.1 versus 25.5 ms on 2.0.2 in the same 4 MB original fixture. Installed in the Windows daily vault with its prior selection and connection restored; stable tag 544b26d is GitHub Latest, both workflows and public assets verified. [Reproduction, limits and rollback](docs/releases/2.0.2.md).
 
 

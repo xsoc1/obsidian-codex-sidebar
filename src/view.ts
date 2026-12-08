@@ -61,6 +61,7 @@ export class CodexView extends ItemView
 	private QuoteValue: unknown;
 	private QuoteCommitted = false;
 	private DraftStore: ComposerDraftStore | null = null;
+	private ComposerInputVersion = 0;
 	private DraftRevision = 0;
 	private DraftMaterial: ComposerMaterial = { Context: null, Quote: null };
 	private DraftRestore = false;
@@ -248,7 +249,7 @@ export class CodexView extends ItemView
 		if(PreviousText && PreviousKey === this.draft_key()) { this.Input.value = PreviousText; }
 		accessible_name(this.Input, "向 Codex 提问");
 		this.DraftStatus = this.ComposePanel.Body.createDiv({ cls: "codex-draft-state", attr: { role: "status" } });
-		this.Input.addEventListener("input", () => { this.save_draft(); this.refresh_compose_summary(); this.refresh_draft_status(); void this.Owner.NoteSessions?.flush(); });
+		this.Input.addEventListener("input", () => this.composer_input_changed());
 		this.SkillHelp=this.ComposePanel.Body.createDiv({cls:"codex-skill-help"});
 		this.SkillHelp.hidden=true;
 		this.SkillHelp.createSpan({text:"Codex 已连接，但缺少可用的 math-writing。"});
@@ -686,6 +687,11 @@ export class CodexView extends ItemView
 		}
 	}
 
+	private composer_input_changed(): void
+	{
+		this.ComposerInputVersion++; this.save_draft(); this.refresh_compose_summary(); this.refresh_draft_status(); void this.Owner.NoteSessions?.flush();
+	}
+
 	private async send_input(Mode: ComposeAction): Promise<void>
 	{
 		if(this.Owner.BackendSaveBlocked) { new Notice("回答已收到, 尚未保存; 请先重试保存, 不会重发推理"); return; }
@@ -696,14 +702,14 @@ export class CodexView extends ItemView
 		if(!this.save_draft(true)) { this.refresh_draft_status(); return; }
 		const Text = this.Input.value;
 		const Material = this.current_material(), { Quote, Context } = Material;
-		const Identity = this.DraftStore?.Key;
+		const Store = this.DraftStore, InputVersion = this.ComposerInputVersion;
 		try { if(Context?.Pdf || Context?.PdfTarget) { await this.Owner.Capture.Pdf.verify_snapshot(Context); } }
 		catch(ErrorValue) { this.DraftError = error_text(ErrorValue); this.refresh_draft_status(); new Notice(this.DraftError); return; }
-		if(Identity !== this.DraftStore?.Key || this.DraftStore?.Scope !== this.draft_scope() || this.DraftStore?.SessionId !== this.Owner.Session.Id || this.Input.value !== Text || JSON.stringify(this.current_material()) !== JSON.stringify(Material)) { return; }
+		if(Store !== this.DraftStore || InputVersion !== this.ComposerInputVersion || this.DraftStore?.Scope !== this.draft_scope() || this.DraftStore?.SessionId !== this.Owner.Session.Id || this.Input.value !== Text || JSON.stringify(this.current_material()) !== JSON.stringify(Material)) { return; }
 		if(Context?.Pair?.Mode==="pin") { new Notice("已留甲段，请先选乙段，或让 AI 跨文件选择"); return; }
 		const Question = !Text.trim() && Context?.Pair && Mode==="question" ? "请对读甲乙两段，解释关键联系、差异和各自的条件。" : Text;
 		const Accepted = await this.Owner.send_chat(Question, Context, Quote, { Mode, Scope: edit_scope(this.Owner.State.Settings.EditScope), Role: "auto", MaterialOrigin: Material.ContextOrigin });
-		if(Accepted && this.Input.value === Text && this.DraftStore?.Key === Identity && this.DraftStore?.Scope === this.draft_scope() && this.DraftStore?.SessionId === this.Owner.Session.Id)
+		if(Accepted && this.Input.value === Text && this.DraftStore === Store && this.ComposerInputVersion === InputVersion && this.DraftStore?.Scope === this.draft_scope() && this.DraftStore?.SessionId === this.Owner.Session.Id)
 		{
 			this.Input.value = "";
 			if(this.Owner.AnswerQuote === Quote)
@@ -713,6 +719,7 @@ export class CodexView extends ItemView
 			}
 			if(this.Attachment?.Snapshot === Context) { this.Attachment = null; }
 			this.DraftRestore = false; this.DraftMaterial = { Context: null, Quote: null }; this.save_draft();
+			this.refresh_compose_summary(); this.refresh_draft_status();
 		}
 		void this.Owner.NoteSessions?.flush();
 	}

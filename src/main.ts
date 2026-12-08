@@ -46,7 +46,7 @@ import type { CacheContext } from "./edit/cache";
 import { CodexView } from "./view";
 import { ApiSetupModal, CodexSettings } from "./settings";
 import { environment_diagnostics, type DiagnosticProbe } from "./diagnostics";
-import { RunLifecycle, PreparationCancelled, preparation_step, type PreparationTicket } from "./runtime/lifecycle";
+import { RunLifecycle, PreparationCancelled, preparation_step, submission_step, type PreparationTicket } from "./runtime/lifecycle";
 import { send_intent, validate_outbox, normalize_outbox, type SendIntent } from "./runtime/outbox";
 import { ensure_sync, create_send_operation, update_operation } from "./sync/operations";
 import type { SendOperation, OperationStatus } from "./sync/types";
@@ -1815,7 +1815,7 @@ export default class CodexSidebarPlugin extends Plugin
 			}
 			if(!Context) { throw new Error("请先打开 Markdown 并捕获需要修改的选区或段落"); }
 			const Scope=Options.Scope ?? edit_scope(this.State.Settings.EditScope);
-			const Request=(S:ContextSnapshot)=>preparation_step(this.Edits!.request(Question.trim(),structuredClone(S),Scope,Options.Role??"auto",Ticket.Controller.signal),Ticket,this.Runtime);
+			const Request=(S:ContextSnapshot)=>submission_step(this.Edits!.request(Question.trim(),structuredClone(S),Scope,Options.Role??"auto",Ticket.Controller.signal),Ticket,this.Runtime);
 			try { return await Request(Context); }
 			catch(E) {
 				if(!(E instanceof SelectionRenewal))throw E;
@@ -1928,14 +1928,16 @@ export default class CodexSidebarPlugin extends Plugin
 			if(Target.Connection instanceof RemoteConnection)
 			{
 				const Work = Target.Connection.request_operation(Operation, Params, BeforePost, Ticket.Controller.signal).then(Response => this.commit_send_receipt(Target, Operation!, Response.result, Response.operation));
-				Result = await preparation_step(Work, Ticket, this.Runtime);
+				Result = await submission_step(Work, Ticket, this.Runtime);
 			}
 			else
 			{
 				Operation.Request = structuredClone(Params); Operation.RequestDigest = await content_digest(Params); Operation.Attempted = true; Operation.Status = "submission-unknown"; Operation.ThreadId = CurrentSession.ThreadId ?? undefined;
-				await BeforePost(); Result = await preparation_step(Target.Connection!.request("turn/start", Params).then(R => this.commit_send_receipt(Target, Operation!, R)), Ticket, this.Runtime);
+				await BeforePost(); Result = await submission_step(Target.Connection!.request("turn/start", Params).then(R => this.commit_send_receipt(Target, Operation!, R)), Ticket, this.Runtime);
 			}
 			if(!Result?.turn?.id) { throw new Error("提交已有凭证但尚无可确认的回合ID, 请核对操作状态, 不自动重发"); }
+			// Receipt is already durable in its original scope, even if the turn has ended.
+			if(!this.Runtime.current(Ticket)) { return true; }
 			Operation = this.target_state(Target).Sync?.Operations.find(O => O.Id === Ticket.OperationId) ?? Operation;
 			Operation.Result = structuredClone(Result); Operation.TurnId = Result.turn.id; Operation.ThreadId = Params.threadId ?? undefined;
 			const FinalSession = this.target_state(Target).Sessions.find(S => S.Id === Ticket.SessionId), FinalMessage = FinalSession?.Messages.find(M => M.Id === Message!.Id);
