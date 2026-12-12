@@ -30,6 +30,21 @@ try
 	function call(Method, Params = {}) { return new Promise((Resolve, Reject) => { const Id = ++Sequence; Pending.set(Id, { resolve: Resolve, reject: Reject }); Socket.send(JSON.stringify({ id: Id, method: Method, params: Params })); }); }
 	await call("Page.navigate", { url: pathToFileURL(join(Directory, "fixture.html")).href });
 	await new Promise(Resolve => setTimeout(Resolve, 300));
+	if(process.argv.includes("--fluency"))
+	{
+		const Probe = readFileSync("scripts/fixtures/stream-fluency.js", "utf8");
+		const Result = await call("Runtime.evaluate", { expression: Probe + "\nmeasure_stream()", awaitPromise:true, returnByValue:true });
+		assert.ok(!Result.exceptionDetails, JSON.stringify(Result.exceptionDetails));
+		const R = Result.result.value;
+		console.log(JSON.stringify(R));
+		assert.ok(R.exact && R.terminal && Math.abs(R.readingTop-60)<1 && R.stableInline && R.paints===1 && !R.controls && !R.plans);
+	}
+	else { await check_surfaces(call); }
+}
+finally { Socket?.close(); Child.kill(); }
+
+async function check_surfaces(call)
+{
 	const Result = await call("Runtime.evaluate", { expression: "(async()=>{const surfaces=[];for(const theme of ['theme-dark','theme-light'])for(const mobile of [false,true]){document.body.className=theme+(mobile?' is-mobile is-tablet':'');surfaces.push({theme,mobile,cases:[await run_stream_case(1),await run_stream_case(3),await run_stream_case(1,true),await run_stream_case(3,true),await run_stream_case(1,'near'),await run_stream_case(3,'near')],context:await run_context_case(),sidebar:await run_simplified_sidebar_case(),followup:await run_followup_case()});}return {surfaces};})()", awaitPromise: true, returnByValue: true });
 	assert.ok(!Result.exceptionDetails, JSON.stringify(Result.exceptionDetails));
 	const Report = Result.result.value;
@@ -78,4 +93,3 @@ try
 		await call("Runtime.evaluate", { expression: "document.getElementById('simplified-sidebar-fixture').remove()" });
 	}
 }
-finally { Socket?.close(); Child.kill(); }

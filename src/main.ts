@@ -1099,9 +1099,13 @@ export default class CodexSidebarPlugin extends Plugin
 		return Session ? { Key: JSON.stringify([Device, Id]), Turns: [...new Set(Session.Messages.filter(M => M.Role !== "reasoning" && M.TurnId && M.CompletionStatus === "completed" && !M.ArchivedOnly).map(M => M.TurnId!))] } : null;
 	}
 
-	private delta_refresh(): void
+	private delta_refresh(Message?: ChatMessage): void
 	{
-		if(this.DeltaTimer===null && !this.Unloaded) { this.DeltaTimer=setTimeout(()=>{this.DeltaTimer=null;this.refresh();},40); }
+		if(this.Unloaded || this.DeltaTimer !== null) { return; }
+		// Only incremental text has this contract. Bridge snapshots may replace metadata.
+		if(Message && this.app.workspace.getLeavesOfType(ViewType).every(Leaf =>
+			!(Leaf.view instanceof CodexView) || Leaf.view.live_delta(Message))) { return; }
+		this.DeltaTimer = setTimeout(() => { this.DeltaTimer = null; this.refresh(); }, 40);
 	}
 	refresh(): void
 	{
@@ -2603,7 +2607,7 @@ export default class CodexSidebarPlugin extends Plugin
 		}
 		if(EventId) { this.history_changed(Session.Id, [EventId], Message.method === "item/completed"); }
 		else if(["turn/started", "turn/completed"].includes(Message.method ?? "")) { this.history_changed(Session.Id, Session.Messages.filter(M => M.TurnId === Params.turn.id).map(M => M.Id)); }
-		if(Visible) { if(Message.method==="item/agentMessage/delta" || Message.method==="item/reasoning/summaryTextDelta"){this.delta_refresh();}else{this.refresh();} }
+		if(Visible) { if(Message.method==="item/agentMessage/delta" || Message.method==="item/reasoning/summaryTextDelta"){this.delta_refresh(this.MessagesById.get(Session, EventId));}else{this.refresh();} }
 	}
 
 	private async handle_request(Message: RpcMessage): Promise<void>

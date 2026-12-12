@@ -52,6 +52,36 @@ function deferred()
 	return { Wait, release: () => Release() };
 }
 
+test("live deltas share a frame, not another turn, stale session or disposed card", async () =>
+{
+	const Root = new Element(), Values: string[] = [], Frames = new Map<number, () => void>();
+	let Next = 0;
+	Object.assign(Root.ownerDocument, { defaultView: {
+		requestAnimationFrame: (Run: () => void) => { Frames.set(++Next, Run); return Next; },
+		cancelAnimationFrame: (Id: number) => Frames.delete(Id)
+	} });
+	const frame = () => { const Batch = [...Frames.values()]; Frames.clear(); for(const Run of Batch) { Run(); } };
+	const List = new MessageList(Root as any), Source = { Text: "甲" }, Other = { Text: "乙" };
+	const show = (Context: string, Data: typeof Source) => List.update(Context, [{
+		Id: "same-id", Key: "live", StreamSource: Data,
+		Render: async () => ({ Element: new Element() as any, Dispose() {}, SetText: V => Values.push(V) })
+	}], () => true);
+	await show("A", Source);
+	for(const Delta of ["一", "二", "三"])
+	{
+		Source.Text += Delta;
+		assert.ok(List.queue_text("same-id", Source, () => true));
+	}
+	assert.equal(Frames.size, 1); assert.deepEqual(Values, ["甲"]); frame();
+	assert.deepEqual(Values, ["甲", "甲一二三"]);
+	assert.ok(!List.queue_text("same-id", Other, () => true));
+	assert.ok(List.queue_text("same-id", Source, () => false)); frame();
+	assert.ok(List.queue_text("same-id", Source, () => true)); await show("B", Other); frame();
+	assert.ok(!List.queue_text("same-id", Source, () => true));
+	assert.ok(List.queue_text("same-id", Other, () => true)); List.dispose();
+	assert.equal(Frames.size, 0); assert.deepEqual(Values, ["甲", "甲一二三", "乙"]);
+});
+
 test("an asynchronous delta keeps the visible history intact and renders only the changed card", async () =>
 {
 	const F = fixture(); await F.List.update("session", [F.item("history"), F.item("stream", "v1")], () => true);

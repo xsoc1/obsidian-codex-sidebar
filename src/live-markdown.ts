@@ -2,7 +2,7 @@ import { TailInk } from "./stream-ink";
 import { Component } from "obsidian";
 import { markdown_blocks } from "./markdown-blocks";
 
-type Part = { from:number; raw:string; root:HTMLElement; component:Component; plain?:Text };
+type Part = { from:number; raw:string; root:HTMLElement; component:Component; plain?:Text; prose?:{ node:Text; target:string } };
 type Paint = (source:string, root:HTMLElement, component:Component)=>Promise<void>;
 
 // Completed Markdown blocks keep their DOM (including MathJax and links). Only the open tail
@@ -25,6 +25,14 @@ export class LiveMarkdown {
    if(this.closed)return;
    const idx=start+i, old=this.parts[idx], raw=b.Text, tail=i===blocks.length-1;
    if(old?.raw===raw){old.from=offset+b.From;continue;}
+   // Only extend literal prose already painted as the final direct text child of a
+   // paragraph. Formatting, links, newlines, corrections and new math go through the SDK.
+   const prose=old?.prose;
+   if(append && tail && prose && b.Kind==="paragraph" && raw.startsWith(old.raw) &&
+      prose.node===old.root.lastElementChild?.lastChild && /^[\p{Script=Han}，。；、：！？“”‘’（）]+$/u.test(raw.slice(old.raw.length))){
+    prose.target+=raw.slice(old.raw.length);old.raw=raw;old.from=offset+b.From;
+    this.ink.show(prose.node,prose.target);continue;
+   }
    const simple=b.Kind==="paragraph" && /^[\p{L}\p{N} ，。；、：！？“”‘’（）,.!?;]+$/u.test(raw) && !/www\./i.test(raw);
    if(simple&&old?.plain&&raw.startsWith(old.raw)){
     old.from=offset+b.From;old.raw=raw;if(tail)this.ink.show(old.plain,raw);else{this.ink.finish();old.plain.data=raw;}continue;
@@ -49,6 +57,10 @@ export class LiveMarkdown {
    else if(tail&&append&&b.Kind==="paragraph"){
     // Keep typeset math atomic; reveal only the trailing ordinary text node.
     const n=root.lastElementChild?.lastChild, all=root.textContent??"";
+    if(n?.nodeType===3 && n.parentElement?.tagName==="P" && n.textContent && raw.endsWith(n.textContent) &&
+       /[\p{Script=Han}，。；、：！？）]$/u.test(raw)){
+     part.prose={node:n as Text,target:n.textContent};
+    }
     if(n?.nodeType===3&&all.startsWith(was)&&!n.parentElement?.closest("mjx-container,code,pre")){
      const leaf=n as Text,value=leaf.data,keep=Math.max(0,was.length-(all.length-value.length));
      if(keep<value.length){leaf.data=value.slice(0,keep);this.ink.show(leaf,value);}

@@ -113,6 +113,8 @@ export class CodexView extends ItemView
 	private HistoryStates = new Map<string, HistoryRenderState>();
 	private EditState = new EditViewState();
 	private RenderSession = "";
+	private RenderStatus = "";
+	private RenderActivity = "";
 	private RenderTimer: ReturnType<typeof setTimeout> | null = null;
 	private LastRendered = "";
 	private Rendering = false;
@@ -371,7 +373,9 @@ export class CodexView extends ItemView
 
 	private refresh_compose_summary(): void
 	{
-		this.ComposePanel?.Summary?.setText(this.Input.value.trim() ? "提问与发送 · 有草稿" : this.Owner.AnswerQuote ? "提问与发送 · 已引用" : "提问与发送");
+		const Summary = this.ComposePanel?.Summary;
+		const Label = this.Input.value.trim() ? "提问与发送 · 有草稿" : this.Owner.AnswerQuote ? "提问与发送 · 已引用" : "提问与发送";
+		if(Summary && Summary.textContent !== Label) { Summary.setText(Label); }
 	}
 
 	private refresh_activity(): void
@@ -569,17 +573,23 @@ export class CodexView extends ItemView
 	{
 		if(S.Pdf || S.PdfTarget || S.Kind!=="选区" || !S.Version || !["源块","源文本"].includes(S.Mapping)) { return; }
 		const Scope=this.draft_scope(), Id=this.Owner.Session.Id;
-		const Attached=this.Owner.State.Settings.AttachContext;
-		const Current=()=>Attached===this.Owner.State.Settings.AttachContext && Scope===this.draft_scope() && Id===this.Owner.Session.Id && this.material_snapshot()===S && !this.input_blocked();
-		const Attach=(P:ContextSnapshot)=>{if(!Current() || !this.accept_attachment(P,Scope,Id)) { throw Error("材料或会话已变，请在当前选区重试"); }};
+		// The checkbox updates in place. Bind its value to each action, not to the row's creation.
+		const begin = () =>
+		{
+			const Attached = this.Owner.State.Settings.AttachContext;
+			const Current = () => Attached === this.Owner.State.Settings.AttachContext && Scope === this.draft_scope() && Id === this.Owner.Session.Id && this.material_snapshot() === S && !this.input_blocked();
+			const Attach = (P: ContextSnapshot) => { if(!Current() || !this.accept_attachment(P, Scope, Id)) { throw Error("材料或会话已变，请在当前选区重试"); } };
+			return { Current, Attach };
+		};
 		const Row=Parent.createDiv({cls:"codex-paired-controls"});
 		if(!S.Pair)
 		{
-			this.pair_action_button(Row,"留作对照",async()=>Attach(make_pair(S,"pin")));
+			this.pair_action_button(Row,"留作对照",async()=>begin().Attach(make_pair(S,"pin")));
 		}
 		if(S.Pair?.Mode==="pin")
 		{
 			this.pair_action_button(Row,"用当前选区作乙段",async()=>{
+				const { Current, Attach } = begin();
 				const B=this.Owner.Capture.Snapshot;
 				const Next=await this.Owner.Capture.capture("选区");
 				if(Next) { Attach(make_pair(S,"manual",[excerpt(Next)])); return; }
@@ -593,14 +603,14 @@ export class CodexView extends ItemView
 		}
 		if(!S.Pair || S.Pair.Mode==="pin")
 		{
-			this.pair_action_button(Row,"AI 跨文件对读",async()=>{ const A=excerpt(S); const Items=await reading_candidates(this.app,A,this.Input.value); if(!Items.length) { throw Error("没有找到相关段落，可改用手选对读"); } Attach(make_pair(S,"agent",Items)); });
+			this.pair_action_button(Row,"AI 跨文件对读",async()=>{ const { Attach } = begin(); const A=excerpt(S); const Items=await reading_candidates(this.app,A,this.Input.value); if(!Items.length) { throw Error("没有找到相关段落，可改用手选对读"); } Attach(make_pair(S,"agent",Items)); });
 		}
 		if(S.Pair)
 		{
 			const P=validate_pair(S);
 			const Caption=P.Mode==="pin"?"已留甲段，请在正文选另一段":P.Mode==="manual"?"已选甲、乙两段":"发送时由 AI 从 "+new Set(P.Items.map(E=>E.Path)).size+" 篇笔记、"+P.Items.length+" 段中择一";
 			Row.createSpan({text:Caption,cls:"codex-message-context"});
-			if(P.Items.length) { this.button(Row,P.Mode==="agent"?"查看待发送候选":"对读甲乙原文",()=>preview_pair(this.app,S,P.Mode==="agent"?(Path)=>Attach(without_candidate_file(S,Path)):undefined)); }
+			if(P.Items.length) { this.button(Row,P.Mode==="agent"?"查看待发送候选":"对读甲乙原文",()=>{ const { Attach } = begin(); preview_pair(this.app,S,P.Mode==="agent"?(Path)=>Attach(without_candidate_file(S,Path)):undefined); }); }
 		}
 	}
 	private supplement_pdf(Snapshot: ContextSnapshot): void
@@ -672,7 +682,7 @@ export class CodexView extends ItemView
 		if(!this.DraftStatus) { return; }
 		const Rows = this.HeldDrafts.filter(D => D.Revision !== this.SendingDraft?.Revision || D.Scope !== this.SendingDraft.Scope || D.SessionId !== this.SendingDraft.SessionId);
 		const CanRestore = this.can_restore_held();
-		const Key = JSON.stringify([Rows.map(D => D.Revision), CanRestore, this.DraftStore?.Key, this.DraftError, this.DraftRestore, this.DraftMaterial, this.input_blocked()]);
+		const Key = JSON.stringify([Rows.map(D => D.Revision), CanRestore, this.DraftStore?.Key, this.DraftError, this.DraftRestore, this.DraftRestore ? this.DraftMaterial : null, this.input_blocked()]);
 		if(Key === this.DraftStatusKey) { return; }
 		this.DraftStatusKey = Key; this.DraftStatus.empty(); this.DraftStatus.hidden = !this.DraftError && !this.DraftRestore && !Rows.length;
 		if(this.DraftError) { this.DraftStatus.createDiv({ text: "草稿未保存: " + this.DraftError }); }
@@ -829,6 +839,7 @@ export class CodexView extends ItemView
 			this.ConflictsKey = ConflictKey; this.DisplayedConflicts = Conflicts;
 			render_sync_conflicts(this.ConflictsElement, Conflicts, this.Owner.State, (Key, Choice) => this.Owner.resolve_message_conflict(Key, Choice));
 		}
+		this.RenderStatus = this.Owner.Status; this.RenderActivity = this.Owner.Activity;
 		this.NavigationSummary?.setText(`会话与连接 · ${Session.Title}`);
 		const Effective = [Session.EffectiveModel, Session.EffectiveEffort, tier_label(Session.EffectiveTier)].filter(Boolean).join(" / ");
 		this.StatusElement.setText(`${this.Owner.Status}${Effective ? ` | 最近请求: ${Effective}` : ""} | ${this.Owner.SkillStatus}`);
@@ -858,7 +869,7 @@ export class CodexView extends ItemView
 		this.SelectionPreview.update(Snapshot, !!Material.Context);
 		this.refresh_compose_summary();
 		this.describe_context();
-		const ControlOwner = JSON.stringify([this.draft_scope(), Session.Id, this.Owner.State.Settings.AttachContext]);
+		const ControlOwner = JSON.stringify([this.draft_scope(), Session.Id]);
 		const ContextKey = this.ContextOwner === ControlOwner && this.ContextValue === Snapshot && this.ContextQuoteValue === Material.Quote ? this.ContextKey : JSON.stringify([ControlOwner, Snapshot, Material.Quote]);
 		this.ContextOwner=ControlOwner;
 		this.ContextValue = Snapshot;
@@ -959,6 +970,16 @@ export class CodexView extends ItemView
 		this.HistoryStates.get(Context)?.invalidate(Ids);
 		if(!Ids) { this.SessionOptionsSource = undefined; this.ConflictBodies = new WeakMap(); }
 	}
+	live_delta(Message: ChatMessage): boolean
+	{
+		const Mounted = this.MountedReading;
+		if(!Mounted || !this.MessageList || this.Rendering || this.RenderTimer || this.RenderStatus !== this.Owner.Status || this.RenderActivity !== this.Owner.Activity) { return false; }
+		const Current = () => this.Opened && this.MountedReading === Mounted && this.RenderSession === this.Owner.Session.Id &&
+			Mounted.Scope === this.draft_scope() && this.Owner.Busy && !!Message.TurnId && Message.TurnId === this.Owner.TurnId &&
+			!Message.CompletionStatus && !Message.ArchivedOnly && !Message.BackendResult;
+		return Current() && this.MessageList.queue_text(Message.Id, Message, Current);
+	}
+
 	private message_plan()
 	{
 		this.ReadingNavigation.enter(this.reading_context());
@@ -982,7 +1003,7 @@ export class CodexView extends ItemView
 			let LedgerKey: number | undefined;
 			if(Message.InputLedger) { LedgerKey = this.LedgerKeys.get(Message.InputLedger); if(LedgerKey === undefined) { LedgerKey = ++this.NextLedgerKey; this.LedgerKeys.set(Message.InputLedger, LedgerKey); } }
 			const Live = this.Owner.Busy && !!Message.TurnId && Message.TurnId===this.Owner.TurnId && !Message.ArchivedOnly && !User?.Task && !Task && !Message.BackendResult && !Message.CompletionStatus && (Message.Role==="assistant" || Message.Role==="reasoning");
-			return { Id: Message.Id, ...(Live?{ StreamRevision: State!.version(Message.Id), LatestText:()=>Current.Text }:{}), Key: JSON.stringify([this.draft_scope(), Live?["live",Message.Role,Message.TurnId,Message.Phase,Message.OperationId]:State!.version(Message.Id), Source.Key, Followups.get(Message.Id), OperationKey, Message.Role === "user" ? [this.input_blocked(), this.EditingId === Message.Id, LedgerKey] : null, EditState]), Render: () => this.render_card(Message, Bound, Followups, Source, Context + ":" + Message.Id, Live) };
+			return { Id: Message.Id, ...(Live?{ StreamRevision: State!.version(Message.Id), StreamSource:Current }:{}), Key: JSON.stringify([this.draft_scope(), Live?["live",Message.Role,Message.TurnId,Message.Phase,Message.OperationId]:State!.version(Message.Id), Source.Key, Followups.get(Message.Id), OperationKey, Message.Role === "user" ? [this.input_blocked(), this.EditingId === Message.Id, LedgerKey] : null, EditState]), Render: () => this.render_card(Message, Bound, Followups, Source, Context + ":" + Message.Id, Live) };
 		});
 		const Pending = this.Owner.PendingBackendSaves ?? [], Keep = new Set(Pending.map(P => P.Key));
 		for(const Id of this.PendingSaveKeys.keys()) { if(!Keep.has(Id)) { this.PendingSaveKeys.delete(Id); } }

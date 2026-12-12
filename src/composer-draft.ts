@@ -18,7 +18,7 @@ export class ComposerDraftStore
 		const Raw = this.Storage.getItem(this.Key); if(!Raw) { return null; }
 		const D = JSON.parse(Raw) as ComposerDraft;
 		this.validate(D);
-		return structuredClone(D);
+		return D;
 	}
 	// A second slot keeps an in-flight draft independent of the editable one.
 	held(): ComposerDraft[]
@@ -62,7 +62,7 @@ export class ComposerDraftStore
 		const Current = this.load(), Revision = Current?.Revision ?? 0;
 		const KeepContext = !!Text || !!Material.Quote || Material.ContextOrigin === "explicit";
 		const Value = { Text, Context: KeepContext ? Material.Context : null, Quote: Material.Quote, ...(KeepContext && Material.Context && Material.ContextOrigin ? { ContextOrigin: Material.ContextOrigin } : {}) };
-		if(Current && JSON.stringify({ Text: Current.Text, Context: Current.Context, Quote: Current.Quote, ...(Current.ContextOrigin ? { ContextOrigin: Current.ContextOrigin } : {}) }) === JSON.stringify(Value)) { return Current; }
+		if(Current && Current.Text === Text && JSON.stringify({ Text: Current.Text, Context: Current.Context, Quote: Current.Quote, ...(Current.ContextOrigin ? { ContextOrigin: Current.ContextOrigin } : {}) }) === JSON.stringify(Value)) { return Current; }
 		if(Revision !== Expected) { throw Error("另一窗口已更新此会话草稿, 未覆盖双方内容; 请复制当前输入后核对"); }
 		if(!Current && !Text && !Material.Quote && !(Material.Context && Material.ContextOrigin === "explicit")) { return null; }
 		const Next: ComposerDraft = { schemaVersion: 1, Scope: this.Scope, SessionId: this.SessionId, Revision: Revision + 1, ...structuredClone(Value) }, Raw = JSON.stringify(Next);

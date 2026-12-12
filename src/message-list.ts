@@ -9,9 +9,9 @@ export interface MessageRender
 	Id: string;
 	Key: string;
 	Render: () => Promise<MessageNode>;
-	LatestText?: ()=>string;
+	StreamSource?: { Text: string };
 }
-interface Entry extends MessageNode { Id: string; Key: string; }
+interface Entry extends MessageNode { Id: string; Key: string; StreamSource?: MessageRender["StreamSource"]; }
 interface CachedContext
 {
 	Entries: Map<string, Entry>;
@@ -32,6 +32,8 @@ export class MessageList
 	private Anchor: { Element: HTMLElement; Offset: number } | null = null;
 	private Observer: ResizeObserver | null = null;
 	private Frame: number | null = null;
+	private StreamFrame: number | null = null;
+	private Streams = new Map<Entry, () => boolean>();
 	private Window: (Window & typeof globalThis) | null;
 	private Pinned: { Context: string; MessageId: string; Resolve: (Card: HTMLElement) => HTMLElement | null; Offset: number } | null = null;
 	private BackgroundScroll: number | null = null;
@@ -117,6 +119,32 @@ export class MessageList
 		if(!this.Window?.requestAnimationFrame) { this.apply_scroll(); return; }
 		this.Frame = this.Window.requestAnimationFrame(() => { this.Frame = null; this.apply_scroll(); });
 	}
+	// A live entry can receive many deltas between paints. Read its latest text once,
+	// but only while the same card and message object are still mounted.
+	queue_text(Id: string, Source: { Text: string }, Current: () => boolean): boolean
+	{
+		const E = this.Entries.get(Id);
+		if(this.Closed || !this.Window?.requestAnimationFrame || !E?.SetText || E.StreamSource !== Source) { return false; }
+		this.Streams.set(E, Current);
+		if(this.StreamFrame === null)
+		{
+			this.StreamFrame = this.Window.requestAnimationFrame(() =>
+			{
+				this.StreamFrame = null;
+				for(const [Entry, Valid] of this.Streams)
+				{
+					if(this.Entries.get(Entry.Id) === Entry && Entry.StreamSource && Valid()) { Entry.SetText!(Entry.StreamSource.Text); }
+				}
+				this.Streams.clear();
+			});
+		}
+		return true;
+	}
+	private cancel_streams(): void
+	{
+		if(this.StreamFrame !== null) { this.Window?.cancelAnimationFrame(this.StreamFrame); this.StreamFrame = null; }
+		this.Streams.clear();
+	}
 	private trim_cache(): void
 	{
 		let Count = [...this.Cache.values()].reduce((Sum, Value) => Sum + Value.Entries.size, 0);
@@ -175,7 +203,13 @@ export class MessageList
 			}
 			for(const Entry of Next.values()) { this.Observer?.observe(Entry.Element); }
 			this.Entries = Next; this.Context = Context; Committed = true;
-			for(const Item of Items) { if(Item.LatestText) { Next.get(Item.Id)?.SetText?.(Item.LatestText()); } }
+			this.cancel_streams();
+			for(const Item of Items)
+			{
+				const Entry = Next.get(Item.Id)!;
+				Entry.StreamSource = Item.StreamSource;
+				if(Item.StreamSource) { Entry.SetText?.(Item.StreamSource.Text); }
+			}
 			if(Cached && !this.Follow && this.BackgroundScroll === null) { this.Root.scrollTop = Cached.ScrollTop; this.LastWritten = this.Root.scrollTop; }
 			this.trim_cache();
 			this.apply_scroll(); return true;
@@ -197,7 +231,7 @@ export class MessageList
 	}
 	dispose(): void
 	{
-		this.Closed = true; this.Generation++;
+		this.Closed = true; this.Generation++; this.cancel_streams();
 		this.Root.removeEventListener("scroll", this.on_scroll); this.Observer?.disconnect();
 		this.Root.ownerDocument.removeEventListener("visibilitychange", this.on_visibility);
 		if(this.BackgroundScroll !== null) { this.Root.hidden = false; this.BackgroundScroll = null; }
