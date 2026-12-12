@@ -125,7 +125,7 @@ async function mobile_fixture(Http?: (Params: any) => Promise<any>, Saved?: { Fi
 		app = {
 			...(Saved?.Secrets ? { secretStorage: { getSecret: (Name: string) => Saved.Secrets!.get(Name) ?? null } } : {}),
 			vault: {
-				on: () => {},
+				on: (Name: string, Handler: (...Args:any[]) => void) => { const Key="vault:"+Name; WorkspaceEvents.set(Key,[...WorkspaceEvents.get(Key) ?? [],Handler]); },
 				getName: () => Saved?.Vault ?? "test", adapter: Object.assign(new FileSystemAdapter(), {
 					exists: async (Path: string) => Files.has(Path), read: async (Path: string) => Files.get(Path), write: async (Path: string, Text: string) =>
 					{
@@ -2291,4 +2291,36 @@ test("tool status bursts do not enqueue snapshots; item barriers survive restart
 		finally { R.onunload(); }
 	}
 	finally { P.onunload(); Q.onunload(); }
+});
+
+test("unrelated vault renames stay idle; a cold quoted source follows directory and note moves without moving original evidence",async () =>
+{
+	const F=await desktop_fixture(codex_peer()), P=F.Instance;
+	const Messages=Array.from({length:1024},(_,I)=>({Id:"q"+I,Role:"user",Text:"引用 "+I}));
+	Object.assign(Messages[0],{Quote:{Text:"原文",SourceReferences:[{Path:"原目录/旧名.md"}]},Context:{Path:"原目录/旧名.md"}});
+	P.State.Sessions.push({Id:"cold",Title:"冷历史",Messages,ThreadId:null});
+	await P.persist();
+	const R=await desktop_fixture(codex_peer(),{Files:new Map(F.Files),Local:F.Local}), Q=R.Instance;
+	try
+	{
+		const Cold=Q.State.Sessions[1], Before=Q.Writes.Stats.submitted;
+		for(let I=0;I<100;I++) { R.emit("vault:rename",{path:"新"+I+".md"},"另外"+I+".md"); }
+		assert.equal(Q.Writes.Stats.submitted,Before);assert.ok(!Cold.PendingSourceMoves);
+		R.emit("vault:rename",{path:"新目录"},"原目录");
+		R.emit("vault:rename",{path:"新目录/新名.md"},"新目录/旧名.md");
+		await Q.SaveQueue;
+		assert.ok(Cold.StoredPages && !Cold.Messages.length);
+		assert.equal(Q.Writes.Stats.submitted,Before+2);
+		const H=await desktop_fixture(codex_peer(),{Files:new Map(R.Files),Local:R.Local});
+		try
+		{
+			await H.Instance.choose_session("cold");
+			const First=H.Instance.Session.Messages[0];
+			assert.equal(First.Quote.SourceReferences[0].CurrentPath,"新目录/新名.md");
+			assert.equal(First.Context.Path,"原目录/旧名.md");
+			assert.equal(First.Quote.SourceReferences[0].Path,"原目录/旧名.md");
+		}
+		finally { H.Instance.onunload(); }
+	}
+	finally { Q.onunload(); P.onunload(); }
 });

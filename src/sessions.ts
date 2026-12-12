@@ -11,6 +11,7 @@ import type { PageRef } from "./runtime/state-pages";
 export interface ChatSession
 {
 	StoredPages?: PageRef[];
+	StoredSourcePaths?: string[];
 	PendingSourceMoves?: [string,string][];
 	Id: string;
 	Title: string;

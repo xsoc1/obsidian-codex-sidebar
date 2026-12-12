@@ -102,7 +102,9 @@ export class NoteSessions
 	rename(Old: string, Next: string): void
 	{
 		if(!valid_path(Old) || !valid_path(Next) || Old === Next) { return; }
-		if(this.Data.Links.some(Link => Link.Path === Old))
+		const Linked = this.Data.Links.some(Link => Link.Path === Old);
+		if(!Linked && this.Path !== Old && this.Pending !== Old) { return; }
+		if(Linked)
 		{
 			if(this.Data.Links.some(Link => Link.Path === Next))
 			{

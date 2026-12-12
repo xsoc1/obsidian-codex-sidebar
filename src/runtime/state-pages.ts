@@ -1,7 +1,7 @@
 import type { ChatSession } from "../sessions";
 import type { StateFiles } from "./state-store";
 import { content_digest } from "../sync/types";
-import { rename_sources } from "../sources";
+import { rename_sources, safe_source_path } from "../sources";
 import type { ChatMessage } from "../history";
 
 export interface PageRef { Key: string; Digest: string; Count: number; }
@@ -25,18 +25,44 @@ async function stage_part(Files:StateFiles, Path:string, Group:string, Raw:strin
 	return {Key,Digest,Count};
 }
 
-export function rename_history(Session: ChatSession, Old: string, Next:string): void
+function navigation_paths(Session:ChatSession): string[]
 {
+	const Paths = new Set<string>();
+	for(const M of Session.Messages)
+	{
+		for(const R of M.Sources ?? []) { Paths.add(R.CurrentPath ?? R.Path); }
+		for(const R of M.Quote?.SourceReferences ?? []) { Paths.add(R.CurrentPath ?? R.Path); }
+	}
+	return [...Paths].filter(P=>typeof P==="string");
+}
+
+export function rename_history(Session: ChatSession, Old: string, Next:string): boolean
+{
+	const Matches = (P:string) => P === Old || P.startsWith(Old + "/");
+	if(Old === Next) { return false; }
 	if(Session.StoredPages)
 	{
+		// The small directory contains navigation paths, not source text.
+		// Never append an unrelated vault move to every unloaded session.
+		if(Session.StoredSourcePaths && !Session.StoredSourcePaths.some(Matches)) { return false; }
+		safe_source_path(Next);
+		Session.StoredSourcePaths = Session.StoredSourcePaths?.map(P=>Matches(P) ? Next + P.slice(Old.length) : P);
 		(Session.PendingSourceMoves ??= []).push([Old,Next]);
-		return;
+		return true;
 	}
+	let Changed = false;
 	for(const Message of Session.Messages)
 	{
-		if(Message.Sources) { Message.Sources=rename_sources(Message.Sources,Old,Next); }
-		if(Message.Quote?.SourceReferences) { Message.Quote.SourceReferences=rename_sources(Message.Quote.SourceReferences,Old,Next); }
+		if(Message.Sources?.some(R=>Matches(R.CurrentPath ?? R.Path)))
+		{
+			Message.Sources=rename_sources(Message.Sources,Old,Next); Changed=true;
+		}
+		if(Message.Quote?.SourceReferences?.some(R=>Matches(R.CurrentPath ?? R.Path)))
+		{
+			Message.Quote.SourceReferences=rename_sources(Message.Quote.SourceReferences,Old,Next); Changed=true;
+		}
 	}
+	return Changed;
 }
 
 const Warming = new WeakMap<ChatSession, Promise<void>>();
@@ -57,6 +83,7 @@ export function validate_index(Value: any): void
 	}
 	for(const S of Value.Sessions)
 	{
+		if(S?.StoredSourcePaths !== undefined && (!Array.isArray(S.StoredSourcePaths) || !S.StoredSourcePaths.every((P:unknown)=>typeof P==="string"))) { throw Error("会话来源目录无效"); }
 		if(S?.PendingSourceMoves !== undefined && (!Array.isArray(S.PendingSourceMoves) || S.PendingSourceMoves.some((M:unknown)=>!Array.isArray(M) || M.length!==2 || !M.every(Path=>typeof Path==="string")))) { throw Error("待更新的来源路径记录不完整"); }
 		if(!S || !Array.isArray(S.Messages) || S.Messages.length || !Array.isArray(S.StoredPages)) { throw Error("会话索引不完整"); }
 		for(const P of S.StoredPages)
@@ -117,6 +144,7 @@ export async function hydrate_session(Files: StateFiles, Path: string, Session?:
 		for(const [Old,Path] of Session.PendingSourceMoves ?? []) { rename_history(Next,Old,Path); }
 		Session.Messages = Messages;
 		delete Session.StoredPages;
+		delete Session.StoredSourcePaths;
 		delete Session.PendingSourceMoves;
 	})();
 	Warming.set(Session,Work);
@@ -147,7 +175,7 @@ export async function pack_state(Files: StateFiles, Path: string, Data: any, Pre
 			const Raw = JSON.stringify({ Version:1, Id:S.Id, Index, Messages });
 			StoredPages.push(await stage_part(Files,Path,JSON.stringify([S.Id,Index]),Raw,Messages.length,Old?.[Index]));
 		}
-		Sessions.push({...S, Messages:[], StoredPages});
+		Sessions.push({...S, Messages:[], StoredPages, StoredSourcePaths:navigation_paths(S)});
 	}
 	const Packed = {...Data, SchemaVersion:3, StorageLayout:Layout, Sessions};
 	// Keep the operation journal complete, but do not rewrite large immutable

@@ -657,8 +657,13 @@ export default class CodexSidebarPlugin extends Plugin
 		{
 			try
 			{
-				for(const Session of this.State.Sessions) { rename_history(Session,Old,File.path); }
-				this.history_changed(); this.NoteSessions?.rename(Old, File.path); this.observe_note_file(); this.persist_background();
+				let Changed = false;
+				for(const Session of this.State.Sessions)
+				{
+					if(rename_history(Session,Old,File.path)) { Changed = true; this.history_changed(Session.Id); }
+				}
+				this.NoteSessions?.rename(Old,File.path); this.observe_note_file();
+				if(Changed) { this.refresh(); this.persist_background(); }
 			}
 			catch(ErrorValue) { this.NoteSessionError = error_text(ErrorValue); this.refresh(); }
 		}));
