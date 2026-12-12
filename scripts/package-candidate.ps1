@@ -17,8 +17,7 @@ try
 	$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 	New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 	$Sets = @(
-		@{ Name = "codex-sidebar-$($Manifest.version).zip"; Members = @("manifest.json", "main.js", "main.js.map", "styles.css") },
-		@{ Name = "codex-sidebar-windows-bridge-$($Manifest.version).zip"; Members = @("bridge.cjs", "manifest.json", "scripts/start-bridge.ps1", "scripts/stop-bridge.ps1", "docs/ipad-setup.md", "docs/pdf-support.md", "docs/migration.md", "docs/sync-protocol.md", "docs/development.md", "docs/reliability-suite.md", "docs/reliability-t01-t12.md", "docs/reliability-r01-r09.md", "docs/backends.md", "docs/history/reliability-beta1-20261027.md", "docs/history/ipad-setup-through-1.1.0.md", "docs/history/pdf-support-through-1.1.0.md", "examples/pdf/text-mini.pdf", "examples/pdf/scanned-mini.pdf", "examples/pdf/dense-formula-mini.pdf", "README.md") }
+		@{ Name = "codex-sidebar-$($Manifest.version).zip"; Members = @("manifest.json", "main.js", "main.js.map", "styles.css") }
 	)
 	$Artifacts = @()
 	foreach($Set in $Sets)
@@ -31,7 +30,7 @@ try
 		{
 			foreach($Name in $Set.Members)
 			{
-				$SourceName = if($Name -eq "README.md" -and $Set.Name -like "*windows-bridge*") { "docs/bridge-package.md" } else { $Name }
+				$SourceName = $Name
 				$Source = Join-Path $ProjectRoot $SourceName
 				[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($Archive, $Source, $Name, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
 				$Members += @{ Name = $Name; Bytes = (Get-Item -LiteralPath $Source).Length; SHA256 = (Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash.ToLowerInvariant() }
@@ -55,7 +54,7 @@ try
 		finally { $ReadBack.Dispose() }
 		$Artifacts += @{ Name = $Set.Name; SHA256 = (Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant(); Members = $Members }
 	}
-	$Receipt = @{ SchemaVersion = 1; ProductVersion = $Manifest.version; SyncProtocol = 2; SourceCommit = $Commit; Node = (& node --version); CreatedAtUTC = [DateTime]::UtcNow.ToString("o"); Artifacts = $Artifacts }
+	$Receipt = @{ SchemaVersion = 1; ProductVersion = $Manifest.version; SourceCommit = $Commit; Node = (& node --version); CreatedAtUTC = [DateTime]::UtcNow.ToString("o"); Artifacts = $Artifacts }
 	[IO.File]::WriteAllText((Join-Path $OutputDirectory "candidate-manifest.json"), ($Receipt | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
 	Write-Output $OutputDirectory
 }

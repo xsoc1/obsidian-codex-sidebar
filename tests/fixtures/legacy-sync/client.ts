@@ -1,10 +1,11 @@
-import { deleted_messages, restore_sessions, type SessionState } from "../sessions";
-import { canonical_json, client_sync, content_digest, entity_key, SyncBudgets, type ClientSync, type DeltaMutation, type EntityVersion, type SendOperation, type HistoryLoadState, type ConflictResolution, type OperationEvidenceField } from "./types";
-import { OperationEvidenceFields } from "./operations";
+import { require_conflict_finalization, SyncBudgets, type DeltaMutation } from "./protocol";
+import { deleted_messages, restore_sessions, type SessionState } from "../../../src/sessions";
+import { canonical_json, client_sync, content_digest, entity_key, type EntityVersion, type SendOperation, type HistoryLoadState, type ConflictResolution, type OperationEvidenceField } from "../../../src/sync/types";
+import { OperationEvidenceFields } from "../../../src/sync/operations";
 import { BlobCache } from "./blob-cache";
-import { effective_conflict_resolutions, merge_conflict_resolutions, pending_conflicts, require_conflict_finalization, verify_conflict_resolutions } from "./conflicts";
-import { merge_sync_metadata } from "./metadata";
-import { merge_outbox } from "../runtime/outbox";
+import { effective_conflict_resolutions, merge_conflict_resolutions, pending_conflicts, verify_conflict_resolutions } from "../../../src/sync/conflicts";
+import { merge_sync_metadata } from "../../../src/sync/metadata";
+import { merge_outbox } from "../../../src/runtime/outbox";
 
 type Http = (Path: string, Method: string, Body?: unknown) => Promise<any>;
 const bytes = (Value: unknown) => new TextEncoder().encode(canonical_json(Value));

@@ -1,5 +1,5 @@
 import { backend_model, type BackendProfile, type ApiCatalogModel } from "./backend-profile";
-import type { RpcConnection } from "./remote";
+import type { RpcConnection } from "./rpc";
 import type { RpcMessage } from "./rpc";
 import { normalize_backend_result, type BackendResult, type BackendMetadata, type BackendHistoryRead } from "./backend-result";
 import { backend_capabilities, type BackendCapabilities } from "./backend-capabilities";

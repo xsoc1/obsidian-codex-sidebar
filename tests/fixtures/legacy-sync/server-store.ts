@@ -1,10 +1,11 @@
+import { SyncBudgets, type DeltaMutation } from "./protocol";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, fsyncSync, fstatSync, mkdirSync, openSync, read, readSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { canonical_json, entity_key, SyncBudgets, type DeltaMutation, type EntityVersion, type SendOperation } from "./types";
-import { merge_operations } from "./operations";
-import { deleted_messages } from "../sessions";
-import { conflict_evidence_key, merge_conflict_resolutions } from "./conflicts";
+import { join } from "node:path";
+import { canonical_json, entity_key, type EntityVersion, type SendOperation } from "../../../src/sync/types";
+import { merge_operations } from "../../../src/sync/operations";
+import { deleted_messages } from "../../../src/sessions";
+import { conflict_evidence_key, merge_conflict_resolutions } from "../../../src/sync/conflicts";
 
 interface Row extends EntityVersion { Key: string; Kind: DeltaMutation["Kind"]; SessionId?: string; MessageId?: string; Blob?: string; Deleted?: boolean; }
 interface Journal

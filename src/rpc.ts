@@ -217,3 +217,10 @@ export class CodexConnection
 		this.Process.kill();
 	}
 }
+
+export interface RpcConnection
+{
+	request(Method: string, Params: any): Promise<any>;
+	send(Message: RpcMessage): void;
+	close(): void;
+}

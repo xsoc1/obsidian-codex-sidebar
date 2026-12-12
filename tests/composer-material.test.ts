@@ -178,7 +178,7 @@ test("branch quote navigation locates only the version-verified copied ancestor 
 	V.Opened = true; V.Owner.Session = { Id: "branch", ParentId: "original", Messages: [{ Id: "answer", Role: "assistant", Text }] }; V.Owner.State.Sessions = [{ Id: "original", Messages: [] }, V.Owner.Session];
 	let BlocksScrolled = 0, CardsScrolled = 0;
 	const Node = { dataset: { codexAnswerBlock: Block.Id, codexAnswerFrom: String(Block.From), codexAnswerTo: String(Block.To) }, scrollIntoView: () => BlocksScrolled++, animate() {} };
-	const Body = { dataset: { codexAnswerVersion: text_identity(Text), codexAnswerMessage: JSON.stringify(["desktop", "branch"]) + ":answer" }, querySelectorAll: () => [Node] };
+	const Body = { dataset: { codexAnswerVersion: text_identity(Text), codexAnswerMessage: JSON.stringify([V.Owner.draft_scope(), "branch"]) + ":answer" }, querySelectorAll: () => [Node] };
 	const Card = { dataset: { messageId: "answer" }, querySelector: () => Body, scrollIntoView: () => CardsScrolled++ };
 	V.MessagesElement = { clientHeight: 400, querySelectorAll: (Selector: string) => Selector === "[data-message-id]" ? [Card] : [] }; V.Owner.ensure_session_history = async () => {}; V.HistoryWindow = { focus: () => true, snapshot: () => undefined, restore() {} }; V.render_messages = async () => {};
 	V.MessageList = { reveal: (_Id: string, Resolve: (Element: typeof Card) => any) => { const Element = Resolve(Card); if(!Element) { return false; } Element.scrollIntoView(); return true; }, reanchor() {} };

@@ -73,6 +73,7 @@ export class CodexView extends ItemView
 	private DraftBlocked = false;
 	private DraftStatus!: HTMLElement;
 	private SkillHelp?: HTMLElement;
+	private ReconnectButton?: HTMLButtonElement;
 	private DraftStatusKey = "";
 	private Attachment: CapturedMaterial | null = null;
 	private ConnectionRow!: HTMLElement;
@@ -184,7 +185,7 @@ export class CodexView extends ItemView
 		const Header = Navigation.Body.createDiv({ cls: "codex-header" });
 		Header.createEl("strong", { text: "Codex" });
 		this.button(Header, "新会话", () => void this.Owner.choose_session());
-		this.button(Header, "重连", () => void this.Owner.reconnect());
+		this.ReconnectButton = this.button(Header, "重连", () => void this.Owner.reconnect());
 		const SessionRow = Navigation.Body.createDiv({ cls: "codex-session-row" });
 		this.SessionsElement = SessionRow.createEl("select", { cls: "codex-sessions" });
 		accessible_name(this.SessionsElement, "Codex 会话");
@@ -292,7 +293,7 @@ export class CodexView extends ItemView
 		const Message = this.Owner.Session.Messages.find(Value => Value.Id === Card?.dataset.messageId && Value.Role === "assistant");
 		const Previous = Message?.TurnId ? this.Owner.Session.Messages.find(M => M.Role === "user" && M.TurnId === Message.TurnId)?.Quote : null;
 		this.SelectedAnswer = RangeValue && !RangeValue.collapsed && Body && !Body.dataset.editStructured && this.MessagesElement.contains(Body) && Message && SelectionValue!.toString().trim()
-			? answer_quote(this.Owner.Session.Id, Message.Id, SelectionValue!.toString(), Message.Text, answer_status(Message, this.Owner.TurnId, this.Owner.Busy), { ...quote_blocks(Body, RangeValue, Message.Text, JSON.stringify([this.Owner.Remote?.Enabled ? this.Owner.Remote.CacheId : "desktop", this.Owner.Session.Id]) + ":" + Message.Id), SourcePath: source_path(this.Owner.Session.Messages, Message), RootMessageId: Previous?.RootMessageId ?? Previous?.MessageId ?? Message.Id, ...(Previous ? { ParentMessageId: Previous.MessageId } : {}), SourceReferences: answer_sources(this.Owner.Session.Messages, Message) }) : null;
+			? answer_quote(this.Owner.Session.Id, Message.Id, SelectionValue!.toString(), Message.Text, answer_status(Message, this.Owner.TurnId, this.Owner.Busy), { ...quote_blocks(Body, RangeValue, Message.Text, JSON.stringify([this.draft_scope(), this.Owner.Session.Id]) + ":" + Message.Id), SourcePath: source_path(this.Owner.Session.Messages, Message), RootMessageId: Previous?.RootMessageId ?? Previous?.MessageId ?? Message.Id, ...(Previous ? { ParentMessageId: Previous.MessageId } : {}), SourceReferences: answer_sources(this.Owner.Session.Messages, Message) }) : null;
 		this.refresh_quote();
 		this.ExplanationBar?.show(this.SelectedAnswer, this.SelectedAnswer ? RangeValue!.getBoundingClientRect() : undefined);
 	}
@@ -412,11 +413,12 @@ export class CodexView extends ItemView
 	{
 		const Settings = this.Owner.State.Settings;
 		const Selected = selected_model(Settings, this.Owner.Models);
-		const Speed = run_speed(Settings), Alternate = !!this.Owner.Backend;
+		const Setup = this.Owner.needs_api_setup;
+		const Speed = run_speed(Settings), Alternate = !!this.Owner.Backend || Setup;
 		const AllowUltra = this.Owner.supports_ultrafast?.() ?? false;
 		const Available = speed_options(Selected, AllowUltra), SpeedAvailable = Available.includes(Speed);
 		const SpeedText = !SpeedAvailable ? `${speed_label(Speed)}（不可用）` : speed_label(Speed);
-		this.OptionsSummary?.setText(`模型与选项 · ${[Settings.Model || "加载中", Settings.Effort, !Alternate && Speed !== "default" ? SpeedText : ""].filter(Boolean).join(" / ")}`);
+		this.OptionsSummary?.setText(`模型与选项 · ${[Settings.Model || (Setup ? "待配置 API" : "加载中"), Settings.Effort, !Alternate && Speed !== "default" ? SpeedText : ""].filter(Boolean).join(" / ")}`);
 		const ModelOptions = this.Owner.Models.map(Value => ({ Value: Value.model, Label: Value.displayName }));
 		if(Settings.Model && !ModelOptions.some(Value => Value.Value === Settings.Model))
 		{
@@ -424,7 +426,7 @@ export class CodexView extends ItemView
 		}
 		if(!ModelOptions.length)
 		{
-			ModelOptions.push({ Value: "", Label: "加载模型..." });
+			ModelOptions.push({ Value: "", Label: Setup ? "请先配置 API" : "加载模型..." });
 		}
 		this.set_options(this.ModelElement, ModelOptions, Settings.Model);
 		const EffortOptions = (Selected?.supportedReasoningEfforts ?? []).map(Value => ({ Value: Value.reasoningEffort, Label: Value.reasoningEffort }));
@@ -440,17 +442,15 @@ export class CodexView extends ItemView
 		this.set_options(this.EffortElement, EffortOptions, Settings.Effort);
 		this.ModelElement.disabled = this.input_blocked() || Alternate || !this.Owner.Models.length;
 		this.EffortElement.disabled = this.input_blocked() || !Selected || (!Selected.supportedReasoningEfforts.length && !(Alternate && Settings.Effort));
-		const NeedsBridge = !AllowUltra && speed_options(Selected, true).includes("ultrafast");
 		const SpeedOptions: { Value: RunSpeed; Label: string; Disabled?: boolean }[] = Available.map(Value => ({ Value, Label: speed_label(Value) }));
-		if(NeedsBridge) { SpeedOptions.push({ Value: "ultrafast", Label: "Ultrafast（需更新远程桥）", Disabled: true }); }
-		if(!SpeedAvailable && !(NeedsBridge && Speed === "ultrafast"))
+		if(!SpeedAvailable)
 		{
 			SpeedOptions.push({ Value: Speed, Label: SpeedText, Disabled: true });
 		}
 		this.set_options(this.SpeedElement, SpeedOptions, Speed);
 		const OnlyStandard = Available.length === 1 && SpeedAvailable;
 		const SpeedReported = Array.isArray(Selected?.serviceTiers) || Array.isArray(Selected?.additionalSpeedTiers);
-		const HideSpeed = Alternate || SpeedReported && OnlyStandard && !NeedsBridge;
+		const HideSpeed = Alternate || SpeedReported && OnlyStandard;
 		const MoveFocus = HideSpeed && this.SpeedElement.ownerDocument.activeElement === this.SpeedElement;
 		this.SpeedLabel.hidden = HideSpeed;
 		this.SpeedElement.disabled = Alternate || this.input_blocked() || OnlyStandard;
@@ -487,6 +487,7 @@ export class CodexView extends ItemView
 	}
 	private refresh_connections(): void
 	{
+		if(this.ReconnectButton) { this.ReconnectButton.setText(this.Owner.needs_api_setup ? "配置 API" : "重连"); }
 		if(!this.ConnectionRow) { return; }
 		const Owner = this.connection_owner(), Choices = Owner.connection_choices?.() ?? [];
 		this.ConnectionRow.hidden = Choices.length === 0;
@@ -517,7 +518,7 @@ export class CodexView extends ItemView
 	}
 	private draft_scope(): string
 	{
-		return this.Owner.draft_scope?.() ?? JSON.stringify([this.app?.vault?.getName?.() ?? "legacy", this.Owner.Remote?.Enabled ? this.Owner.Remote.CacheId : "desktop"]);
+		return this.Owner.draft_scope?.() ?? JSON.stringify([this.app?.vault?.getName?.() ?? "legacy", "desktop"]);
 	}
 	private draft_key(): string
 	{
@@ -991,13 +992,13 @@ export class CodexView extends ItemView
 		if(this.SelectedAnswer?.SessionId === Id) { this.SelectedAnswer = null; }
 		if(this.Attachment?.SessionId === Id) { this.Attachment = null; }
 		if(this.EditingSession === Id) { this.EditingSession = ""; this.EditingId = ""; this.EditText = ""; }
-		this.MessageList?.forget(JSON.stringify([this.Owner.Remote?.Enabled ? this.Owner.Remote.CacheId : "desktop", Id]));
-		this.HistoryWindow.forget(JSON.stringify([this.Owner.Remote?.Enabled ? this.Owner.Remote.CacheId : "desktop", Id]));
-		this.HistoryStates.delete(JSON.stringify([this.Owner.Remote?.Enabled ? this.Owner.Remote.CacheId : "desktop", Id]));
+		this.MessageList?.forget(JSON.stringify([this.draft_scope(), Id]));
+		this.HistoryWindow.forget(JSON.stringify([this.draft_scope(), Id]));
+		this.HistoryStates.delete(JSON.stringify([this.draft_scope(), Id]));
 	}
 	history_changed(SessionId: string, Ids?: readonly string[]): void
 	{
-		const Context = JSON.stringify([this.Owner.Remote?.Enabled ? this.Owner.Remote.CacheId : "desktop", SessionId]);
+		const Context = JSON.stringify([this.draft_scope(), SessionId]);
 		this.HistoryStates.get(Context)?.invalidate(Ids);
 		if(!Ids) { this.SessionOptionsSource = undefined; this.ConflictBodies = new WeakMap(); }
 	}
@@ -1015,7 +1016,7 @@ export class CodexView extends ItemView
 	{
 		this.ReadingNavigation.enter(this.reading_context());
 		const Session = this.Owner.Session, Messages = Session.Messages;
-		const Context = JSON.stringify([this.Owner.Remote?.Enabled ? this.Owner.Remote.CacheId : "desktop", Session.Id]);
+		const Context = JSON.stringify([this.draft_scope(), Session.Id]);
 		let State = this.HistoryStates.get(Context);
 		if(!State) { State = new HistoryRenderState(); this.HistoryStates.set(Context, State); }
 		this.HistoryStates.delete(Context); this.HistoryStates.set(Context, State);
@@ -1102,7 +1103,7 @@ export class CodexView extends ItemView
 					return { Element, Dispose: () => {} };
 				} });
 			}
-			if(await this.MessageList.update(Context, Items, () => this.Opened && Version === this.Version && Scope === this.draft_scope() && this.Owner.Session.Id === Session.Id && Context === JSON.stringify([this.Owner.Remote?.Enabled ? this.Owner.Remote.CacheId : "desktop", this.Owner.Session.Id]))) { this.LastRendered = PreparedSignature; this.MountedReading = { Context, Scope, Window }; this.refresh_reading_returns(); this.refresh_pending_save_statuses(); }
+			if(await this.MessageList.update(Context, Items, () => this.Opened && Version === this.Version && Scope === this.draft_scope() && this.Owner.Session.Id === Session.Id && Context === JSON.stringify([this.draft_scope(), this.Owner.Session.Id]))) { this.LastRendered = PreparedSignature; this.MountedReading = { Context, Scope, Window }; this.refresh_reading_returns(); this.refresh_pending_save_statuses(); }
 			else if(this.Opened) { this.refresh(); }
 		}
 		finally
@@ -1424,12 +1425,12 @@ export class CodexView extends ItemView
 	private capture_reading(): ReadingPosition | undefined
 	{
 		const Scope = this.draft_scope(), SessionId = this.Owner.Session.Id;
-		if(this.MountedReading?.Scope !== Scope || this.MountedReading.Context !== JSON.stringify([this.Owner.Remote?.Enabled ? this.Owner.Remote.CacheId : "desktop", SessionId])) { return undefined; }
+		if(this.MountedReading?.Scope !== Scope || this.MountedReading.Context !== JSON.stringify([this.draft_scope(), SessionId])) { return undefined; }
 		const Bounds = this.MessagesElement.getBoundingClientRect();
 		const Card = [...this.MessagesElement.querySelectorAll<HTMLElement>("[data-message-id]")].find(E => E.getBoundingClientRect().bottom > Bounds.top && E.getBoundingClientRect().top < Bounds.bottom);
 		const Message = Card && this.Owner.Session.Messages.find(M => M.Id === Card.dataset.messageId);
 		if(!Card || !Message) { return undefined; }
-		const Body = Card.querySelector<HTMLElement>(".codex-message-body"), Key = JSON.stringify([this.Owner.Remote?.Enabled ? this.Owner.Remote.CacheId : "desktop", SessionId]) + ":" + Message.Id;
+		const Body = Card.querySelector<HTMLElement>(".codex-message-body"), Key = JSON.stringify([this.draft_scope(), SessionId]) + ":" + Message.Id;
 		const Node = Body && [...Body.querySelectorAll<HTMLElement>("[data-codex-answer-block]")].find(E => E.getBoundingClientRect().bottom > Bounds.top);
 		const Block = Body && Node ? capture_reading_block(Body, Node, Message.Text, Key) : undefined;
 		return { Scope, SessionId, MessageId: Message.Id, Label: message_label(Message), Offset: (Block ? Node! : Card).getBoundingClientRect().top - Bounds.top, ...(Block ? { Block } : {}) };
@@ -1444,7 +1445,7 @@ export class CodexView extends ItemView
 	private async reveal_message(Id: string, Quote?: AnswerQuote): Promise<void> { await this.navigate_reading(Id, Quote); }
 	private async navigate_reading(Id: string, Quote?: AnswerQuote, ReturnTarget?: ReadingPosition): Promise<void>
 	{
-		const SessionId = this.Owner.Session.Id, Scope = this.draft_scope(), RenderScope = this.Owner.Remote?.Enabled ? this.Owner.Remote.CacheId : "desktop", ReadingContext = this.reading_context();
+		const SessionId = this.Owner.Session.Id, Scope = this.draft_scope(), RenderScope = Scope, ReadingContext = this.reading_context();
 		const Allowed = () => !Quote || Quote.MessageId === Id && inherited_quote_session(this.Owner.Session, this.Owner.State.Sessions ?? [], Quote.SessionId);
 		if(!Allowed()) { new Notice("引用属于原会话, 未跳到当前会话的同名消息"); return; }
 		const Ticket = this.ReadingNavigation.begin(ReadingContext, this.capture_reading()), Context = JSON.stringify([RenderScope, SessionId]);

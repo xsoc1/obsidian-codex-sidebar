@@ -247,7 +247,8 @@ window.run_switch_case = async (CheckIsolation = false) =>
 	const Root = document.body.createDiv({cls:'codex-sidebar'}); Root.style.cssText='width:420px;height:480px';
 	const List = Root.createDiv({cls:'codex-messages'}), Count = 35;
 	const A = {Id:'note-a',Messages:Array.from({length:Count},(_,I)=>({Id:'a-'+I,Role:'assistant',Text:'原创例子: 由 $[X,Y]=XY-YX$ 展开矩阵计算, 再分别检查加法与数乘. '.repeat(8)}))}, B = {Id:'note-b',Messages:[]};
-	const Owner = {Session:A,Capture:{LastView:{file:{path:'A.md'}}},Busy:false,Remote:{Enabled:false,CacheId:'original-device'},refresh:()=>{}};
+	let Scope='desktop';
+	const Owner = {Session:A,Capture:{LastView:{file:{path:'A.md'}}},Busy:false,draft_scope:()=>Scope,refresh:()=>{}};
 	const View = new Sidebar.CodexView({},Owner); View.MessagesElement=List; View.Opened=true;
 	try
 	{
@@ -258,8 +259,8 @@ window.run_switch_case = async (CheckIsolation = false) =>
 		if(CheckIsolation)
 		{
 			const BeforePath=window.RenderCalls; Owner.Capture.LastView.file.path='Moved.md'; await View.render_messages(); Result.sourcePathStable=window.RenderCalls-BeforePath===0;
-			const Desktop=List.firstElementChild; Owner.Remote.Enabled=true; await View.render_messages(); Result.devicesIsolated=List.firstElementChild!==Desktop;
-			const BeforeReturn=window.RenderCalls; Owner.Remote.Enabled=false; await View.render_messages(); Result.desktopReturnsRetained=List.firstElementChild===Desktop&&window.RenderCalls===BeforeReturn;
+			const Desktop=List.firstElementChild; Scope='api:other-device'; await View.render_messages(); Result.devicesIsolated=List.firstElementChild!==Desktop;
+			const BeforeReturn=window.RenderCalls; Scope='desktop'; await View.render_messages(); Result.desktopReturnsRetained=List.firstElementChild===Desktop&&window.RenderCalls===BeforeReturn;
 		}
 		return Result;
 	}
@@ -273,7 +274,7 @@ window.run_cold_history_case = async () =>
 	const Messages=Array.from({length:Count/2},(_,I)=>[
 		{Id:'q-'+I,Role:'user',TurnId:'t-'+I,Text:'原创问题: 展开交换子计算 '+I,Context:{Path:'A/Original.md',Mode:'阅读',Kind:'当前位置',Text:'先定义交换子 $[X,Y]=XY-YX$.',SelectedText:'',LineStart:0,LineEnd:0,Heading:'定义',Mapping:'源块',CapturedAt:'original-time',Truncated:false}},
 		{Id:'r-'+I,Role:'assistant',TurnId:'t-'+I,Text:'原创解释: 将 $[X,Y]=XY-YX$ 展开, 然后分别验证加法和数乘. '.repeat(3),CompletionStatus:'completed'}]).flat();
-	const Session={Id:'cold-session',Title:'Original',Messages},Owner={Session,Capture:{LastView:{file:{path:'A/Original.md'}}},Busy:false,Remote:{Enabled:false,CacheId:'original-device'},refresh:()=>{}};
+	const Session={Id:'cold-session',Title:'Original',Messages},Owner={Session,Capture:{LastView:{file:{path:'A/Original.md'}}},Busy:false,refresh:()=>{}};
 	const View=new Sidebar.CodexView({},Owner);View.MessagesElement=List;View.Opened=true;
 	let Cards=0;const Render=View.render_card.bind(View);View.render_card=(...Args)=>{Cards++;return Render(...Args);};
 	try

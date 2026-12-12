@@ -58,10 +58,6 @@ export function assert_resolution_fresh(Scope: string, Conflict: SyncConflict, V
 {
 	if(resolution_set_signature(Scope, Conflict, Values) !== Expected) { throw new Error("有效冲突决议集合已变化, 请重新核对并裁定"); }
 }
-export function require_conflict_finalization(Capabilities: any): void
-{
-	if(Capabilities?.conflictFinalization !== 1) { throw new Error("当前桥未声明 conflictFinalization:1, 不支持因果最终裁定写入; 请保留证据并在获准升级桥后重试"); }
-}
 export async function prepare_conflict_resolution(Scope: string, Conflict: SyncConflict, Choice: "local" | "remote", Resolutions?: readonly ConflictResolution[]): Promise<ConflictResolution>
 {
 	if(!Scope || !["local", "remote"].includes(Choice)) { throw new Error("冲突决议作用域或选择无效"); }

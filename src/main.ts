@@ -16,10 +16,8 @@ import { InlineCompletions } from "./inline";
 import { sidebar_panel, reveal_sidebar_panel, type SidebarPanel } from "./sidebar-layout";
 import { observe_sidebar_footer } from "./sidebar-footer";
 import { ObsidianTool, run_obsidian_read } from "./obsidian-tool";
-import type { RpcMessage } from "./rpc";
-import { RemoteConnection, remote_url, type RemoteConfig, type RpcConnection } from "./remote";
-import { browser_http, type BrowserRequest } from "./browser-http";
-import { native_http } from "./native-http";
+import type { RpcMessage, RpcConnection } from "./rpc";
+import type { BrowserRequest } from "./browser-http";
 import { MissingMathWriting, math_writing_skill, skill_input, type SkillInput } from "./skills";
 import { selected_model, initial_selection, run_speed, speed_options, run_options, context_usage, type ModelInfo, type RunSettings, type RunSpeed } from "./controls";
 import { ObsidianWriteHost } from "./edit/obsidian-host";
@@ -28,7 +26,7 @@ import { structured_task, question_label } from "./edit/presentation";
 import { safe_math_markdown } from "./edit/safe-markdown";
 import { BrowserPdfImages, type PdfImages } from "./pdf/image-store";
 import { image_inputs, message_pdf_refs, history_pdf_refs } from "./pdf/inputs";
-import { pdf_reference, jpeg_info, type PdfImageRef } from "./pdf/types";
+import { jpeg_info, pdf_reference, type PdfImageRef } from "./pdf/types";
 import { PdfPageModal, pdf_preview, PdfInstructions } from "./pdf/panel";
 import { is_pdf_view } from "./pdf/reader";
 import { select_pdf_box, type PdfBox } from "./pdf/box";
@@ -49,7 +47,7 @@ import { CodexView } from "./view";
 import { ApiSetupModal, CodexSettings } from "./settings";
 import { environment_diagnostics, type DiagnosticProbe } from "./diagnostics";
 import { RunLifecycle, PreparationCancelled, preparation_step, submission_step, type PreparationTicket } from "./runtime/lifecycle";
-import { send_intent, validate_outbox, normalize_outbox, type SendIntent } from "./runtime/outbox";
+import { send_intent, normalize_outbox, type SendIntent } from "./runtime/outbox";
 import { ensure_sync, create_send_operation, update_operation } from "./sync/operations";
 import type { SendOperation, OperationStatus } from "./sync/types";
 import { content_digest, canonical_json } from "./sync/types";
@@ -57,12 +55,11 @@ import { load_state_file, validate_saved_state, write_state_file } from "./runti
 import { build_history_input, plan_history_input, HistoryReadTool, history_read_tool, read_history_page, type HistoryBudgetOptions } from "./history-budget";
 import { source_reference, tool_read_reference, rename_sources, type SourceReference } from "./sources";
 import { write_late_receipt, apply_late_receipts } from "./runtime/receipts";
-import { message_checkpoint } from "./runtime/message-events";
 import { merge_sync_metadata } from "./sync/metadata";
 import { SnapshotQueue, StreamCheckpoints } from "./runtime/checkpoints";
 import { OperationViewIndex } from "./runtime/operation-view";
 import { MessageIndex } from "./runtime/message-index";
-import { prepare_conflict_resolution, pending_conflicts, preserve_durable_resolved_messages, resolution_set_signature, assert_resolution_fresh, require_conflict_finalization, apply_conflict_resolution, effective_conflict_resolutions, conflict_evidence_key } from "./sync/conflicts";
+import { prepare_conflict_resolution, preserve_durable_resolved_messages, resolution_set_signature, assert_resolution_fresh, apply_conflict_resolution, effective_conflict_resolutions, conflict_evidence_key } from "./sync/conflicts";
 import { authenticate_api_key, openai_api_key } from "./api-auth";
 import { BackendConnection, type BackendDriver } from "./backend";
 import { backend_capabilities } from "./backend-capabilities";
@@ -80,7 +77,6 @@ import { verify_quoted_body, quote_input_ready } from "./quote-input";
 import { preserve_terminal_messages } from "./runtime/terminal-messages";
 import { apply_backend_evidence, type BackendEvidence } from "./backend-events";
 import { ResultSaves } from "./runtime/result-saves";
-import { IncompleteOperationEvidenceError } from "./sync/client";
 import { capture_history_ledger, record_history_read } from "./history-ledger";
 import type { BackendHistoryResult } from "./backend-result";
 
@@ -112,7 +108,7 @@ interface SavedState extends SessionState
 	SchemaVersion?: 2;
 }
 
-interface StateTarget { Scope: string; Remote: boolean; Path: string; State: SavedState; Connection: RpcConnection | null; OperationId?: string; Archive?: boolean; }
+interface StateTarget { Scope: string; Path: string; State: SavedState; Connection: RpcConnection | null; OperationId?: string; Archive?: boolean; }
 
 function error_text(ErrorValue: unknown): string
 {
@@ -187,18 +183,15 @@ export default class CodexSidebarPlugin extends Plugin
 	}
 
 	private completed_key(Scope: string, ThreadId: string, TurnId: string): string { return JSON.stringify([Scope, ThreadId, TurnId]); }
-	private async commit_send_receipt(Target: StateTarget, Operation: SendOperation, Result: any, Remote?: SendOperation): Promise<any>
+	private async commit_send_receipt(Target: StateTarget, Operation: SendOperation, Result: any): Promise<any>
 	{
 		const State = this.target_state(Target), Current = State.Sync?.Operations.find(O => O.Id === Operation.Id) ?? Operation;
 		if(Current.Digest !== Operation.Digest) { throw new Error("接收凭证的原始输入身份已变化, 不覆盖"); }
-		const Terminal = ["completed", "cancelled", "failed"].includes(Current.Status), TerminalStatus = Current.Status;
-		if(Remote && State.Sync) { update_operation(State.Sync, Current.Id, Remote.Status, Remote); }
-		if(Terminal) { Current.Status = TerminalStatus; }
 		if(Result?.turn?.id)
 		{
 			Object.assign(Current, this.local_operation_version(Current));
 			Current.Result = structuredClone(Result); Current.TurnId = Result.turn.id; Current.ThreadId = (Current.Request as any)?.threadId ?? Current.ThreadId;
-			if(!Remote && !["completed", "cancelled", "failed"].includes(Current.Status)) { Current.Status = this.CompletedTurns.has(this.completed_key(Target.Scope, Current.ThreadId ?? "", Result.turn.id)) ? "completed" : "running"; }
+			if(!["completed", "cancelled", "failed"].includes(Current.Status)) { Current.Status = this.CompletedTurns.has(this.completed_key(Target.Scope, Current.ThreadId ?? "", Result.turn.id)) ? "completed" : "running"; }
 			const Session = State.Sessions.find(S => S.Id === Current.SessionId), Message = Session?.Messages.find(M => M.Id === Current.MessageId);
 			if(Message) { Message.TurnId = Result.turn.id; } else if(!Session) { Current.SessionDeleted = true; } else if(message_deleted(State, Current.SessionId, Current.MessageId)) { Current.MessageDeleted = true; }
 			if(this.Unloaded && Current.Status === "running") { Current.Status = "submission-unknown"; Current.Error = "插件已关闭, 原接收凭证保留, 运行结果需恢复后核对"; }
@@ -233,7 +226,6 @@ export default class CodexSidebarPlugin extends Plugin
 		const Candidate = Choice === "local" ? C.Local : C.Remote;
 		if(!Candidate || typeof Candidate !== "object" || (Candidate as ChatMessage).Id !== MessageId || typeof (Candidate as ChatMessage).Text !== "string" || !["user", "assistant", "system", "reasoning"].includes((Candidate as ChatMessage).Role)) { throw new Error("此冲突不是可确认的单条消息, 请保留导出记录核对"); }
 		const Scope = this.local_scope(), DecisionScope = this.State.Sync?.Scope ?? Scope;
-		if(this.Remote.Enabled) { require_conflict_finalization((this.HostInfo as any)?.capabilities); }
 		const Decisions = structuredClone(this.State.Sync?.Resolutions ?? []), Signature = resolution_set_signature(DecisionScope,C,Decisions);
 		const Stamp = JSON.stringify(C), MessageStamp = JSON.stringify(Session.Messages[Index]);
 		const Accepted = await new Promise<boolean>(Resolve =>
@@ -256,63 +248,44 @@ export default class CodexSidebarPlugin extends Plugin
 			if(Scope !== this.local_scope() || !CurrentConflicts.some(Current => JSON.stringify(Current) === Stamp) || this.State.Sessions.find(S => S.Id === SessionId)?.Messages.find(M => M.Id === MessageId) !== Session.Messages[Index] || JSON.stringify(Session.Messages[Index]) !== MessageStamp || JSON.stringify(C) !== Stamp) { throw new Error("保存前原消息或冲突已变化, 请重新核对"); }
 			const Next = apply_conflict_resolution(this.State,Resolution,Signature,canonical_json(JSON.parse(MessageStamp)));
 			await write_state_file(this.app.vault.adapter, Target.Path, Next);
-			if(Scope === this.local_scope() && !this.Unloaded) { this.merge_restored(Next); }
+			if(Scope === this.local_scope() && !this.Unloaded) { this.merge_resolution(Next); }
 		});
 		if(Scope === this.local_scope() && !this.Unloaded) { this.history_changed(SessionId); this.refresh(); await this.persist(); }
 	}
+	private merge_resolution(Saved: SavedState): void
+	{
+		const Fresh = this.State;
+		const Merged = restore_sessions(Fresh, Saved, this.NoteSessions?.Data.Enabled ? this.NoteSessions.Data.Links.map(L => L.SessionId) : [], !this.NoteSessions?.Manual);
+		if(Saved.Sync) { Merged.Sync = merge_sync_metadata(Merged.Sync, Saved.Sync); }
+		this.State = { ...Fresh, ...Merged, Settings: Fresh.Settings, Outbox: Fresh.Outbox };
+		this.history_changed();
+	}
+
 	async ensure_session_history(Id: string): Promise<void>
 	{
-		if(this.State.Sync?.History?.[Id]?.Status !== "unloaded") { return; }
-		const Scope = this.local_scope();
-		await this.ensure_connection();
-		if(Scope !== this.local_scope() || this.Unloaded) { throw new Error("历史加载前连接已切换, 未读取新连接中的同名会话"); }
-		const Connection = this.Connection;
-		if(!(Connection instanceof RemoteConnection)) { throw new Error("原会话正文尚未加载, 需要原远程连接; 未当作空会话"); }
-		const State = await Connection.hydrate_session(this.State, Id);
-		if(Connection !== this.Connection || Scope !== this.local_scope() || this.Unloaded) { throw new Error("读取期间连接已切换, 未把原会话合并到新连接"); }
-		this.merge_restored(State);
-		if(this.State.Sync?.History?.[Id]?.Status === "unloaded") { throw new Error("会话正文仍未完整加载, 请核对连接"); }
-		await this.persist(false); this.refresh();
+		if(this.State.Sync?.History?.[Id]?.Status === "unloaded") { throw new Error("此设备没有会话正文，不能当作空会话继续"); }
 	}
 	async export_conversations(): Promise<string>
 	{
 		const HasUnsaved = () => this.BackendSaves.values.some(J => J.Value.Target.Scope === this.local_scope());
 		if(HasUnsaved()) { await this.retry_backend_saves(); if(HasUnsaved()) { throw new Error("仍有回答尚未保存，未生成完整导出；请重试保存"); } }
-		const Scope = this.local_scope();
-		if(this.Remote.Enabled) { await this.ensure_connection(); }
-		if(Scope !== this.local_scope() || this.Unloaded) { throw new Error("导出前连接已切换, 请重新导出当前连接"); }
-		const Connection = this.Connection;
-		if(Connection instanceof RemoteConnection)
-		{
-			try
-			{
-				const Complete = await Connection.hydrate_all(this.State);
-				if(Connection !== this.Connection || Scope !== this.local_scope() || this.Unloaded) { throw new Error("导出期间连接已变化, 未导出不完整记录"); }
-				this.merge_restored(Complete); await this.persist(false);
-			}
-			catch(E)
-			{
-				if(E instanceof IncompleteOperationEvidenceError && Connection === this.Connection && Scope === this.local_scope() && !this.Unloaded)
-				{
-					this.merge_restored({ ...this.State, ...E.IncompleteState }); await this.persist(false);
-				}
-				throw E;
-			}
-		}
 		if(this.State.Sessions.some(S => !this.State.DeletedSessionIds?.includes(S.Id) && this.State.Sync?.History?.[S.Id]?.Status === "unloaded")) { throw new Error("仍有未加载正文, 未导出不完整记录"); }
 		return JSON.stringify({ SchemaVersion: 2, Scope: this.State.Sync?.Scope ?? "desktop", Sessions: this.State.Sessions, ActiveId: this.State.ActiveId, DeletedSessionIds: this.State.DeletedSessionIds, DeletedMessages: this.State.DeletedMessages, Sync: this.State.Sync, Outbox: this.State.Outbox, ResolvedConflicts: (this.State as any).ResolvedConflicts }, null, 2);
 	}
-	private local_scope(): string { return this.Backend ? "backend:" + this.backend_state_id() : this.Remote.Enabled ? "remote-local:" + this.Remote.CacheId : "desktop:" + this.app.vault.getName(); }
-	draft_scope(): string { return this.local_scope() + ":" + (this.Remote.CacheId ?? "local"); }
-	private backend_state_id(Id = this.BackendId): string { return this.BackendDeviceId + "-" + Id; }
-	private state_path(Remote = this.Remote.Enabled, BackendId = Remote ? "" : this.BackendId, CacheId = this.Remote.CacheId): string { return `${this.manifest.dir}/${Remote ? "remote-" + CacheId : BackendId ? "backend-" + this.backend_state_id(BackendId) : "desktop"}-state-v2.json`; }
-	private legacy_state_path(Remote = this.Remote.Enabled, BackendId = Remote ? "" : this.BackendId, CacheId = this.Remote.CacheId): string
+	get needs_api_setup(): boolean { return Platform.isMobileApp && !this.Backend; }
+	private storage_id(): string { return this.needs_api_setup ? "setup" : this.BackendId; }
+	private local_scope(): string { return this.storage_id() ? "backend:" + this.backend_state_id() : "desktop:" + this.app.vault.getName(); }
+	draft_scope(): string { return this.local_scope() + ":" + this.DraftDevice; }
+	private backend_state_id(Id = this.storage_id()): string { return this.BackendDeviceId + "-" + Id; }
+	private state_path(Id = this.storage_id()): string { return `${this.manifest.dir}/${Id === "setup" ? "mobile-setup-" + this.BackendDeviceId : Id ? "backend-" + this.backend_state_id(Id) : "desktop"}-state-v2.json`; }
+	private legacy_state_path(Id = this.storage_id()): string
 	{
-		return `${this.manifest.dir}/${Remote ? "remote-" + CacheId + "-state.json" : BackendId ? "backend-" + this.backend_state_id(BackendId) + "-state.json" : "data.json"}`;
+		if(Id === "setup") { return `${this.manifest.dir}/mobile-setup-${this.BackendDeviceId}-state.json`; }
+		return `${this.manifest.dir}/${Id ? "backend-" + this.backend_state_id(Id) + "-state.json" : "data.json"}`;
 	}
-	private state_target(): StateTarget { return { Scope: this.local_scope(), Remote: this.Remote.Enabled, Path: this.state_path(), State: this.State, Connection: this.Connection }; }
+	private state_target(): StateTarget { return { Scope: this.local_scope(), Path: this.state_path(), State: this.State, Connection: this.Connection }; }
 	private target_state(Target: StateTarget): SavedState { if(Target.Scope === this.local_scope()) { Target.State = this.State; } return Target.State; }
-	private async save_target(Target: StateTarget, SyncRemote = false): Promise<void>
+	private async save_target(Target: StateTarget): Promise<void>
 	{
 		const State = this.target_state(Target);
 		if(this.Unloaded || Target.Scope !== this.local_scope())
@@ -320,55 +293,18 @@ export default class CodexSidebarPlugin extends Plugin
 			const Record = State.Sync?.Operations.find(O => O.Id === Target.OperationId) ?? State.Outbox?.find(O => O.Id === Target.OperationId);
 			if(Record) { await write_late_receipt(this.app.vault.adapter, Target.Path, Record, State.Outbox?.find(I => I.Id === Record.Id)); } return;
 		}
-		return this.persist_snapshot(State, SyncRemote, Target);
+		return this.persist_snapshot(State, Target);
 	}
 	async reconcile_operation(Id: string): Promise<void>
 	{
-		if(await apply_late_receipts(this.app.vault.adapter, this.state_path(), this.State)) { await this.persist(false); }
-		if(this.Remote.Enabled && !this.Connection) { this.Runtime.stage("recovering"); await this.ensure_connection(); }
+		if(await apply_late_receipts(this.app.vault.adapter, this.state_path(), this.State)) { await this.persist(); }
 		const Operation = this.State.Sync?.Operations.find(O => O.Id === Id);
 		if(!Operation) { new Notice(this.State.Outbox?.find(O => O.Id === Id)?.Status === "cancelled" ? "准备已取消, 没有自动重发" : "此问题只保存在本机, 尚无服务端提交凭证; 可明确重发为新分支"); return; }
-		if(this.Connection instanceof RemoteConnection)
-		{
-			const Current = await this.Connection.operation_status(Id);
-			if(!Current) { new Notice("没有查到接收凭证, 不能据此断言请求已停止, 不自动重发"); return; }
-			update_operation(this.State.Sync!, Id, Current.Status, Current); await this.persist(false); await this.recover_remote(this.Connection); this.refresh();
-			new Notice(`发送状态: ${{ local: "仅本机", received: "服务端已接收", "submission-unknown": "推理结果待核对", running: "生成中", completed: "已完成", cancelled: "已取消", failed: "失败" }[Current.Status]}`); return;
-		}
 		new Notice(["completed", "cancelled", "failed"].includes(Operation.Status) ? "已保存此操作的终态" : "本机临时进程不提供跨重启提交核对; 原问题保留, 未自动重发. 请核对已有回答, 必要时明确重发为新分支");
 	}
-	private async recover_remote(Connection: RemoteConnection): Promise<void>
-	{
-		if(this.Connection !== Connection || this.Unloaded) { return; }
-		const OldInfo = this.HostInfo as any, Info = Connection.Info;
-		if(Info && OldInfo && (Info.server !== OldInfo.server || (Info.agentInstance && OldInfo.agentInstance && Info.agentInstance !== OldInfo.agentInstance)))
-		{
-			this.LiveThreads.clear(); this.LoadedThread = null; this.LastInputLedger.clear();
-			for(const S of this.State.Sessions) { S.ThreadId = null; S.InstructionsHash = ""; }
-		}
-		this.HostInfo = Info;
-		const Restored = await Connection.restore_state(this.State, this.NoteSessions?.Data.Enabled ? this.NoteSessions.Data.Links.map(L => L.SessionId) : [], !this.NoteSessions?.Manual);
-		if(this.Connection !== Connection || this.Unloaded) { return; }
-		this.merge_restored(Restored);
-		for(const Id of this.State.Sync?.Operations.filter(O => ["received", "submission-unknown", "running"].includes(O.Status)).map(O => O.Id) ?? [])
-		{
-			if(Connection.Info?.capabilities?.operationStatus !== 1) { break; }
-			const Current = await Connection.operation_status(Id);
-			if(this.Connection !== Connection || this.Unloaded) { return; }
-			if(Current && this.State.Sync?.Operations.some(O => O.Id === Id)) { update_operation(this.State.Sync, Id, Current.Status, Current); }
-		}
-		await this.persist(false); this.restore_runtime(); this.Status = "已恢复状态与事件监听, 未重发推理"; this.refresh();
-	}
-	private merge_restored(Restored: SavedState, Bootstrap = false): void
-	{
-		const Fresh = this.State, Merged = restore_sessions(Fresh, Restored, this.NoteSessions?.Data.Enabled ? this.NoteSessions.Data.Links.map(L => L.SessionId) : [], !this.NoteSessions?.Manual);
-		if(Restored.Sync) { Merged.Sync = merge_sync_metadata(Merged.Sync, Restored.Sync); }
-		this.State = { ...Fresh, ...Merged, Settings: Bootstrap && !Fresh.Settings.Model ? { ...Fresh.Settings, Model: Restored.Settings.Model, Effort: Restored.Settings.Effort } : Fresh.Settings, Outbox: Fresh.Outbox };
-		this.history_changed();
-	}
-
 	async diagnose_environment(): Promise<void>
 	{
+		if(this.needs_api_setup) { this.open_api_setup(); return; }
 		if(this.Diagnosing) { return; }
 		this.Diagnosing = true;
 		const Dialog = new Modal(this.app); this.Modals.add(Dialog); Dialog.onClose = () => { this.Modals.delete(Dialog); Dialog.contentEl.empty(); };
@@ -379,7 +315,6 @@ export default class CodexSidebarPlugin extends Plugin
 			{ Name: "完整 Codex 运行包", Run: async () =>
 			{
 				if(this.Backend) { return { Status: "unavailable", Detail: "当前连接使用 " + backend_name(this.Backend) }; }
-				if(this.Remote.Enabled) { return { Status: "unavailable", Detail: "运行包在 Windows 桥主机, 客户端无法逐文件核验", Action: "在 Windows 使用同一检查入口核验 CLI 与配套程序" }; }
 				this.Desktop ??= await import("./desktop"); const Cli = this.State.Settings.CliPath || await this.Desktop.discover_cli(), Info = await this.Desktop.runtime_info(Cli);
 				return { Status: Info.Complete ? "ok" : "warning", Detail: `${Info.Version}; ${Info.Complete ? "配套工具程序齐全" : "当前目录未找到全部配套程序"}${Info.Resolved ? "; 已为插件进程定位完整应用运行包" : ""}`, Action: Info.Complete ? undefined : "在设置中选择完整 CLI 安装目录, 不仅复制单个 exe" };
 			} },
@@ -390,12 +325,10 @@ export default class CodexSidebarPlugin extends Plugin
 			{
 				await Ready;
 				if(this.Backend) { return { Status: "unavailable", Detail: "当前使用客户端提供的笔记快照" }; }
-				if(this.Remote.Enabled) { return { Status: this.HostInfo?.vault === this.app.vault.getName() ? "ok" : "error", Detail: "读取发生在 Windows 同步副本; 客户端快照保持独立", Action: this.HostInfo?.vault === this.app.vault.getName() ? undefined : "核对桥绑定的库, 不跨库重定向" }; }
 				const Result = await run_obsidian_read(this.obsidian_cli(), this.app.vault.getName(), { command: "vault", params: { info: "name" } });
 				const Matched = Result.success && Result.contentItems[0].text.trim() === this.app.vault.getName();
 				return { Status: Matched ? "ok" : "error", Detail: Matched ? "CLI 可访问当前笔记库" : Result.success ? "CLI 返回的库名与当前库不一致" : "CLI 无法读取当前库", Action: Matched ? undefined : "保持当前 Obsidian 库已打开, 核对 CLI 路径与库名" };
 			} },
-			{ Name: "远程能力", Run: async () => { if(!this.Remote.Enabled) { return { Status: "ok", Detail: "本机模式, 不需要独立远程桥" }; } await Ready; const Info = this.HostInfo as any; return { Status: Info?.protocolVersion >= 2 ? "ok" : "warning", Detail: `桥产品版本 ${Info?.bridgeVersion ?? "旧桥未报告"}; 协议 ${Info?.protocolVersion ?? "legacy"}`, Action: Info?.protocolVersion >= 2 ? undefined : "新同步、操作核对及 PDF 局部图需要新桥; 此检查不会自动重启或更新" }; } }
 		];
 		try
 		{
@@ -422,9 +355,7 @@ export default class CodexSidebarPlugin extends Plugin
 	TurnId: string | null = null;
 	Ribbon!: HTMLElement;
 	private Connection: RpcConnection | null = null;
-	Remote!: RemoteConfig;
-	private RemoteKey = "";
-	private RemoteStatePath = "";
+	private DraftDevice = "local";
 	private Desktop: typeof import("./desktop") | null = null;
 	private LocalApiKey: string | undefined;
 	Backend: BackendProfile | null = null;
@@ -437,7 +368,6 @@ export default class CodexSidebarPlugin extends Plugin
 	ApiSecrets?: ApiSecretBindings;
 	private BackendCatalog: ApiCatalogModel[] = [];
 	private BackendReasoning = new Map<string, ApiCatalogModel["Reasoning"]>();
-	private HostInfo: { cwd: string; vault: string; cli: string; client: string; mathWritingVersion?: string; pdfPageImages?: number } | null = null;
 	private Connecting: Promise<void> | null = null;
 	private MissingSkillOn: RpcConnection | null = null;
 	get needs_math_setup():boolean { return !!this.Connection && !this.Backend && this.Connection===this.MissingSkillOn; }
@@ -489,12 +419,11 @@ export default class CodexSidebarPlugin extends Plugin
 	connection_choices(): { Id: string; Label: string; Active: boolean }[]
 	{
 		const Choices = this.Profiles?.list().filter(P=>!Platform.isMobileApp || P.Profile.Kind==="api").map(P=>({ Id:P.Id, Label:P.Name, Active:!!this.Backend && canonical_json(P.Profile)===canonical_json(this.Backend) })) ?? [];
-		if(this.Remote.Enabled) { Choices.unshift({Id:"current-remote",Label:"独立远程 Codex",Active:true}); }
-		else if(!this.Backend) { Choices.unshift({Id:"current-local",Label:"本机 Codex",Active:true}); }
+		if(!this.Backend) { Choices.unshift({Id:"current-local",Label:this.connection_label(),Active:true}); }
 		else if(!Choices.some(P=>P.Active)) { Choices.unshift({Id:"current-backend",Label:this.connection_label(),Active:true}); }
 		return Choices;
 	}
-	connection_label(): string { return this.Backend ? backend_name(this.Backend)+" · "+backend_model(this.Backend) : this.Remote.Enabled ? "独立远程 Codex" : "本机 Codex"; }
+	connection_label(): string { return this.Backend ? backend_name(this.Backend)+" · "+backend_model(this.Backend) : this.needs_api_setup ? "尚未配置 API" : "本机 Codex"; }
 	save_connection_profile(Profile: unknown, Name = "", Catalog?: ApiCatalogModel[]): void
 	{
 		if(!this.Profiles) { throw new Error("本设备连接配置不可用，原数据保留"); }
@@ -544,7 +473,7 @@ export default class CodexSidebarPlugin extends Plugin
 
 	connection_capabilities(): string
 	{
-		if(!this.Backend) { return this.Remote.Enabled ? "独立远程桥 · 能力由握手核对" : "本机 Codex · 只读宿主工具"; }
+		if(!this.Backend) { return this.needs_api_setup ? "请先配置 API 直连" : "本机 Codex · 只读宿主工具"; }
 		const C=this.Connection instanceof BackendConnection ? this.Connection.Capabilities : backend_capabilities(this.Backend);
 		const Stream=this.Backend.Kind==="api"&&this.Backend.Stream==="buffered"?"整段响应":C.Streaming===true?"真实流式":C.Streaming===false?"整段响应":"流式待首轮核实";
 		return [Stream,C.HistoryRead===true?"可受限补读历史":"宿主预算预取",C.Images===true?"支持本轮图像":C.Images===false?"仅文本":"图像能力未确认","停止等待不保证服务端取消"].join(" · ");
@@ -586,7 +515,6 @@ export default class CodexSidebarPlugin extends Plugin
 
 	async onload(): Promise<void>
 	{
-		this.RemoteKey = `codex-sidebar-remote:${this.app.vault.getName()}`;
 		this.BackendStorage = `codex-sidebar-backend:${this.app.vault.getName()}`;
 		if(typeof this.app.secretStorage?.getSecret === "function") { this.ApiSecrets = new ApiSecretBindings(localStorage, this.BackendStorage + ":secret:", this.app.secretStorage); }
 		try { this.Profiles = new ConnectionProfiles(localStorage, this.app.vault.getName()); }
@@ -594,19 +522,17 @@ export default class CodexSidebarPlugin extends Plugin
 		const Device = localStorage.getItem(this.BackendStorage + ":device") ?? "";
 		this.BackendDeviceId = /^[0-9a-f-]{36}$/i.test(Device) ? Device : crypto.randomUUID();
 		localStorage.setItem(this.BackendStorage + ":device", this.BackendDeviceId);
-		let RemoteSaved: Partial<RemoteConfig> = {};
-		try
+		// 2.x included the pairing cache ID in *all* draft scopes, including direct APIs.
+		// Carry over just that opaque namespace once. Never migrate a connection or its credentials.
+		const DraftKey = this.BackendStorage + ":draft-device";
+		this.DraftDevice = localStorage.getItem(DraftKey) || "";
+		if(!this.DraftDevice)
 		{
-			RemoteSaved = JSON.parse(localStorage.getItem(this.RemoteKey) || "{}");
-		}
-		catch
-		{
-			/* Ignore invalid device-local configuration. */
-		}
-		this.Remote = { Enabled: Platform.isMobileApp, Url: "", Token: "", Cursor: 0, Server: "", ...RemoteSaved };
-		if(!/^[a-z0-9-]{36}$/i.test(this.Remote.CacheId ?? ""))
-		{
-			this.Remote.CacheId = crypto.randomUUID();
+			let Previous: unknown;
+			try { Previous = JSON.parse(localStorage.getItem("codex-sidebar-remote:" + this.app.vault.getName()) || "{}")?.CacheId; }
+			catch { /* Invalid legacy metadata cannot override the current device ID. */ }
+			this.DraftDevice = typeof Previous === "string" && /^[a-z0-9-]{36}$/i.test(Previous) ? Previous : this.BackendDeviceId;
+			localStorage.setItem(DraftKey, this.DraftDevice);
 		}
 		try
 		{
@@ -622,14 +548,7 @@ export default class CodexSidebarPlugin extends Plugin
 			}
 		}
 		catch { /* Invalid device-local profiles cannot select a backend. */ }
-		if(this.Backend) { this.Remote.Enabled = false; }
-		else if(Platform.isMobileApp)
-		{
-			this.Remote.Enabled = true;
-		}
-		this.RemoteStatePath = this.state_path(true);
-		this.save_remote_config();
-		if(!this.Remote.Enabled && !this.Backend)
+		if(!Platform.isMobileApp && !this.Backend)
 		{
 			this.Desktop = await import("./desktop");
 			this.CompletionWorker = new this.Desktop.CompletionService();
@@ -642,10 +561,6 @@ export default class CodexSidebarPlugin extends Plugin
 		}
 		for(const Session of Sessions)
 		{
-			if(this.Remote.Enabled)
-			{
-				continue;
-			}
 			if(Session.ThreadId && !Session.Private)
 			{
 				Session.LegacyThreadId = Session.ThreadId;
@@ -665,6 +580,7 @@ export default class CodexSidebarPlugin extends Plugin
 		if(await apply_late_receipts(this.app.vault.adapter, this.state_path(), this.State)) { await write_state_file(this.app.vault.adapter, this.state_path(), this.State); }
 		this.State.Settings.Instructions = migrate_instructions(this.State.Settings.Instructions);
 		this.configure_backend_state();
+		if(this.needs_api_setup) { this.Status = "请先配置 API 直连"; this.SkillStatus = "直连使用内置数学规则"; }
 		if(!this.State.Settings.Model)
 		{
 			this.State.Settings.Model = this.Session.EffectiveModel ?? "";
@@ -673,7 +589,7 @@ export default class CodexSidebarPlugin extends Plugin
 		this.CompletionStatus = this.addStatusBarItem();
 		this.CompletionStatus.setText(this.State.Settings.Completion ? "Codex 补全已开启" : "Codex 补全已关闭");
 		this.Inline = new InlineCompletions({
-			Enabled: () => this.State.Settings.Completion && !this.Unloaded && (!this.Backend || !!this.Connection),
+			Enabled: () => !this.needs_api_setup && this.State.Settings.Completion && !this.Unloaded && (!this.Backend || !!this.Connection),
 			Delay: () => Math.max(500, this.State.Settings.CompletionDelay),
 			Path: View => View.state.field(editorInfoField, false)?.file?.path ?? null,
 			Request: (Input, Signal) => this.request_completion(Input, Signal),
@@ -732,9 +648,6 @@ export default class CodexSidebarPlugin extends Plugin
 			}
 			catch(ErrorValue) { this.NoteSessionError = error_text(ErrorValue); this.refresh(); }
 		}));
-		const Resume = () => { if(!this.Unloaded && this.Connection instanceof RemoteConnection && typeof document !== "undefined" && document.visibilityState !== "hidden") { this.Connection.resume(); } };
-		if(typeof document !== "undefined") { this.registerDomEvent(document, "visibilitychange", Resume); }
-		if(typeof window !== "undefined") { this.registerDomEvent(window, "online", Resume); }
 		this.registerEvent(this.app.vault.on("delete", File =>
 		{
 			try { this.NoteSessions?.forget(File.path); } catch(ErrorValue) { this.NoteSessionError = error_text(ErrorValue); this.refresh(); }
@@ -781,7 +694,7 @@ export default class CodexSidebarPlugin extends Plugin
 		this.NoteSessions?.dispose(); this.NoteSessions = null; this.NoteSessionError = "";
 		try
 		{
-			this.NoteSessions = new NoteSessions(localStorage, this.app.vault.getName(), this.Backend ? `backend:${this.backend_state_id()}` : this.Remote.Enabled ? `remote:${this.Remote.CacheId}` : "desktop", {
+			this.NoteSessions = new NoteSessions(localStorage, this.app.vault.getName(), this.storage_id() ? `backend:${this.backend_state_id()}` : "desktop", {
 				active: () => this.State.ActiveId, exists: Id => this.State.Sessions.some(Value => Value.Id === Id), blocked: () => this.note_switch_blocked(), changed: () => this.refresh(),
 				activate: async (Id, Path) =>
 				{
@@ -836,7 +749,7 @@ export default class CodexSidebarPlugin extends Plugin
 	private work_instructions(): string
 	{
 		if(this.Backend) { return snapshot_instructions(this.State.Settings.Instructions, PdfInstructions); }
-		return client_instructions(this.State.Settings.Instructions, this.Remote.Enabled ? null : {
+		return client_instructions(this.State.Settings.Instructions, {
 			Vault: this.app.vault.getName(), Root: this.host_cwd(),
 			Cli: this.obsidian_cli()
 		}, PdfInstructions);
@@ -844,47 +757,12 @@ export default class CodexSidebarPlugin extends Plugin
 
 	private host_cwd(): string
 	{
-		return this.Backend ? "" : this.Remote.Enabled ? this.HostInfo?.cwd ?? "" : (this.app.vault.adapter as FileSystemAdapter).getBasePath();
-	}
-
-	save_remote_config(): void
-	{
-		localStorage.setItem(this.RemoteKey, JSON.stringify(this.Remote));
-	}
-
-	async remote_http(Path: string, Method: string, Body?: unknown): Promise<any>
-	{
-		const Url = remote_url(this.Remote.Url);
-		if(!this.Remote.Token.trim())
-		{
-			throw new Error("请在设置中填写远程配对密钥");
-		}
-		const Operation = Path === "/rpc" ? (Body as { method?: string })?.method ?? "RPC" : Path.split("?")[0];
-		try
-		{
-			const Params = { url: Url + Path, method: Method, headers: { Authorization: `Bearer ${this.Remote.Token.trim()}`, "Content-Type": "application/json" }, ...(Body === undefined ? {} : { body: JSON.stringify(Body) }) };
-			const Timeout = Operation === "bridge/completion" ? 120000 : 30000;
-			const Response = Platform.isMobileApp
-				? this.Remote.Transport === "native"
-					? await native_http(Params, Value => requestUrl({ ...Value, throw: false }), Timeout)
-					: await browser_http({ ...Params, timeout: Timeout })
-				: await requestUrl({ ...Params, throw: false });
-			const Value = Response.json;
-			if(Response.status !== 200)
-			{
-				throw new Error(Value.error ?? `远程服务错误 (${Response.status})`);
-			}
-			return Value;
-		}
-		catch(ErrorValue)
-		{
-			throw new Error(`远程 ${Method} ${Operation}: ${error_text(ErrorValue)}`);
-		}
+		return this.Backend ? "" : (this.app.vault.adapter as FileSystemAdapter).getBasePath();
 	}
 
 	private obsidian_cli(): string
 	{
-		return this.Remote.Enabled ? this.HostInfo?.cli ?? "obsidian" : this.Desktop!.obsidian_cli(this.State.Settings.ObsidianCliPath);
+		return this.Desktop!.obsidian_cli(this.State.Settings.ObsidianCliPath);
 	}
 
 	async request_completion(Input: CompletionInput, Signal: AbortSignal): Promise<string>
@@ -910,26 +788,6 @@ export default class CodexSidebarPlugin extends Plugin
 		const Options = run_options(this.State.Settings, this.Models, this.supports_ultrafast());
 		const Selected = selected_model(this.State.Settings, this.Models);
 		Options.effort = Selected?.supportedReasoningEfforts.find(Value => Value.reasoningEffort === "low")?.reasoningEffort ?? Selected?.defaultReasoningEffort ?? "low";
-		if(this.Remote.Enabled)
-		{
-			const Job = crypto.randomUUID();
-			const Connection = this.Connection!;
-			const Cancel = () => void Connection.request("bridge/completion/cancel", { job: Job }).catch(() => {});
-			Signal.addEventListener("abort", Cancel, { once: true });
-			try
-			{
-				const Result = await Connection.request("bridge/completion", { job: Job, input: Input, options: Options });
-				if(Signal.aborted)
-				{
-					throw new Error("补全已取消");
-				}
-				return Result.text;
-			}
-			finally
-			{
-				Signal.removeEventListener("abort", Cancel);
-			}
-		}
 		const Generation = this.Generation;
 		const Cli = this.State.Settings.CliPath.trim() || await this.Desktop!.discover_cli();
 		if(Signal.aborted || Generation !== this.Generation) { throw new Error("补全已取消"); }
@@ -963,11 +821,11 @@ export default class CodexSidebarPlugin extends Plugin
 				{
 					throw new Error("技能检查已取消");
 				}
-				if(!this.Remote.Enabled && !this.Desktop!.existsSync(Skill.path))
+				if(!this.Desktop!.existsSync(Skill.path))
 				{
 					throw new MissingMathWriting("math-writing 的 SKILL.md 不存在, 请重新安装技能并重连");
 				}
-				const Version = this.Remote.Enabled ? this.HostInfo?.mathWritingVersion ?? "未确认" : this.Desktop!.skill_version(Skill.path);
+				const Version = this.Desktop!.skill_version(Skill.path);
 				this.MissingSkillOn = null; this.MathWritingSkill = Skill;
 				this.SkillStatus = `math-writing 就绪 (${Version}), 每次请求加载${Version === "未确认" ? "; 入门使用内置等效规则" : ""}`;
 				this.refresh();
@@ -1079,21 +937,12 @@ export default class CodexSidebarPlugin extends Plugin
 		}
 		await this.app.workspace.revealLeaf(Leaf);
 		this.refresh();
-		if(!Connect) { return; }
-		void this.ensure_connection().then(async () =>
-		{
-			if(this.Remote.Enabled)
-			{
-				await this.ensure_thread();
-				this.Busy = !!this.TurnId;
-				this.refresh();
-			}
-		}).catch(ErrorValue => this.show_error(ErrorValue));
+		if(Connect && !this.needs_api_setup) { void this.ensure_connection().catch(ErrorValue => this.show_error(ErrorValue)); }
 	}
 
 	private edit_cache_context(Key?: string): CacheContext | null
 	{
-		const Device = this.Backend ? this.backend_state_id() : this.Remote.Enabled ? this.Remote.CacheId : "desktop";
+		const Device = this.storage_id() ? this.backend_state_id() : "desktop";
 		let Id = this.State.ActiveId;
 		if(Key)
 		{
@@ -1106,7 +955,7 @@ export default class CodexSidebarPlugin extends Plugin
 	private delta_refresh(Message?: ChatMessage): void
 	{
 		if(this.Unloaded || this.DeltaTimer !== null) { return; }
-		// Only incremental text has this contract. Bridge snapshots may replace metadata.
+		// Only incremental text has this contract.
 		if(Message && this.app.workspace.getLeavesOfType(ViewType).every(Leaf =>
 			!(Leaf.view instanceof CodexView) || Leaf.view.live_delta(Message))) { return; }
 		this.DeltaTimer = setTimeout(() => { this.DeltaTimer = null; this.refresh(); }, 40);
@@ -1134,16 +983,15 @@ export default class CodexSidebarPlugin extends Plugin
 		void this.NoteSessions?.flush();
 	}
 
-	persist(SyncRemote = true): Promise<void>
+	persist(): Promise<void>
 	{
-		if(this.SessionDeletion) { return this.SessionDeletion.then(() => this.persist(SyncRemote)); }
-		return this.persist_snapshot(this.State, SyncRemote);
+		if(this.SessionDeletion) { return this.SessionDeletion.then(() => this.persist()); }
+		return this.persist_snapshot(this.State);
 	}
-	private persist_snapshot(State: SavedState, SyncRemote: boolean, Target = this.state_target(), CheckpointKey?: string, Current?: () => boolean): Promise<void>
+	private persist_snapshot(State: SavedState, Target = this.state_target(), CheckpointKey?: string, Current?: () => boolean): Promise<void>
 	{
 		let Data: SavedState = Current ? State : structuredClone(State);
 		if(!Current) { normalize_outbox(Data); Data.SchemaVersion = 2; validate_saved_state(Data); }
-		const Connection = Target.Connection instanceof RemoteConnection ? Target.Connection : null, Cursor = Connection?.cursor_snapshot() ?? 0;
 		const QueueWrite = (Work: () => Promise<void>, Key?: string): Promise<void> => { this.SaveQueue = this.Writes.enqueue(Work, Key); return this.SaveQueue; };
 		const Local = QueueWrite(async () =>
 		{
@@ -1159,25 +1007,7 @@ export default class CodexSidebarPlugin extends Plugin
 			}
 			await write_state_file(this.app.vault.adapter, Target.Path, Data);
 		}, CheckpointKey);
-		if(!Target.Remote || !Connection || !SyncRemote) { return Local; }
-		return Local.then(async () =>
-		{
-			try { await Connection.sync_state(Data, Cursor); }
-			finally
-			{
-				if(Data.Sync)
-				{
-					await QueueWrite(async () =>
-					{
-						// Merge acknowledgements only, never replay an old whole snapshot.
-						const Fresh: SavedState = JSON.parse(await this.app.vault.adapter.read(Target.Path));
-						Fresh.Sync = merge_sync_metadata(Fresh.Sync, Data.Sync!); normalize_outbox(Fresh); Fresh.SchemaVersion = 2; validate_saved_state(Fresh);
-						await write_state_file(this.app.vault.adapter, Target.Path, structuredClone(Fresh));
-						if(Target.Scope === this.local_scope() && !this.Unloaded) { this.State.Sync = merge_sync_metadata(this.State.Sync, Fresh.Sync!); }
-					});
-				}
-			}
-		});
+		return Local;
 	}
 
 	private persist_background(): void
@@ -1199,7 +1029,7 @@ export default class CodexSidebarPlugin extends Plugin
 			let Wrote=false;
 			try
 			{
-				await this.persist_snapshot(Target.State,false,Target,Key,()=>{const Current=Gate.is_current()&&!this.Unloaded&&Target.Scope===this.local_scope();Wrote=Current;return Current;});
+				await this.persist_snapshot(Target.State,Target,Key,()=>{const Current=Gate.is_current()&&!this.Unloaded&&Target.Scope===this.local_scope();Wrote=Current;return Current;});
 				if(!Wrote){return false;}
 				if(Gate.is_current()&&this.UnsavedCheckpoints.delete(Key)&&!this.Unloaded&&Target.Scope===this.local_scope()){this.Status="正文检查点已保存";this.refresh();}
 			}
@@ -1210,14 +1040,6 @@ export default class CodexSidebarPlugin extends Plugin
 				throw E;
 			}
 		});
-	}
-
-	async set_remote_mode(Enabled: boolean): Promise<void>
-	{
-		this.check_connection_change();
-		this.ChatPreparing = true;
-		try { await this.switch_remote_mode(Enabled); }
-		finally { this.ChatPreparing = false; this.refresh(); }
 	}
 
 	private check_connection_change(): void
@@ -1243,13 +1065,10 @@ export default class CodexSidebarPlugin extends Plugin
 		this.SkillStatus = "使用插件内置数学规则";
 	}
 
-	private async switch_remote_mode(Enabled: boolean, Backend: BackendProfile | null = null, RemoteOptions: Partial<RemoteConfig> = {}): Promise<void>
+	private async switch_to_local_codex(): Promise<void>
 	{
-		await this.persist(false);
-		const Remote = !Backend && (Enabled || Platform.isMobileApp);
-		const BackendId = Backend ? await instruction_hash(backend_identity(Backend)) : "";
-		const RemoteNext = { ...this.Remote, ...RemoteOptions, Enabled: Remote };
-		const Saved = await load_state_file(this.app.vault.adapter, this.state_path(Remote, BackendId, RemoteNext.CacheId), this.legacy_state_path(Remote, BackendId, RemoteNext.CacheId)) as SavedState | null;
+		await this.persist();
+		const Saved = await load_state_file(this.app.vault.adapter, this.state_path(""), this.legacy_state_path("")) as SavedState | null;
 		if(this.Unloaded) { throw new Error("插件已关闭"); }
 		this.Generation++;
 		this.close_connection();
@@ -1258,35 +1077,24 @@ export default class CodexSidebarPlugin extends Plugin
 		this.Inline.clear();
 		this.CompletionWorker?.close();
 		this.Connecting = null;
-		this.Remote = RemoteNext;
-		this.Backend = Backend;
-		this.BackendId = BackendId;
+		this.Backend = null;
+		this.BackendId = "";
 		this.BackendKey = "";
-		if(this.Remote.Enabled || Backend) { this.LocalApiKey = undefined; }
-		this.RemoteStatePath = this.state_path(true);
-		this.save_remote_config();
-		localStorage.setItem(this.BackendStorage, JSON.stringify(Backend));
+		localStorage.removeItem(this.BackendStorage);
 		this.State = prune_sessions(Saved?.Sessions?.length ? Saved : { Settings: { ...this.State.Settings, Model: "", Effort: "", Fast: false, Speed: undefined, Completion: false }, Sessions: [new_session()], ActiveId: "" });
 		this.State.Settings.EditScope = edit_scope(this.State.Settings.EditScope);
 		if(!this.State.Sessions.some(Value => Value.Id === this.State.ActiveId))
 		{
 			this.State.ActiveId = this.State.Sessions[0].Id;
 		}
-		if(!this.Remote.Enabled)
-		{
-			if(!Backend)
-			{
-				this.Desktop ??= await import("./desktop");
-				this.CompletionWorker = new this.Desktop.CompletionService();
-			}
-			this.State.Sessions.forEach(Value => { Value.ThreadId = null; Value.InstructionsHash = ""; });
-		}
-		this.configure_backend_state();
+		this.Desktop ??= await import("./desktop");
+		this.CompletionWorker = new this.Desktop.CompletionService();
+		this.State.Sessions.forEach(Value => { Value.ThreadId = null; Value.InstructionsHash = ""; });
 		this.AnswerQuote = null;
 		this.Models = [];
 		this.CompletionStatus.setText(this.State.Settings.Completion ? "Codex 补全已开启" : "Codex 补全已关闭");
 		this.configure_note_sessions(); this.observe_note_file();
-		this.Status = Backend ? backend_name(Backend) : this.Remote.Enabled ? "独立远程会话, 连接后使用" : "本机桌面会话";
+		this.Status = "本机桌面会话";
 		this.refresh();
 		await this.persist();
 	}
@@ -1306,11 +1114,11 @@ export default class CodexSidebarPlugin extends Plugin
 			// Construct and validate the driver before replacing a working connection.
 			const Prepared = await this.prepare_backend(Profile, Secret, Catalog);
 			Profile = Prepared.Profile;
-			const Same = this.Backend && backend_identity(this.Backend) === backend_identity(Profile) && !this.Remote.Enabled;
-			await this.persist(false);
+			const Same = this.Backend && backend_identity(this.Backend) === backend_identity(Profile);
+			await this.persist();
 			const Id=await instruction_hash(backend_identity(Profile));
-			const TargetPath=this.state_path(false,Id);
-			const Saved=Same?this.State:await load_state_file(this.app.vault.adapter,TargetPath,this.legacy_state_path(false,Id)) as SavedState|null;
+			const TargetPath=this.state_path(Id);
+			const Saved=Same?this.State:await load_state_file(this.app.vault.adapter,TargetPath,this.legacy_state_path(Id)) as SavedState|null;
 			const Next:SavedState=structuredClone(Saved?.Sessions?.length?Saved:{Settings:{...this.State.Settings,Model:"",Effort:"",Fast:false,Completion:false},Sessions:[new_session()],ActiveId:""});
 			await apply_late_receipts(this.app.vault.adapter, TargetPath, Next);
 			if(!Next.Sessions.some(S=>S.Id===Next.ActiveId)){Next.ActiveId=Next.Sessions[0].Id;}
@@ -1325,7 +1133,7 @@ export default class CodexSidebarPlugin extends Plugin
 			localStorage.setItem(this.BackendStorage,JSON.stringify(Profile));
 			this.Generation++;this.close_connection();this.Runtime.finish();this.TurnId=null;this.Busy=false;
 			this.Inline.clear();this.CompletionWorker?.close();this.CompletionWorker=null;
-			this.Remote.Enabled=false;this.Backend=Profile;this.BackendId=Id;this.State=Next;
+			this.Backend=Profile;this.BackendId=Id;this.State=Next;
 			this.LocalApiKey=undefined;
 			if(!Same) { this.AnswerQuote=null; }
 			this.configure_note_sessions();this.observe_note_file();this.history_changed();
@@ -1351,7 +1159,7 @@ export default class CodexSidebarPlugin extends Plugin
 
 	async start_local_codex(Key?: string): Promise<void>
 	{
-		if(Platform.isMobileApp) { throw new Error("移动版请连接电脑上的独立 Codex 服务"); }
+		if(Platform.isMobileApp) { throw new Error("移动版请使用 API 直连"); }
 		const ApiKey = Key === undefined ? undefined : openai_api_key(Key);
 		this.check_connection_change();
 		this.ChatPreparing = true;
@@ -1361,7 +1169,7 @@ export default class CodexSidebarPlugin extends Plugin
 		try
 		{
 			this.Inline.clear();
-			if(this.Remote.Enabled || this.Backend) { await this.switch_remote_mode(false); }
+			if(this.Backend) { await this.switch_to_local_codex(); }
 			this.Generation++;
 			this.close_connection();
 			this.CompletionWorker?.close();
@@ -1378,26 +1186,9 @@ export default class CodexSidebarPlugin extends Plugin
 		}
 	}
 
-	async configure_remote(Url: string, Token: string, Transport = this.Remote.Transport ?? "browser"): Promise<void>
-	{
-		if(Transport !== "browser" && Transport !== "native") { throw new Error("未知网络传输方式"); }
-		remote_url(Url);
-		this.check_connection_change();
-		this.ChatPreparing = true;
-		try
-		{
-			const Changed = this.Remote.Url !== Url || this.Remote.Token !== Token;
-			await this.switch_remote_mode(true, null, { Url, Token, Transport, ...(Changed ? { CacheId: crypto.randomUUID(), Cursor: 0, Server: "" } : {}) });
-			await this.ensure_thread();
-			this.Busy = !!this.TurnId;
-		}
-		finally { this.ChatPreparing = false; }
-		this.refresh();
-	}
-
 	supports_ultrafast(): boolean
 	{
-		return !this.Backend && (!this.Remote.Enabled || this.Connection instanceof RemoteConnection && this.Connection.Info?.capabilities?.codexSpeedTiers === 1);
+		return !this.Backend && !Platform.isMobileApp;
 	}
 
 	private operation_run_settings(Input: unknown): RunSettings
@@ -1459,6 +1250,7 @@ export default class CodexSidebarPlugin extends Plugin
 
 	async ensure_connection(Catalog?: ApiCatalogModel[]): Promise<void>
 	{
+		if(this.needs_api_setup) { throw new Error("请先配置 API 直连，选择模型后再提问"); }
 		if(this.Connecting)
 		{
 			return this.Connecting;
@@ -1469,14 +1261,13 @@ export default class CodexSidebarPlugin extends Plugin
 		}
 		const Generation = ++this.Generation;
 		this.Runtime.stage("connecting");
-		this.Status = this.Backend ? `准备 ${backend_name(this.Backend)}...` : this.Remote.Enabled ? "连接独立远程 Codex..." : "连接本机 Codex...";
+		this.Status = this.Backend ? `准备 ${backend_name(this.Backend)}...` : "连接本机 Codex...";
 		this.refresh();
 		const Work = (async () =>
 		{
 			let Backend = this.Backend;
-			const ApiKey = this.Remote.Enabled || Backend ? undefined : this.LocalApiKey;
-			const CliPath = this.Remote.Enabled || Backend ? "" : this.State.Settings.CliPath.trim() || await this.Desktop!.discover_cli();
-			const Send = (Value: BrowserRequest) => requestUrl({ ...Value, throw: false });
+			const ApiKey = Backend ? undefined : this.LocalApiKey;
+			const CliPath = Backend ? "" : this.State.Settings.CliPath.trim() || await this.Desktop!.discover_cli();
 			let Reasoning: ApiCatalogModel["Reasoning"], ReasoningError = "";
 			const Prepared = Backend ? await this.prepare_backend(Backend, this.BackendKey || this.backend_secret(Backend), Catalog, true) : null;
 			if(Prepared) { this.BackendCatalog=Prepared.Catalog; this.BackendReasoning=Prepared.Reasoning; Reasoning=Prepared.Reasoning.get(Backend!.Model); ReasoningError=Prepared.Error; }
@@ -1487,7 +1278,7 @@ export default class CodexSidebarPlugin extends Plugin
 			}
 			if(Prepared && Backend) { Backend = Prepared.Profile; this.Backend = Backend; localStorage.setItem(this.BackendStorage, JSON.stringify(Backend)); }
 			const Adapter = this.app.vault.adapter;
-			if(!this.Remote.Enabled && !Backend && !(Adapter instanceof FileSystemAdapter))
+			if(!Backend && !(Adapter instanceof FileSystemAdapter))
 			{
 				throw new Error("此插件需要桌面本地 vault");
 			}
@@ -1518,25 +1309,9 @@ export default class CodexSidebarPlugin extends Plugin
 						this.persist_background();
 					}
 				};
-			const Connection: RpcConnection = Backend && Driver ? this.make_backend_connection(Backend, Driver, Reasoning?.Efforts) : this.Remote.Enabled
-				? new RemoteConnection((Path, Method, Body) => this.remote_http(Path, Method, Body), this.Remote, OnMessage, OnClosed, () => this.save_remote_config())
+			const Connection: RpcConnection = Backend && Driver ? this.make_backend_connection(Backend, Driver, Reasoning?.Efforts)
 				: new this.Desktop!.CodexConnection(CliPath, this.host_cwd(), OnMessage, OnClosed, ApiKey);
 			this.Connection = Connection;
-			if(Connection instanceof RemoteConnection)
-			{
-				await Connection.connect();
-				this.HostInfo = Connection.Info;
-				if(this.HostInfo?.vault !== this.app.vault.getName())
-				{
-					throw new Error("远程服务绑定的 vault 与当前库不同");
-				}
-				const Restored = await Connection.restore_state(this.State, this.NoteSessions?.Data.Enabled ? this.NoteSessions.Data.Links.map(Link => Link.SessionId) : [], !this.NoteSessions?.Manual);
-				if(Generation !== this.Generation || this.Unloaded) { throw new PreparationCancelled(); }
-				this.merge_restored(Restored, true);
-				Connection.set_recovery(() => this.recover_remote(Connection));
-				this.restore_runtime();
-				this.refresh();
-			}
 			await Connection.request("initialize", { clientInfo: { name: "obsidian_codex_sidebar", title: "Obsidian Codex Sidebar", version: this.manifest.version }, capabilities: { experimentalApi: true } });
 			Connection.send({ method: "initialized", params: {} });
 			if(ApiKey) { await authenticate_api_key(Connection, this.host_cwd(), ApiKey); }
@@ -1579,7 +1354,7 @@ export default class CodexSidebarPlugin extends Plugin
 					}
 				}
 			}
-			await this.persist(false);
+			await this.persist();
 			this.Models = [];
 			this.CatalogError = ReasoningError;
 			try
@@ -1594,7 +1369,7 @@ export default class CodexSidebarPlugin extends Plugin
 				if(Backend) { this.Models=this.backend_models(Backend); }
 				if(!Backend) { Object.assign(this.State.Settings, initial_selection(this.State.Settings, this.Models)); }
 				this.refresh();
-				await this.persist(false);
+				await this.persist();
 			}
 			catch(ErrorValue)
 			{
@@ -1606,14 +1381,10 @@ export default class CodexSidebarPlugin extends Plugin
 				throw new Error("连接已取消");
 			}
 			const Auth = Account.account.type === "chatgpt" ? "ChatGPT 登录" : Account.account.type === "apiKey" ? "API Key" : Account.account.type;
-			this.Status = Backend ? `${backend_name(Backend)} 已配置, 首轮验证推理` : `${this.Remote.Enabled ? "独立远程已连接" : "本机 Codex 已连接"} (${Auth})`;
+			this.Status = Backend ? `${backend_name(Backend)} 已配置, 首轮验证推理` : `本机 Codex 已连接 (${Auth})`;
 			if(Backend) { this.SkillStatus = "使用插件内置数学规则"; }
 			else { await this.ensure_math_skill().catch(() => {}); }
 			this.refresh();
-			if(Connection instanceof RemoteConnection)
-			{
-				Connection.start();
-			}
 		})();
 		this.Connecting = Work;
 		try
@@ -1667,17 +1438,12 @@ export default class CodexSidebarPlugin extends Plugin
 		}
 		const Options = this.Backend ? { model: backend_model(this.Backend), serviceTier: "default", effort: undefined } : Frozen ?? run_options(this.State.Settings, this.Models, this.supports_ultrafast());
 		const Instructions = this.work_instructions();
-		let Existing: any = null;
-		if(Target.Remote && Session.ThreadId)
-		{
-			Existing = await Connection.request("bridge/resume", { threadId: Session.ThreadId });
-		}
 		const Params =
 		{
 			cwd: this.host_cwd(),
-			...(Target.Remote || Alternate ? { clientSessionId: Session.Id } : {}),
+			...(Alternate ? { clientSessionId: Session.Id } : {}),
 			ephemeral: true,
-			dynamicTools: Alternate ? [] : [ObsidianTool, ...(!Target.Remote || (this.HostInfo as any)?.capabilities?.historyRead === 1 ? [history_read_tool(!Target.Remote || (this.HostInfo as any)?.capabilities?.historyReadBodyVersions === 1)] : [])],
+			dynamicTools: Alternate ? [] : [ObsidianTool, history_read_tool(true)],
 			approvalPolicy: Alternate ? "never" : "on-request",
 			approvalsReviewer: "user",
 			sandbox: "read-only",
@@ -1690,16 +1456,15 @@ export default class CodexSidebarPlugin extends Plugin
 		const Current = Session.Messages.find(M => M.Id === ExcludeMessageId), Required = [Current?.Quote?.MessageId, Current?.Quote?.RootMessageId].filter((Id): Id is string => !!Id && PriorMessages.some(M => M.Id === Id));
 		verify_quoted_body(Current?.Quote,Session.Id,Session.Messages,this.quote_ancestors(Session));
 		const Budget: HistoryBudgetOptions = { ModelContextWindow: this.BackendCatalog.find(M=>M.Id===Options.model)?.ContextWindow ?? (Session.EffectiveModel === Options.model ? Session.Usage?.modelContextWindow : undefined), ReservedUtf8Bytes: new TextEncoder().encode(Instructions).byteLength, CurrentMessage: Current, SessionId: Session.Id, MaxImages: 8, RequiredMessageIds: Required, UnresolvedMessageIds: State.Sync?.Operations.filter(O => O.SessionId === Session.Id && ["local", "received", "submission-unknown", "running"].includes(O.Status) && PriorMessages.some(M => M.Id === O.MessageId)).map(O => O.MessageId), UserConstraints: ["完整答案最小修补; 思路沿原路线; 工具只读; 只有当前客户端审核后写回. 旧消息来源与未知提交状态不补造."] };
-		Budget.HistoryReadAvailable = Alternate ? this.backend_history_tools() : !Target.Remote || (this.HostInfo as any)?.capabilities?.historyRead === 1;
-		Budget.HistoryReadBodyVersionsAvailable = Alternate ? this.backend_history_tools() : !Target.Remote || (this.HostInfo as any)?.capabilities?.historyReadBodyVersions === 1;
+		Budget.HistoryReadAvailable = !Alternate || this.backend_history_tools();
+		Budget.HistoryReadBodyVersionsAvailable = Budget.HistoryReadAvailable;
 		if(Alternate && Budget.HistoryReadAvailable) { Budget.ReservedUtf8Bytes=(Budget.ReservedUtf8Bytes??0)+32000; }
 		quote_input_ready(Current?.Quote,Session.Id,Session.Messages,Budget.HistoryReadBodyVersionsAvailable===true,this.quote_ancestors(Session));
-		const Plan = Existing ? null : plan_history_input(PriorMessages, Budget);
-		if(Target.Remote && Plan?.Ledger.OmittedMessageIds.length && (this.HostInfo as any)?.capabilities?.historyRead !== 1) { throw new Error("完整历史已超过保守恢复预算, 当前旧桥没有授权历史分页读取能力; 请升级桥或明确分段/新建会话. 原历史保留"); }
-		const History = Plan ? build_history_input(PriorMessages, Budget, await this.prepare_pdf(history_pdf_refs(Plan.Messages), Target)).Items : [];
-		if(Plan) { this.LastInputLedger.set(Session.Id, Plan.Ledger); } else { this.LastInputLedger.delete(Session.Id); }
+		const Plan = plan_history_input(PriorMessages, Budget);
+		const History = build_history_input(PriorMessages, Budget, await this.prepare_pdf(history_pdf_refs(Plan.Messages))).Items;
+		this.LastInputLedger.set(Session.Id, Plan.Ledger);
 		if(Ticket) { this.Runtime.check(Ticket); }
-		const Result = Existing ?? await Connection.request("thread/start", Params);
+		const Result = await Connection.request("thread/start", Params);
 		if(Result.thread.ephemeral !== true || Result.thread.path)
 		{
 			throw new Error("本机 Codex 未返回临时会话. 已停止发送, 请升级支持 ephemeral 的 CLI.");
@@ -1707,11 +1472,8 @@ export default class CodexSidebarPlugin extends Plugin
 		Session.ThreadId = Result.thread.id;
 		Session.Private = true;
 		if(Visible()) { this.LoadedThread = Result.thread.id; }
-		if(!Existing)
-		{
-			Session.InstructionsHash = "";
-		}
-		if(History.length && !Existing)
+		Session.InstructionsHash = "";
+		if(History.length)
 		{
 			await Connection.request("thread/inject_items", { threadId: Result.thread.id, items: History });
 		}
@@ -1751,35 +1513,22 @@ export default class CodexSidebarPlugin extends Plugin
 			this.Activity = "保存会话";
 			this.refresh();
 		}
-		await this.save_target(Target, true);
+		await this.save_target(Target);
 	}
 
-	private async prepare_pdf(Refs: PdfImageRef[], Target?: StateTarget): Promise<Map<string, string>>
+	private async prepare_pdf(Refs: PdfImageRef[]): Promise<Map<string, string>>
 	{
 		const Urls = new Map<string, string>();
 		if(!Refs.length) { return Urls; }
 		const Model = selected_model(this.State.Settings, this.Models);
 		if(Model?.inputModalities && !Model.inputModalities.includes("image")) { throw new Error("当前模型不支持图像, 请明确选择支持图片的模型再提问 PDF"); }
 		this.Activity = "准备 PDF 页图快照"; this.refresh();
-		let Remote: { present: string[]; epoch: string } | null = null;
-		const RemoteMode = Target?.Remote ?? this.Remote.Enabled, Connection = Target?.Connection ?? this.Connection;
-		if(RemoteMode)
-		{
-			if(this.HostInfo?.pdfPageImages !== 1) { throw new Error("Windows 远程桥尚不支持 PDF 页图, 请更新桥到 0.8.0 后重连; 本轮未提交"); }
-			if(Refs.some(R => R.Kind === "region") && (this.HostInfo as any)?.capabilities?.pdfRegions !== 1) { throw new Error("当前 Windows 桥未协商 PDF 局部图能力, 请升级独立桥; 不改用整页或当前页面替代原图"); }
-			Remote = await Connection!.request("bridge/pdf-images", { action: "has", ids: Refs.map(Ref => Ref.Id) });
-		}
 		for(const Ref of Refs)
 		{
-			if(!Remote?.present.includes(Ref.Id) || Ref.Kind === "region")
-			{
-				const Data = await this.PdfImages.get(Ref.Id);
-				const Info = jpeg_info(Data);
-				if(Info.Width !== Ref.Width || Info.Height !== Ref.Height || Info.Bytes !== Ref.Bytes) { throw new Error("PDF 页图与保存快照不一致"); }
-				if(Remote) { await Connection!.request("bridge/pdf-images", { action: "put", id: Ref.Id, data: Data, epoch: Remote.epoch, ...(Ref.Kind ? { origin: { Kind: Ref.Kind, ...(Ref.Region ? { Region: Ref.Region } : {}) } } : {}) }); }
-				else { Urls.set(Ref.Id, Data); }
-			}
-			if(Remote) { Urls.set(Ref.Id, pdf_reference(Ref.Id)); }
+			const Data = await this.PdfImages.get(Ref.Id);
+			const Info = jpeg_info(Data);
+			if(Info.Width !== Ref.Width || Info.Height !== Ref.Height || Info.Bytes !== Ref.Bytes) { throw new Error("PDF 页图与保存快照不一致"); }
+			Urls.set(Ref.Id, Data);
 		}
 		return Urls;
 	}
@@ -1813,6 +1562,7 @@ export default class CodexSidebarPlugin extends Plugin
 	async send_chat(Question: string, Context: ContextSnapshot | null, Quote: AnswerQuote | null, Options: { Mode?: ComposeAction; Scope?: EditScope; Role?: EditRole; MaterialOrigin?: "explicit" | "automatic" } = {}): Promise<boolean>
 	{
 		if(this.BackendSaveBlocked || this.Busy || this.ChatPreparing || this.Runtime.BlocksInput || this.SessionDeleting || this.Capture.Suspended || this.NoteSessions?.Switching) { return false; }
+		if(this.needs_api_setup) { this.open_api_setup(); return false; }
 		if(Context?.Pair && Options.Mode === "edit") { new Notice("对读材料只用于提问；请先清除对读，另选修改目标"); return false; }
 		if(Options.Mode !== "edit")
 		{
@@ -1859,6 +1609,7 @@ export default class CodexSidebarPlugin extends Plugin
 	async send_message(Question: string, Context = this.default_position(), Quote: AnswerQuote | null = null, Task: TaskSpec | null = null, Resume?: { MessageId: string; OperationId: string }, Material: { MaterialOrigin?: "explicit" | "automatic"; ContinuesMessageId?: string } = {}): Promise<boolean>
 	{
 		if(this.BackendSaveBlocked) { this.Status = "回答已收到，尚未保存；请先重试保存"; this.refresh(); return false; }
+		if(this.needs_api_setup) { this.open_api_setup(); return false; }
 		if(Task && Task.Action !== "edit") { new Notice("旧版学习任务仅保留历史记录. 请通过提问或生成修改预览发起新请求."); return false; }
 		if(this.Unloaded || this.Busy || this.SessionDeleting || this.NoteSessions?.Switching || (this.ChatPreparing && Task?.Action !== "edit") || this.Capture.Suspended || !Question.trim()) { return false; }
 		const ParentTicket = Task?.Action === "edit" && this.Runtime.Active?.SessionId === this.Session.Id && this.Runtime.Stage === "preparing" ? this.Runtime.Active : null;
@@ -1880,7 +1631,7 @@ export default class CodexSidebarPlugin extends Plugin
 			{
 				const Prompt = Task ? task_prompt(Task) : build_prompt(Question.trim(), Context, Quote);
 				if(Prompt.length > 95000) { throw new Error("本轮输入超过已核对的协议上限, 请缩小来源或分段; 历史不删除"); }
-				Message = { Id: crypto.randomUUID(), Role: "user", ...Material, Text: Task ? question_label(Task) : Question.trim(), Prompt, Context: Context ? structuredClone(Context) : null, Quote: Quote ? structuredClone(Quote) : null, Task: PublicTask, ContextLabel: Quote ? "追问选中的回答 / 渲染选区 + 原回答 Markdown" : Context?.Mapping === "仅位置" ? position_label(Context) : Context ? `${Context.Path} / ${Context.Kind} / ${Context.Mapping}` : undefined, Sources: [...(Context ? source_reference(Context, Target.Remote ? "client-snapshot" : "desktop-read") : []), ...structuredClone(Quote?.SourceReferences??[])] };
+				Message = { Id: crypto.randomUUID(), Role: "user", ...Material, Text: Task ? question_label(Task) : Question.trim(), Prompt, Context: Context ? structuredClone(Context) : null, Quote: Quote ? structuredClone(Quote) : null, Task: PublicTask, ContextLabel: Quote ? "追问选中的回答 / 渲染选区 + 原回答 Markdown" : Context?.Mapping === "仅位置" ? position_label(Context) : Context ? `${Context.Path} / ${Context.Kind} / ${Context.Mapping}` : undefined, Sources: [...(Context ? source_reference(Context) : []), ...structuredClone(Quote?.SourceReferences??[])] };
 				const Refs = message_pdf_refs(Message); if(Refs.length > 2) { throw new Error("每轮最多两张 PDF 图片, 整页和局部图共同占用名额"); }
 				Intent = await send_intent(Target.Scope, Session.Id, Message.Id, { Prompt, Context: Message.Context, Quote: Message.Quote, Task: PublicTask, ...(Message.ContinuesMessageId?{ContinuesMessageId:Message.ContinuesMessageId}:{}), ...(Message.MaterialOrigin?{MaterialOrigin:Message.MaterialOrigin}:{}), PdfRefs: Refs, Run: { Model: this.State.Settings.Model, Effort: this.State.Settings.Effort, Fast: this.State.Settings.Fast, ...(this.State.Settings.Speed === "ultrafast" ? { Speed: this.State.Settings.Speed } : {}), Scope: Target.Scope, ...(this.Backend ? { Backend: structuredClone(this.Backend) } : {}) } });
 				this.Runtime.check(Ticket); Message.OperationId = Intent.Id; Ticket.OperationId = Intent.Id;
@@ -1895,7 +1646,7 @@ export default class CodexSidebarPlugin extends Plugin
 			await preparation_step(this.ensure_connection(), Ticket, this.Runtime); Target.Connection = this.Connection;
 			const State = this.target_state(Target); let CurrentSession = State.Sessions.find(S => S.Id === Ticket.SessionId)!;
 			Message = CurrentSession.Messages.find(M => M.Id === Message!.Id)!;
-			const Scope = this.Connection instanceof RemoteConnection ? this.Connection.scope() : Target.Scope;
+			const Scope = Target.Scope;
 			Operation = State.Sync?.Operations.find(O => O.Id === Ticket.OperationId) ?? await create_send_operation(Scope, CurrentSession.Id, Message.Id, Intent?.Input ?? Operation!.Input, Ticket.OperationId);
 			this.Runtime.check(Ticket);
 			const Sync = ensure_sync(this.target_state(Target), Scope);
@@ -1921,15 +1672,14 @@ export default class CodexSidebarPlugin extends Plugin
 			if(Task?.Action === "edit") { await this.Edits?.register(Task); }
 			const InputLedger = this.LastInputLedger.get(CurrentSession.Id);
 			Message.InputLedger = InputLedger ? capture_history_ledger(InputLedger, CurrentSession.Messages, { Scope: Operation!.Scope, SessionId: CurrentSession.Id, OperationId: Operation!.Id }) : undefined;
-			const Refs = message_pdf_refs(Message), Images = image_inputs(Refs, await preparation_step(this.prepare_pdf(Refs, Target), Ticket, this.Runtime));
-			this.Runtime.check(Ticket); this.Activity = "保存提问与待同步操作"; this.refresh(); await preparation_step(this.save_target(Target, true), Ticket, this.Runtime);
+			const Refs = message_pdf_refs(Message), Images = image_inputs(Refs, await preparation_step(this.prepare_pdf(Refs), Ticket, this.Runtime));
+			this.Runtime.check(Ticket); this.Activity = "保存提问与发送记录"; this.refresh(); await preparation_step(this.save_target(Target), Ticket, this.Runtime);
 			Operation = this.target_state(Target).Sync?.Operations.find(O => O.Id === Ticket.OperationId);
 			if(!Operation || Operation.Conflicts?.length) { throw new Error("原发送操作缺失或有冲突, 不自动提交"); }
 			const Chosen = (Operation.Input as any)?.Run, Settings = this.operation_run_settings(Operation.Input);
-			const BodyVersions = this.Backend ? this.backend_history_tools() : !Target.Remote || (this.HostInfo as any)?.capabilities?.historyReadBodyVersions === 1;
+			const BodyVersions = !this.Backend || this.backend_history_tools();
 			quote_input_ready(Message.Quote,CurrentSession.Id,CurrentSession.Messages,BodyVersions,this.quote_ancestors(CurrentSession));
 			const DerivedPrompt = derived_message_prompt(Message);
-			if(Target.Remote && !BodyVersions && DerivedPrompt !== Message.Prompt) { throw new Error("当前桥不支持已保存引用的派生输入校验, 请升级桥; 原 Prompt 和来源保留"); }
 			if(Chosen?.Scope && Chosen.Scope !== Target.Scope || Chosen?.Backend && JSON.stringify(Chosen.Backend) !== JSON.stringify(this.Backend)) { throw new Error("本轮冻结的连接与活动 driver 不同，请恢复原配置或明确重发；原输入保留"); }
 			if(this.Backend && Settings.Model !== backend_model(this.Backend)) { throw new Error("已保存操作使用另一模型, 请恢复原模型或明确建立重发分支"); }
 			if(this.Backend && Settings.Effort && !selected_model(Settings, this.Models)?.supportedReasoningEfforts.some(Value => Value.reasoningEffort === Settings.Effort))
@@ -1947,16 +1697,11 @@ export default class CodexSidebarPlugin extends Plugin
 				await this.save_target(Target); this.Runtime.check(Ticket);
 				Submitted = true; Ticket.Submitted = true; this.Runtime.stage("submission-unknown", Ticket); this.Activity = "提交推理, 等待接收凭证"; this.refresh();
 			};
-			if(Target.Connection instanceof RemoteConnection)
-			{
-				const Work = Target.Connection.request_operation(Operation, Params, BeforePost, Ticket.Controller.signal).then(Response => this.commit_send_receipt(Target, Operation!, Response.result, Response.operation));
-				Result = await submission_step(Work, Ticket, this.Runtime);
-			}
-			else
-			{
-				Operation.Request = structuredClone(Params); Operation.RequestDigest = await content_digest(Params); Operation.Attempted = true; Operation.Status = "submission-unknown"; Operation.ThreadId = CurrentSession.ThreadId ?? undefined;
-				await BeforePost(); Result = await submission_step(Target.Connection!.request("turn/start", Params).then(R => this.commit_send_receipt(Target, Operation!, R)), Ticket, this.Runtime);
-			}
+			// Keep the bytes in the device PDF cache, not in every durable operation record.
+			Operation.Request = Refs.length ? { ...Params, input: [...Params.input.slice(0, -Refs.length), ...Refs.map(Ref => ({ type: "image", url: pdf_reference(Ref.Id) }))] } : structuredClone(Params);
+			Operation.RequestDigest = await content_digest(Operation.Request);
+			Operation.Attempted = true; Operation.Status = "submission-unknown"; Operation.ThreadId = CurrentSession.ThreadId ?? undefined;
+			await BeforePost(); Result = await submission_step(Target.Connection!.request("turn/start", Params).then(R => this.commit_send_receipt(Target, Operation!, R)), Ticket, this.Runtime);
 			if(!Result?.turn?.id) { throw new Error("提交已有凭证但尚无可确认的回合ID, 请核对操作状态, 不自动重发"); }
 			// Receipt is already durable in its original scope, even if the turn has ended.
 			if(!this.Runtime.current(Ticket)) { return true; }
@@ -2028,6 +1773,7 @@ export default class CodexSidebarPlugin extends Plugin
 
 	async reconnect(): Promise<void>
 	{
+		if(this.needs_api_setup) { this.open_api_setup(); return; }
 		if(this.Busy || this.ChatPreparing || this.SessionDeleting)
 		{
 			new Notice("请先停止当前回复");
@@ -2071,7 +1817,7 @@ export default class CodexSidebarPlugin extends Plugin
 			const Fresh = this.State.ActiveId === Id && Notes?.Data.Enabled && Link?.SessionId === Id;
 			const Plan = delete_session_plan(this.State, Id, Stamp, Fresh ? Notes!.Path!.split("/").at(-1)!.replace(/\.(md|pdf)$/i, "") : undefined, Link?.SessionId);
 			for(const Intent of Plan.State.Outbox ?? []) { if(Intent.SessionId === Id && ["local", "received"].includes(Intent.Status)) { Intent.Status = "cancelled"; Intent.Error = "原会话已删除, 不恢复或提交"; } }
-			await this.persist_snapshot(Plan.State, false);
+			await this.persist_snapshot(Plan.State);
 			this.State = Plan.State;
 			if(this.Unloaded) { return; }
 			this.LiveThreads.delete(Id); this.LoadedThread = null; this.TurnId = null; this.Model = ""; this.Activity = "";
@@ -2079,11 +1825,6 @@ export default class CodexSidebarPlugin extends Plugin
 			try { Notes?.forget_session(Id, Fresh ? Plan.ReplacementId : undefined, Fresh ? Link?.Path : undefined); }
 			catch(ErrorValue) { Warning = "会话已删除, 笔记关联清理未完成: " + error_text(ErrorValue); }
 			for(const Leaf of this.app.workspace.getLeavesOfType(ViewType)) { if(Leaf.view instanceof CodexView) { Leaf.view.forget_session(Id); } }
-			if(this.Connection instanceof RemoteConnection)
-			{
-				try { await this.persist_snapshot(this.State, true); }
-				catch { Warning = "本机已删除会话, 远程同步尚未完成; 重连会保留本机删除标记, 不恢复旧会话"; }
-			}
 			new Notice(Warning || (Fresh ? "会话已删除, 当前笔记已切换到新的空会话" : "会话已删除"));
 		});
 		this.SessionDeletion = Work.finally(() => { this.SessionDeletion = null; this.refresh(); });
@@ -2142,7 +1883,7 @@ export default class CodexSidebarPlugin extends Plugin
 		{
 			// Only automatic navigation checkpoints are replaceable. Ordinary writes remain barriers.
 			const Target = this.state_target();
-			const Save = this.persist_snapshot(this.State, false, Target, "focus:" + Target.Scope);
+			const Save = this.persist_snapshot(this.State, Target, "focus:" + Target.Scope);
 			void Save.catch(E => {
 				if(!this.Unloaded && Scope === this.local_scope() && Choice === this.SessionChoice)
 				{
@@ -2150,7 +1891,7 @@ export default class CodexSidebarPlugin extends Plugin
 				}
 			});
 		}
-		else { await this.persist(!Automatic); }
+		else { await this.persist(); }
 		if(!Route) { this.refresh(); }
 	}
 
@@ -2344,7 +2085,7 @@ export default class CodexSidebarPlugin extends Plugin
 	{
 		if(!this.accept_captured_material(Snapshot,Scope,SessionId)) { return; }
 		this.State.Settings.AttachContext = true;
-		this.refresh(); await this.persist(false);
+		this.refresh(); await this.persist();
 		if(Signal.aborted) { return; }
 		await this.open_sidebar(false);
 		if(Signal.aborted || !this.accept_captured_material(Snapshot,Scope,SessionId)) { return; }
@@ -2361,11 +2102,6 @@ export default class CodexSidebarPlugin extends Plugin
 		this.Capture.Suspended = true;
 		try
 		{
-			if(this.Remote.Enabled)
-			{
-				await this.ensure_connection();
-				if(this.HostInfo?.pdfPageImages === 1) { await this.Connection!.request("bridge/pdf-images", { action: "clear" }); }
-			}
 			await this.PdfImages.clear();
 			this.Status = "PDF 页图缓存已清除, 聊天与学习记录保留; 原页图缺失的请求不能换图重发"; this.refresh();
 		}
@@ -2514,9 +2250,6 @@ export default class CodexSidebarPlugin extends Plugin
 		if(Message.method === "skills/changed") { this.MissingSkillOn=null; this.MathWritingSkill = null; this.SkillStatus = "math-writing 已变更, 下次请求重新检查"; this.refresh(); return; }
 		if(Message.id !== undefined && Message.method) { void this.handle_request(Message); return; }
 		const Params = Message.params;
-		if(Message.method === "bridge/recovering") { this.Runtime.stage("recovering"); this.Status = Params?.message ?? "正在核对状态与恢复事件监听"; this.refresh(); return; }
-		if(Message.method === "bridge/recovered") { this.restore_runtime(); this.refresh(); return; }
-		if(Message.method === "bridge/storage-error") { this.Status = "远程正文检查点暂未保存, 正在保留并重试; " + (Params?.message ?? "请检查远程存储"); this.refresh(); return; }
 		if(Message.method === "backend/result")
 		{
 			if(this.Connection instanceof BackendConnection)
@@ -2535,20 +2268,6 @@ export default class CodexSidebarPlugin extends Plugin
 		const EventId = Params.itemId ?? Params.item?.id;
 
 		if(EventId && ["item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/completed"].includes(Message.method ?? "") && this.MessagesById.get(Session, EventId)?.CompletionStatus) { return; }
-		if(Message.method === "bridge/message-updated")
-		{
-			if(message_deleted(this.State, Session.Id, Params.message?.Id)) { return; }
-			const Conflicts = this.State.Sync?.Conflicts ?? (this.State.MessageConflicts ??= []);
-			const ConflictCount = Conflicts.length, Previous = this.MessagesById.get(Session, Params.message?.Id), PreviousBytes = new TextEncoder().encode(Previous?.Text ?? "").byteLength;
-			let Changed = false;
-			try { Changed = message_checkpoint(Session, Params.message, Conflicts); } catch(E) { if(Visible) { this.Status = error_text(E); this.refresh(); } return; }
-			if(!Changed) { if(Conflicts.length !== ConflictCount) { this.persist_background(); if(Visible) { this.refresh(); } } return; }
-			this.history_changed(Session.Id, [Params.message.Id], !!Params.message.CompletionStatus);
-			if(Params.message.CompletionStatus) { this.persist_background(); }
-			else { this.stream_checkpoint(Session, Params.message.Id, Math.max(0, new TextEncoder().encode(Params.message.Text ?? "").byteLength - PreviousBytes)); }
-			if(Visible) { if(Params.message.CompletionStatus){this.refresh();}else{this.delta_refresh();} } return;
-		}
-		if(Message.method === "bridge/source-read") { if(Params.source) { this.add_read_source(Session, Params.turnId, Params.source); this.history_changed(Session.Id, Session.Messages.filter(M => M.TurnId === Params.turnId).map(M => M.Id), false); this.persist_background(); } if(Visible) { this.refresh(); } return; }
 		switch(Message.method)
 		{
 			case "turn/started":
@@ -2712,7 +2431,7 @@ export default class CodexSidebarPlugin extends Plugin
 		if(this.DeltaTimer!==null){clearTimeout(this.DeltaTimer);this.DeltaTimer=null;}
 		const FinalTarget=this.state_target();
 		// Obsidian does not await Plugin.onunload; only fulfilled readback is durable.
-		void this.BackendSaves.close().then(()=>this.Checkpoints.close()).then(()=>this.persist_snapshot(this.target_state(FinalTarget),false,FinalTarget)).catch(E=>console.warn("Codex Sidebar: unload storage unfinished",error_text(E)));
+		void this.BackendSaves.close().then(()=>this.Checkpoints.close()).then(()=>this.persist_snapshot(this.target_state(FinalTarget),FinalTarget)).catch(E=>console.warn("Codex Sidebar: unload storage unfinished",error_text(E)));
 		this.Runtime.close();
 		this.Unloaded = true;
 		this.cancel_pdf_box();

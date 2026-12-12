@@ -1,13 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { buildSync } from "esbuild";
 import { runInNewContext } from "node:vm";
 import { webcrypto, createHash } from "node:crypto";
-import { jpeg_info, pdf_hash, pdf_reference, reference_id, validate_pdf, validate_region } from "../src/pdf/types";
-import { BridgePdfImages } from "../src/pdf/bridge-cache";
+import { jpeg_info, pdf_reference, reference_id, validate_pdf, validate_region } from "../src/pdf/types";
 import { image_inputs, message_pdf_refs, history_pdf_refs } from "../src/pdf/inputs";
 import { branch_prefix, history_items } from "../src/history";
 import { build_prompt, type ContextSnapshot } from "../src/prompt";
@@ -33,30 +30,6 @@ test("PDF references validate original JPEG bounds and metadata without permitti
 	assert.throws(() => validate_pdf({ ...Snapshot.Pdf!, Pages: [{ ...Snapshot.Pdf!.Pages[0], Image: { ...Ref, Kind: "region" } }] }), /未知字段/);
 	assert.equal(source_path("course/original.PDF"), "course/original.PDF");
 	assert.throws(() => source_path("../private.pdf")); assert.throws(() => note_path("course/original.pdf"));
-});
-
-test("owned bridge page caches persist by device, deduplicate uploads, refuse late epochs and never replace missing originals", () =>
-{
-	const Directory = mkdtempSync(join(tmpdir(), "codex-pdf-cache-"));
-	try
-	{
-		const A = new BridgePdfImages(join(Directory, "a")), B = new BridgePdfImages(join(Directory, "b"));
-		const Epoch = A.request({ action: "has", ids: [Id] }).epoch;
-		assert.deepEqual(A.request({ action: "put", id: Id, data: Data, epoch: Epoch }), Ref);
-		assert.deepEqual(A.request({ action: "put", id: Id, data: Data, epoch: Epoch }), Ref);
-		assert.equal(new BridgePdfImages(join(Directory, "a")).resolve(pdf_reference(Id)), Data);
-		assert.throws(() => B.resolve(pdf_reference(Id)), /缺失/);
-		assert.throws(() => A.request({ action: "put", id: "b".repeat(64), data: Data, epoch: Epoch }), /哈希/);
-		assert.throws(() => A.request({ action: "clear", path: "../a" }), /未知/);
-		A.request({ action: "clear" });
-		assert.throws(() => A.request({ action: "put", id: Id, data: Data, epoch: Epoch }), /迟到/);
-		assert.throws(() => A.resolve(pdf_reference(Id)), /缺失/);
-		const Current = A.request({ action: "has", ids: [] }).epoch;
-		A.request({ action: "put", id: Id, data: Data, epoch: Current });
-		writeFileSync(join(Directory, "a", Id + ".jpeg-data"), Data.replace("base64,", "base64,A"));
-		assert.throws(() => A.get(Id));
-	}
-	finally { rmSync(Directory, { recursive: true, force: true }); }
 });
 
 test("PDF prompts and replay retain capture time, truncation, page identity and original image without storing base64 in chat", () =>
@@ -238,19 +211,4 @@ test("a full page plus a magnified formula region keeps one PDF page identity an
 	for(const Change of [{ X: -1 }, { Width: 0 }, { X: 0.9, Width: 0.5 }, { X: 0, Y: 0, Width: 1, Height: 1 }]) { assert.throws(() => validate_region({ ...Region, ...Change })); }
 	const Controller = new AbortController(); Controller.abort(); await assert.rejects(F.Reader.capture(F.File, [1], F.Owner, "当前位置", "", false, Controller.signal), /已取消/);
 	F.Reader.remember_page(F.File, 2); assert.equal(F.Reader.last_page(F.File), 2); assert.equal(F.Reader.last_page({ ...F.File, path: "other.pdf" }), null); F.File.stat.mtime++; assert.equal(F.Reader.last_page(F.File), null); F.Reader.close();
-});
-
-test("region cache metadata is validated and stays device-scoped without changing legacy image responses", () =>
-{
-	const Directory = mkdtempSync(join(tmpdir(), "codex-pdf-region-cache-"));
-	try
-	{
-		const Cache = new BridgePdfImages(join(Directory, "a")), Epoch = Cache.request({ action: "has", ids: [] }).epoch;
-		const Origin = { Kind: "region", Region: { X: 0.2, Y: 0.3, Width: 0.5, Height: 0.5, PageWidth: 612, PageHeight: 792, Scale: 4, Rotation: 0 } };
-		const Stored = Cache.request({ action: "put", id: Id, data: Data, epoch: Epoch, origin: Origin }); assert.equal(Stored.Kind, "region"); assert.deepEqual(Stored.Region, Origin.Region);
-		assert.ok(readFileSync(join(Directory, "a", Id + ".jpeg-data.origin.json"), "utf8").includes('"Kind":"region"'));
-		assert.throws(() => Cache.request({ action: "put", id: Id, data: Data, epoch: Epoch, origin: { Kind: "page", Region: Origin.Region } }));
-		Cache.request({ action: "clear" }); assert.throws(() => Cache.get(Id));
-	}
-	finally { rmSync(Directory, { recursive: true, force: true }); }
 });

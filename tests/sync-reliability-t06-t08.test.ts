@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StreamCheckpoints } from "../src/runtime/checkpoints";
 import { pending_conflicts, prepare_conflict_resolution } from "../src/sync/conflicts";
-import { SyncServerStore } from "../src/sync/server-store";
+import { SyncServerStore } from "./fixtures/legacy-sync/server-store";
 const wait = (N = 10) => new Promise(R => setTimeout(R, N));
 
 test("T06 asynchronous rejection retains latest work and retries without a new delta", async () =>

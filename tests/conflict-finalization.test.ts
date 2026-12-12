@@ -1,12 +1,13 @@
+import { require_conflict_finalization, SyncCapabilities } from "./fixtures/legacy-sync/protocol";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { apply_conflict_resolution, assert_resolution_fresh, effective_conflict_resolutions, merge_conflict_resolutions, pending_conflicts, prepare_conflict_resolution, preserve_durable_resolved_messages, require_conflict_finalization, resolution_set_signature, verify_conflict_resolutions } from "../src/sync/conflicts";
-import { canonical_json, SyncCapabilities, type SyncConflict } from "../src/sync/types";
-import { SyncServerStore } from "../src/sync/server-store";
-import { DeltaSyncClient } from "../src/sync/client";
+import { apply_conflict_resolution, assert_resolution_fresh, effective_conflict_resolutions, merge_conflict_resolutions, pending_conflicts, prepare_conflict_resolution, preserve_durable_resolved_messages, resolution_set_signature, verify_conflict_resolutions } from "../src/sync/conflicts";
+import { canonical_json, type SyncConflict } from "../src/sync/types";
+import { SyncServerStore } from "./fixtures/legacy-sync/server-store";
+import { DeltaSyncClient } from "./fixtures/legacy-sync/client";
 import { load_state_file, write_state_file } from "../src/runtime/state-store";
 
 const Conflict: SyncConflict = { Key: '["s","a"]', Reason: "Original competing arguments", Local: { Id: "a", Role: "assistant", Text: "Original local $x=1$" }, Remote: { Id: "a", Role: "assistant", Text: "Original remote $x=2$" } };

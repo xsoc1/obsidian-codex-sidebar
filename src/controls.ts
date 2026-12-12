@@ -94,7 +94,7 @@ export function run_options(Settings: RunSettings, Models: ModelInfo[], AllowUlt
 	const Speed = run_speed(Settings);
 	if(Speed === "ultrafast" && !AllowUltra)
 	{
-		throw new Error("当前 Windows 独立桥未确认支持 Ultrafast, 请升级桥后重连, 或明确选择其他速度; 未提交推理");
+		throw new Error("当前连接不支持 Ultrafast，请选择其他速度；未提交推理");
 	}
 	if(!speed_options(Model, AllowUltra).includes(Speed))
 	{

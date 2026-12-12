@@ -1,9 +1,7 @@
 import { test } from "node:test";
 import { answer_quote } from "../src/quote";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { webcrypto, randomUUID } from "node:crypto";
 import { createHash } from "node:crypto";
@@ -47,29 +45,28 @@ test("compiled mobile API sends one managed policy after custom text and snapsho
 	finally { P.onunload(); }
 });
 
-test("message tombstones survive stale snapshots, late stream frames and restart without deleting the same ID in another branch", async () =>
+test("message tombstones survive late stream frames and restart without deleting the same ID in another branch", async () =>
 {
-	const F = await mobile_fixture(bootstrap_http()), P = F.Instance; P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture";
+	const F = await desktop_fixture(codex_peer()), P = F.Instance;
 	let SessionId = "";
 	try
 	{
 		await P.ensure_connection(); SessionId = P.Session.Id; P.Session.ThreadId = "original-deleted-thread";
 		const Source = { Id: "kept-question", Role: "user", Text: "original question", Prompt: "original $x$", TurnId: "original-deleted-turn" }, Reply = { Id: "deleted-answer", Role: "assistant", Text: "old proof", TurnId: "original-deleted-turn" };
 		P.Session.Messages.push(Source, Reply); P.State.Sessions.push({ Id: "independent-branch", Title: "branch", ParentId: SessionId, ThreadId: null, Messages: [structuredClone(Reply)] });
-		const Stale = structuredClone(P.State); P.State.DeletedMessages = [{ SessionId, MessageId: Reply.Id }]; P.merge_restored(Stale);
+		P.State.DeletedMessages = [{ SessionId, MessageId: Reply.Id }]; P.Session.Messages.pop();
 		assert.deepEqual([...P.Session.Messages.map((M: any) => M.Id)], [Source.Id]);
 		P.handle_message({ method: "item/agentMessage/delta", params: { threadId: "original-deleted-thread", itemId: Reply.Id, turnId: Source.TurnId, delta: "late" } });
-		P.handle_message({ method: "bridge/message-updated", params: { threadId: "original-deleted-thread", sessionId: SessionId, message: { ...Reply, Text: "late full proof", SyncVersion: { Origin: "scope", Revision: 9, Digest: "late" } } } });
+		P.handle_message({method:"item/completed",params:{threadId:"original-deleted-thread",turnId:Source.TurnId,item:{id:Reply.Id,type:"agentMessage",text:"late"}}});
 		assert.equal(P.Session.Messages.some((M: any) => M.Id === Reply.Id), false); assert.equal(P.State.Sessions.find((S: any) => S.Id === "independent-branch").Messages[0].Text, "old proof");
-		await P.persist(false);
+		await P.persist();
 	}
 	finally { P.onunload(); }
-	const R = await mobile_fixture(bootstrap_http(), { Files: F.Files, Local: F.Local });
+	const R = await desktop_fixture(codex_peer(), { Files: F.Files, Local: F.Local });
 	try { assert.equal(R.Instance.State.Sessions.find((S: any) => S.Id === SessionId).Messages.some((M: any) => M.Id === "deleted-answer"), false); assert.equal(R.Instance.State.Sessions.find((S: any) => S.Id === "independent-branch").Messages.length, 1); }
 	finally { R.Instance.onunload(); }
 });
-import { RemoteBridge, token_hash } from "../src/bridge";
-import { content_digest } from "../src/sync/types";
+
 
 const Databases = new WeakMap<Map<string, string>, IDBFactory>();
 
@@ -230,28 +227,36 @@ async function mobile_fixture(Http?: (Params: any) => Promise<any>, Saved?: { Fi
 	return { Instance, activate_backend: Activate, Files, Required, Local, Tabs, Settings, Notices, Modals, MarkdownView: Component, Views, emit: (Name: string, ...Args: any[]) => WorkspaceEvents.get(Name)?.forEach(Handler => Handler(...Args)), browser_requests: () => BrowserRequests };
 }
 
-function bootstrap_http(Before?: (Params: any) => Promise<void>)
+// Exercise the same compiled chat, edit and recovery paths with a desktop stdio peer.
+// API tests below use the independent mobile fixture (no Node modules).
+async function desktop_fixture(Respond: (Request: any) => Promise<any>, Saved?: Parameters<typeof mobile_fixture>[1])
+{
+	return mobile_fixture(undefined, Saved, { spawn(_Cli, _Args, Options)
+	{
+		assert.equal(Options.windowsHide,true);
+		const stdout = new EventEmitter();
+		const stdin = Object.assign(new EventEmitter(), { end() {}, write(Text:string)
+		{
+			const Call = JSON.parse(Text);
+			if(Call.id !== undefined)
+			{
+				const emit = (Payload:unknown) => stdout.emit("data", Buffer.from(JSON.stringify(Payload)+"\n"));
+				void Respond({body:Text}).then(R => emit({id:Call.id,result:R.json}),E => emit({id:Call.id,error:{code:-1,message:String(E)}}));
+			}
+			return true;
+		} });
+		return Object.assign(new EventEmitter(), {stdout,stdin,stderr:new EventEmitter(),kill() {}});
+	} });
+}
+function codex_peer(Before?: (Params: any) => Promise<void>)
 {
 	let Threads = 0, Turns = 0;
 	return async (Params: any) =>
 	{
 		await Before?.(Params);
-		const Path = new URL(Params.url).pathname;
-		const Body = Params.body ? JSON.parse(Params.body) : null;
-		let Value: any = {};
-		if(Path === "/info")
-		{
-			Value = { server: "test", vault: "test", cwd: "/vault", cli: "mock", pdfPageImages: 1 };
-		}
-		else if(Path === "/state")
-		{
-			Value = { state: null, cursor: 0 };
-		}
-		else if(Path === "/events")
-		{
-			Value = { events: [], cursor: 0 };
-		}
-		else if(Body?.method === "account/read")
+		const Body=JSON.parse(Params.body);
+		let Value:any={};
+		if(Body.method==="account/read")
 		{
 			Value = { account: { type: "chatgpt" } };
 		}
@@ -354,31 +359,6 @@ test("Windows settings start hidden Codex, switch API auth for chat and completi
 	finally { P.onunload(); }
 });
 
-test("mobile settings use the paired bridge's API mode and never send an API login request", async () =>
-{
-	const Calls: string[] = [];
-	const Base = bootstrap_http();
-	const F = await mobile_fixture(async Params =>
-	{
-		const Method = Params.body ? JSON.parse(Params.body).method : "";
-		if(Method) { Calls.push(Method); }
-		return Method === "account/read" ? { status: 200, json: { account: { type: "apiKey" } } } : Base(Params);
-	});
-	try
-	{
-		F.Tabs[0].display();
-		assert.ok(!F.Settings.some(S => S.Name === "本机 Codex" || S.Name === "OpenAI API Key"));
-		F.Settings.find(S => S.Name === "远程服务地址").Controls[0].Change("https://bridge.example");
-		F.Settings.find(S => S.Name === "配对密钥").Controls[0].Change("fixture-pairing-token");
-		await F.Settings.find(S => S.Name === "连接电脑上的独立 Codex").Controls[0].Click();
-		assert.match(F.Settings.find(S => S.Name === "连接电脑上的独立 Codex").Desc, /已连接 \(API Key\)/);
-		assert.ok(Calls.includes("account/read") && Calls.includes("thread/start"));
-		assert.ok(!Calls.some(Method => Method.startsWith("account/login")));
-		assert.ok(F.Required.every(Name => !Name.startsWith("node:")));
-	}
-	finally { F.Instance.onunload(); }
-});
-
 test("mobile API mode saves a confirmed-write proposal locally, isolates providers, and restores without a saved key", async () =>
 {
 	const Key = "fixture-mobile-key-secret", Requests: any[] = [];
@@ -404,7 +384,7 @@ test("mobile API mode saves a confirmed-write proposal locally, isolates provide
 		return { status: 200, json: { choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ schemaVersion: 1, kind: "note-edit", status: "proposal", markdown: New, rationale: "仅纠正计算." }) } }] } };
 	};
 	F = await mobile_fixture(Http);
-	const P = F.Instance, Remote = P.Session.Id;
+	const P = F.Instance, SetupSession = P.Session.Id;
 	let Current = Before, Writes = 0;
 	P.Edits.Host.read_current = async () => Current;
 	P.Edits.Host.compare_write = async (_: string, Expected: string, Next: string) => { assert.equal(Current, Expected); Current = Next; Writes++; };
@@ -424,10 +404,10 @@ test("mobile API mode saves a confirmed-write proposal locally, isolates provide
 		assert.equal(F.Settings.find(S => S.Name === "API 模型 ID").Controls[0].Value, "deepseek-v4-pro");
 		const Button = F.Settings.flatMap(S => S.Controls).find(Control => Control.Text === "启用 API 直连");
 		await Button.Click();
-		assert.equal(Input.inputEl.value, ""); assert.equal(P.Remote.Enabled, false); assert.equal(P.State.Settings.Completion, false);
+		assert.equal(Input.inputEl.value, ""); assert.equal(P.Backend.Kind,"api"); assert.equal(P.State.Settings.Completion, false);
 		assert.equal(F.Settings.find(S => S.Name === "上游模型").Controls[0].Value, "deepseek-v4-pro");
 		assert.equal(F.Settings.find(S => S.Name === "API 模型 ID").Controls[0].Value, "deepseek-v4-pro");
-		Id = P.Session.Id; assert.notEqual(Id, Remote); assert.equal(Requests.length, 0);
+		Id = P.Session.Id; assert.notEqual(Id, SetupSession); assert.equal(Requests.length, 0);
 		assert.deepEqual(Array.from(P.Models[0].supportedReasoningEfforts, (X: any) => X.reasoningEffort), ["none", "high", "max"]);
 		await P.update_run_settings("deepseek-v4-pro", "max", false);
 		assert.equal(await P.send_chat("修正这段", Source, null, { Mode: "edit", Scope: "captured" }), true);
@@ -437,7 +417,7 @@ test("mobile API mode saves a confirmed-write proposal locally, isolates provide
 		assert.equal(Writes, 1); assert.equal(Current, Before.replace(Old, New));
 		await P.start_backend({ Kind: "api", Provider: "google", Model: "fixture" }, "another-fixture-key");
 		assert.notEqual(P.Session.Id, Id); assert.equal(P.Session.Messages.length, 0); assert.equal(Requests.length, 1);
-		await P.set_remote_mode(true); assert.equal(P.Session.Id, Remote);
+
 		await P.start_backend({ Kind: "api", Provider: "deepseek", Model: "deepseek-v4-pro" }, Key);
 		assert.equal(P.Session.Id, Id); assert.equal(P.Session.Messages.length, 2);
 		assert.equal(P.State.Settings.Effort, "max");
@@ -611,8 +591,8 @@ test("an API transport failure retains an unknown result and allows switching wi
 		for(let I = 0; I < 200 && (P.Busy || P.State.Sync.Operations[0]?.Status !== "submission-unknown"); I++) { await new Promise(Resolve => setTimeout(Resolve, 5)); }
 		assert.equal(P.State.Sync.Operations[0].Status, "submission-unknown"); assert.equal(P.Busy, false);
 		assert.match(P.Status, /待核对/); assert.equal(P.Session.Messages.length, 1); assert.equal(Requests, 1);
-		await P.set_remote_mode(true);
-		assert.equal(P.Remote.Enabled, true); assert.equal(Requests, 1);
+		await P.start_backend({Kind:"api", Provider:"google", Model:"fixture"}, "other-fixture-key", []);
+		assert.equal(P.Backend.Provider,"google"); assert.equal(Requests,1);
 		const Saved = [...F.Files.entries()].find(([Path]) => /backend-.*-state-v2\.json$/.test(Path))?.[1];
 		assert.equal(JSON.parse(Saved!).Sync.Operations[0].Status, "submission-unknown");
 	}
@@ -758,10 +738,10 @@ test("warm note switches expose the right source before disk I/O, queued revisit
 			await Done; assert.equal(P.default_position().Path, Name + ".md");
 		}
 		assert.equal(P.Writes.Stats.coalesced - Before, 2);
-		assert.equal(JSON.parse(F.Files.get(P.RemoteStatePath)!).ActiveId, B);
+		assert.equal(JSON.parse(F.Files.get(P.state_path())!).ActiveId, B);
 		P.Session.Messages.push({ Id:"later", Role:"assistant", Text:"not part of the earlier checkpoint" });
 		Gate.resolve(); await Block; await P.SaveQueue;
-		const Durable = JSON.parse(F.Files.get(P.RemoteStatePath)!);
+		const Durable = JSON.parse(F.Files.get(P.state_path())!);
 		assert.equal(Durable.ActiveId, A); assert.equal(Durable.Sessions.find((s:any)=>s.Id===A).Messages[0].Text, "A 的原回答");
 		assert.equal(Durable.Sessions.find((s:any)=>s.Id===A).Messages.length,1);
 		const NewGate=deferred(), Hold=P.Writes.enqueue(()=>NewGate.Promise);
@@ -771,7 +751,7 @@ test("warm note switches expose the right source before disk I/O, queued revisit
 			assert.equal(P.NoteSessions.Switching,true);
 		} finally { NewGate.resolve(); }
 		await Hold; await Cold;
-		assert.equal(JSON.parse(F.Files.get(P.RemoteStatePath)!).ActiveId,P.Session.Id);
+		assert.equal(JSON.parse(F.Files.get(P.state_path())!).ActiveId,P.Session.Id);
 		assert.equal(F.browser_requests(),0);
 	}
 	finally { Gate.resolve(); P.onunload(); }
@@ -793,37 +773,12 @@ for(const Fails of [false, true]) test("obsolete history load cannot select or b
 	finally { Release.resolve(); P.onunload(); }
 });
 
-test("bridge restore retains locally linked note sessions and the intended active conversation and client edit scope without mixing local mappings into remote state", async () =>
+test("a normal local Codex question sends only the click-time location; replay ignores refocus and keeps the two-input skill contract", async () =>
 {
-	for(const ServerScope of [undefined, "ai"])
-	{
-	const Ordinary = bootstrap_http(), F = await mobile_fixture(async Params =>
-	{
-		if(new URL(Params.url).pathname === "/state" && Params.method === "GET") { return { status: 200, json: { state: { Settings: { Model: "test-model", Effort: "low", EditScope: ServerScope }, Sessions: [{ Id: "server-existing", Title: "Server", ThreadId: null, Messages: [] }], ActiveId: "server-existing" }, cursor: 0 } }; }
-		return Ordinary(Params);
-	});
-	const P = F.Instance;
-	try
-	{
-		source_view(F, "A.md", "# A"); F.emit("file-open"); await P.NoteSessions.flush(); const A = P.State.ActiveId;
-		P.Session.Messages.push({ Id: "local-only", Role: "user", Text: "unsynced note history" });
-		P.State.Settings.EditScope = "captured";
-		P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture"; P.Remote.Transport = "native";
-		await P.ensure_connection(); assert.equal(P.State.ActiveId, A); assert.equal(P.Session.Messages[0].Id, "local-only");
-		assert.ok(P.State.Sessions.some((Value: any) => Value.Id === "server-existing")); assert.equal(P.NoteSessions.Data.Links[0].SessionId, A);
-		assert.equal(JSON.stringify(P.State).includes('"Links"'), false);
-		assert.equal(P.State.Settings.EditScope, "captured");
-	}
-	finally { P.onunload(); }
-	}
-});
-
-test("a normal mobile question sends only the click-time location; replay ignores refocus and keeps the two-input skill contract", async () =>
-{
-	const Calls: any[] = [], Http = bootstrap_http();
-	const F = await mobile_fixture(async Params => { if(Params.body) { Calls.push(JSON.parse(Params.body)); } return Http(Params); });
+	const Calls: any[] = [], Http = codex_peer();
+	const F = await desktop_fixture(async Params => { if(Params.body) { Calls.push(JSON.parse(Params.body)); } return Http(Params); });
 	const P = F.Instance, V = F.Views.get("codex-sidebar-view")!({});
-	P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture";
+
 	try
 	{
 		const View = source_view(F, "Example.md", "# marker-heading\n\nmarker-body");
@@ -856,10 +811,10 @@ test("a PDF question uses only a physical page even when the cached file is an i
 {
 	for(const Enabled of [true, false])
 	{
-		const Requests: any[] = [], Http = bootstrap_http();
-		const F = await mobile_fixture(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } return Http(Params); });
+		const Requests: any[] = [], Http = codex_peer();
+		const F = await desktop_fixture(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } return Http(Params); });
 		const P = F.Instance, V = F.Views.get("codex-sidebar-view")!({});
-		P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture";
+
 		try
 		{
 			const Root = { isConnected:true, ownerDocument:{}, querySelectorAll:()=>[], querySelector:(S:string) => S.includes(".pdf-page-input") ? { value:"17" } : S.includes("input[type=number]") ? { value:"98" } : null, getBoundingClientRect:()=>({}) };
@@ -883,8 +838,8 @@ test("question actions never infer a preview from request text, including the fo
 	for(const Text of ["写一个简短的17题证明上去, 只需包含思路", "请修正这段证明", "解答"])
 	for(const Mode of [undefined, "question"])
 	{
-		const { Instance } = await mobile_fixture(bootstrap_http());
-		Instance.Remote.Url = "https://example.test"; Instance.Remote.Token = "fixture";
+		const { Instance } = await desktop_fixture(codex_peer());
+
 		try
 		{
 			assert.equal(await Instance.send_chat(Text, null, null, Mode ? { Mode } : {}), true);
@@ -896,10 +851,10 @@ test("question actions never infer a preview from request text, including the fo
 });
 
 for(const Mode of ["edit","question"]) test("a completed turn racing its submit receipt consumes the sent composer draft: "+Mode, async()=>{
-	const Requests:any[]=[], http=bootstrap_http(), F=await mobile_fixture(async params=>{
+	const Requests:any[]=[], http=codex_peer(), F=await desktop_fixture(async params=>{
 		if(params.body) Requests.push(JSON.parse(params.body));return http(params);
 	}), P=F.Instance, V=F.Views.get("codex-sidebar-view")!({});
-	P.Remote.Url="https://example.test";P.Remote.Token="fixture";V.refresh_quote=()=>{};
+	V.refresh_quote=()=>{};
 	const text="在原句末尾加句号", before="定义核";
 	V.Input={value:text};let label="";V.ComposePanel={Summary:{setText:(s:string)=>label=s}};V.refresh_compose_summary();assert.equal(label,"提问与发送 · 有草稿");
 	P.Edits.Host.read_current=async()=>before;P.Edits.Host.protected_source=()=>false;
@@ -978,11 +933,11 @@ test("accepting and cancelling an answer quote immediately refreshes the explici
 	finally { P.onunload(); }
 });
 
-test("ordinary mobile chat edits use the two-input skilled turn and the local confirmation writer; replay never changes to current focus", async () =>
+test("ordinary desktop Codex edits use the two-input skilled turn and the local confirmation writer; replay never changes to current focus", async () =>
 {
 	const Requests: any[] = [];
-	const { Instance, Local, Required } = await mobile_fixture(bootstrap_http(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } }));
-	Instance.Remote.Url = "https://example.test"; Instance.Remote.Token = "fixture"; Instance.Remote.Transport = "native";
+	const { Instance, Local, Required } = await desktop_fixture(codex_peer(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } }));
+
 	const Old = "证明: $1+1=3$.", New = "证明: $1+1=2$.", Before = "private-outside-snapshot\n\n" + Old + "\n\nkeep-tail";
 	let Current = Before, Writes = 0;
 	Instance.Edits.Host.read_current = async () => Current;
@@ -1015,16 +970,16 @@ test("ordinary mobile chat edits use the two-input skilled turn and the local co
 		const Persisted = await open_edit_store({ getItem: Key => Local.get(Key) ?? null, setItem: () => {} }, "test", Databases.get(Local));
 		assert.equal(Persisted.Data.Records.length, Instance.Edits.Store.Data.Records.length); await Persisted.close();
 		assert.ok(!Local.has("codex-sidebar-edits:v2:test")); assert.ok(!JSON.stringify(Instance.State).includes("private-outside-snapshot"));
-		assert.ok(Required.every(Name => ["obsidian", "@codemirror/state", "@codemirror/view"].includes(Name)));
+		assert.ok(Required.includes("node:child_process"));
 	}
 	finally { Instance.onunload(); }
 });
 
-test("integrated follow-ups use saved math snapshots on mobile send and resend without editing notes or original answers", async () =>
+test("integrated follow-ups use saved math snapshots on Codex send and resend without editing notes or original answers", async () =>
 {
 	const Requests: any[] = [];
-	const { Instance: P } = await mobile_fixture(bootstrap_http(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } }));
-	P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture"; P.Remote.Transport = "native";
+	const { Instance: P } = await desktop_fixture(codex_peer(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } }));
+
 	const Source = "起点: $x^2$.\n\n$$\\int_0^1 x^2\\,dx=\\frac13$$\n\n结论: 积分为正.";
 	const Original = { Id: "answer", Role: "assistant", Text: Source, CompletionStatus: "completed" };
 	P.Session.Messages.push(Original);
@@ -1056,8 +1011,8 @@ test("integrated follow-ups use saved math snapshots on mobile send and resend w
 test("question-only chat and answer quotes do not acquire edit tasks; missing skills prevent submission", async () =>
 {
 	const Requests: any[] = [];
-	const { Instance } = await mobile_fixture(bootstrap_http(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } }));
-	Instance.Remote.Url = "https://example.test"; Instance.Remote.Token = "fixture";
+	const { Instance } = await desktop_fixture(codex_peer(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } }));
+
 	try
 	{
 		assert.equal(await Instance.send_chat("修改建议是什么", null, null, { Mode: "question" }), true);
@@ -1070,9 +1025,9 @@ test("question-only chat and answer quotes do not acquire edit tasks; missing sk
 		assert.equal(Instance.Edits.Store.Data.Records.length, 0);
 	}
 	finally { Instance.onunload(); }
-	const Ordinary = bootstrap_http();
-	const F = await mobile_fixture(async Params => JSON.parse(Params.body ?? "null")?.method === "skills/list" ? { status: 200, json: { data: [] } } : Ordinary(Params));
-	F.Instance.Remote.Url = "https://example.test"; F.Instance.Remote.Token = "fixture";
+	const Ordinary = codex_peer();
+	const F = await desktop_fixture(async Params => JSON.parse(Params.body ?? "null")?.method === "skills/list" ? { status: 200, json: { data: [] } } : Ordinary(Params));
+
 	F.Instance.Edits.Host.read_current = async () => "原文";
 	const Source: any = { Path: "scratch.md", Mode: "阅读", Kind: "当前位置", Text: "原文", SelectedText: "", Mapping: "源块", Heading: "", LineStart: 0, LineEnd: 0, Truncated: false, CapturedAt: "t", Version: await version_of("原文") };
 	try
@@ -1089,8 +1044,8 @@ test("question-only chat and answer quotes do not acquire edit tasks; missing sk
 test("ordinary edits respect host read-only metadata before model submission", async () =>
 {
 	const Requests: any[] = [];
-	const { Instance } = await mobile_fixture(bootstrap_http(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } }));
-	Instance.Remote.Url = "https://example.test"; Instance.Remote.Token = "fixture";
+	const { Instance } = await desktop_fixture(codex_peer(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } }));
+
 	Instance.Edits.Host.read_current = async () => "教师原题";
 	Instance.app.vault.getFileByPath = () => ({ path: "scratch.md" });
 	Instance.app.metadataCache = { getFileCache: () => ({ frontmatter: { "codex-readonly": true } }) };
@@ -1108,8 +1063,8 @@ test("ordinary edits respect host read-only metadata before model submission", a
 test("explicitly requesting a short proof preview produces a real preview before any client write", async () =>
 {
 	const Requests: any[] = [], Before = "# 原创微型第17题\n\n验证 $1+1=2$.\n\n#### 答案\n\n", Original = "#### 答案\n\n";
-	const { Instance } = await mobile_fixture(bootstrap_http(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } }));
-	Instance.Remote.Url = "https://example.test"; Instance.Remote.Token = "fixture";
+	const { Instance } = await desktop_fixture(codex_peer(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } }));
+
 	let Current = Before, Writes = 0;
 	Instance.Edits.Host.read_current = async () => Current;
 	Instance.Edits.Host.compare_write = async (_: string, Expected: string, Next: string) => { assert.equal(Current, Expected); Current = Next; Writes++; };
@@ -1144,8 +1099,8 @@ test("explicitly requesting a short proof preview produces a real preview before
 test("the preview action adopts a previous proposal through an AI edit task even after an old read-only answer, keeping the host window and transport", async () =>
 {
 	const Requests: any[] = [], Before = "介绍段落\n\n计算 $1+1=3$.\n\n保留后文", Original = "$1+1=3$";
-	const { Instance } = await mobile_fixture(bootstrap_http(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } }));
-	Instance.Remote.Url = "https://example.test"; Instance.Remote.Token = "fixture";
+	const { Instance } = await desktop_fixture(codex_peer(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } }));
+
 	let Current = Before, Writes = 0;
 	Instance.Edits.Host.read_current = async () => Current;
 	Instance.Edits.Host.compare_write = async (_: string, Expected: string, Next: string) => { assert.equal(Current, Expected); Current = Next; Writes++; };
@@ -1180,61 +1135,14 @@ test("clearing note context refuses an already running source capture instead of
 	F.Instance.onunload();
 });
 
-test("mobile native transport selection is device-local and reaches the same remote bootstrap without browser fetch", async () =>
-{
-	const Fixture = await mobile_fixture(bootstrap_http());
-	const { Instance, Local, Required } = Fixture;
-	Instance.Remote.Url = "https://example.test"; Instance.Remote.Token = "fixture"; Instance.Remote.Transport = "native";
-	Instance.save_remote_config();
-	await Instance.ensure_connection();
-	assert.equal(Instance.Models.length, 1);
-	assert.equal(Fixture.browser_requests(), 0);
-	assert.equal(JSON.parse(Local.get("codex-sidebar-remote:test")!).Transport, "native");
-	assert.equal("Transport" in Instance.State.Settings, false);
-	assert.ok(!Required.some(Value => Value.startsWith("node:") || Value === "electron"));
-	Instance.onunload();
-});
-
-test("compiled client only sends Ultrafast through a bridge that explicitly supports it", async () =>
-{
-	for(const NewBridge of [false, true])
-	{
-		const Requests: any[] = [], Http = bootstrap_http();
-		const { Instance: P } = await mobile_fixture(async Params =>
-		{
-			const R = await Http(Params), Body = Params.body ? JSON.parse(Params.body) : null;
-			if(new URL(Params.url).pathname === "/info" && NewBridge) { (R.json as any).capabilities = { codexSpeedTiers: 1 }; }
-			if(Body?.method === "model/list") { R.json.data[0].serviceTiers = [{ id: "priority", name: "Fast" }, { id: "ultrafast", name: "Ultrafast" }]; }
-			if(Body?.method) { Requests.push(Body); }
-			return R;
-		});
-		try
-		{
-			Object.assign(P.Remote, { Url: "https://example.test", Token: "fixture", Transport: "native" });
-			await P.ensure_connection(); assert.equal(P.supports_ultrafast(), NewBridge);
-			await P.update_run_settings("test-model", "low", "fast");
-			assert.equal(P.State.Settings.Fast, true);
-			if(NewBridge) { await P.update_run_settings("test-model", "low", "ultrafast"); assert.equal(P.State.Settings.Fast, false); }
-			else { Object.assign(P.State.Settings, { Fast: false, Speed: "ultrafast" }); } // previously paired to a new bridge
-			assert.equal(P.State.Settings.Speed, "ultrafast");
-			assert.equal(await P.send_message("Original speed question", null), NewBridge);
-			const Sends = Requests.filter(R => ["thread/start", "turn/start"].includes(R.method));
-			assert.deepEqual(Sends.map(R => [R.method, R.params.serviceTier]), NewBridge ? [["thread/start", "ultrafast"], ["turn/start", "ultrafast"]] : []);
-			if(!NewBridge) { assert.match(P.Status, /独立桥未确认支持 Ultrafast/); }
-			else { assert.equal(P.State.Sync.Operations.at(-1).Input.Run.Speed, "ultrafast"); }
-		}
-		finally { P.onunload(); }
-	}
-});
-
 test("built mobile entry loads and initializes without Node, Electron or desktop adapter calls", async () =>
 {
 	const { Instance, Files, Required } = await mobile_fixture();
-	assert.equal(Instance.Remote.Enabled, true);
+	assert.equal(Instance.needs_api_setup, true);
 	assert.equal(Instance.State.Sessions.length, 1);
 	assert.ok(Required.every(Name => ["obsidian", "@codemirror/state", "@codemirror/view"].includes(Name)));
 	await Instance.persist();
-	const Canonical = Instance.RemoteStatePath;
+	const Canonical = Instance.state_path();
 	assert.deepEqual([...Files.keys()].sort(), [Canonical, Canonical + ".save.stage.json", Canonical + ".save.journal.json", Canonical + ".last-committed.json"].sort());
 	const Data = JSON.parse(Files.get(Canonical)!); assert.equal(Data.SchemaVersion, 2); assert.equal(JSON.stringify(Data.Sessions), JSON.stringify(Instance.State.Sessions));
 	assert.equal(JSON.parse(Files.get(Canonical + ".save.journal.json")!).Status, "committed");
@@ -1322,7 +1230,7 @@ test("loading legacy state normalizes an absent or unsupported edit range withou
 		assert.equal(F.Instance.State.Settings.Completion,false);
 		F.Instance.Session.Messages.push({ Id: "saved", Role: "assistant", Text: "原文 $x=1$." });
 		await F.Instance.persist(); F.Instance.onunload();
-		const Path = `${F.Instance.manifest.dir}/remote-${F.Instance.Remote.CacheId}-state.json`, Data = JSON.parse(F.Files.get(F.Instance.RemoteStatePath)!); delete Data.SchemaVersion; Data.Settings.EditScope = Scope; Data.Settings.Completion = Completion;
+		const Path = F.Instance.legacy_state_path(), Data = JSON.parse(F.Files.get(F.Instance.state_path())!); delete Data.SchemaVersion; Data.Settings.EditScope = Scope; Data.Settings.Completion = Completion;
 		const History = JSON.stringify(Data.Sessions), LegacyRaw = JSON.stringify(Data), LegacyFiles = new Map([[Path, LegacyRaw]]);
 		const Restart = await mobile_fixture(undefined, { Files: LegacyFiles, Local: F.Local });
 		try
@@ -1332,31 +1240,18 @@ test("loading legacy state normalizes an absent or unsupported edit range withou
 			assert.equal(JSON.stringify(Restart.Instance.State.Sessions), History);
 			assert.equal(LegacyFiles.get(Path), LegacyRaw, "migration keeps the original legacy file unchanged");
 			assert.ok([...LegacyFiles].some(([Key, Value]) => Key.startsWith(Path + ".pre-v2-") && Value === LegacyRaw));
-			assert.equal(JSON.parse(LegacyFiles.get(Restart.Instance.RemoteStatePath + ".migration.json")!).Status, "committed");
-			await Restart.Instance.persist(false); assert.equal(JSON.parse(LegacyFiles.get(Restart.Instance.RemoteStatePath)!).Settings.EditScope, "ai");
+			assert.equal(JSON.parse(LegacyFiles.get(Restart.Instance.state_path() + ".migration.json")!).Status, "committed");
+			await Restart.Instance.persist(); assert.equal(JSON.parse(LegacyFiles.get(Restart.Instance.state_path())!).Settings.EditScope, "ai");
 		}
 		finally { Restart.Instance.onunload(); }
 	}
 });
 
-test("mobile PDF turns upload only owned page images, preserve source on resend and reconnect, and keep raw images outside state", async () =>
+test("local PDF turns submit only owned page images, preserve source on resend and reconnect, and keep raw images outside state", async () =>
 {
 	const Data = "data:image/jpeg;base64," + readFileSync("examples/pdf/scanned-page.jpg").toString("base64");
-	const Id = createHash("sha256").update(Data).digest("hex"), Requests: any[] = [], Cached = new Set<string>();
-	const Ordinary = bootstrap_http();
-	const { Instance } = await mobile_fixture(async Params =>
-	{
-		const Body = Params.body ? JSON.parse(Params.body) : null;
-		if(Body) { Requests.push(Body); }
-		if(Body?.method === "bridge/pdf-images")
-		{
-			if(Body.params.action === "put") { Cached.add(Body.params.id); }
-			return { status: 200, json: Body.params.action === "has" ? { present: [...Cached], epoch: "fixture-epoch" } : {} };
-		}
-		if(Body?.method === "bridge/resume") { return { status: 200, json: null }; }
-		return Ordinary(Params);
-	});
-	Instance.Remote.Url = "https://example.test"; Instance.Remote.Token = "fixture"; Instance.Remote.Transport = "native";
+	const Id=createHash("sha256").update(Data).digest("hex"), Requests:any[]=[];
+	const {Instance}=await desktop_fixture(codex_peer(async P=>{Requests.push(JSON.parse(P.body));}));
 	Instance.PdfImages = { get: async () => Data, clear: async () => {} };
 	const Source: any = { Path: "original.pdf", Mode: "阅读", Kind: "当前位置", Text: "无文字层", SelectedText: "", Mapping: "PDF页图", Heading: "第 1 页", LineStart: null, LineEnd: null, Truncated: false, CapturedAt: "original-time", Version: "a".repeat(64), Pdf: { schemaVersion: 1, ReadOnly: true, PageCount: 3, Pages: [{ Number: 1, TextLayer: false, Image: { Id, ...jpeg_info(Data) } }] } };
 	try
@@ -1364,8 +1259,7 @@ test("mobile PDF turns upload only owned page images, preserve source on resend 
 		assert.equal(await Instance.send_message("解释扫描页", Source), true);
 		const Turn = Requests.find(Value => Value.method === "turn/start");
 		assert.equal(Turn.params.input.length, 3); assert.equal(Turn.params.input[1].name, "math-writing");
-		assert.deepEqual(Turn.params.input[2], { type: "image", url: "obsidian-pdf:" + Id });
-		assert.equal(Requests.filter(Value => Value.method === "bridge/pdf-images" && Value.params.action === "put").length, 1);
+		assert.deepEqual(Turn.params.input[2], {type:"image",url:Data});
 		Instance.handle_message({ method: "turn/completed", params: { threadId: "fixture-thread", turn: { id: "fixture-turn", status: "completed" } } });
 		const Old = Instance.Session.Messages.find((Value: any) => Value.Role === "user");
 		Instance.Capture.Snapshot = { ...Source, Path: "different.pdf", CapturedAt: "later-time" };
@@ -1377,155 +1271,41 @@ test("mobile PDF turns upload only owned page images, preserve source on resend 
 		const Replay = Requests.filter(Value => Value.method === "thread/inject_items").find(Value => Value.params.items.some((Item: any) => Item.content.some((Part: any) => Part.type === "input_image")));
 		assert.ok(Replay); assert.ok(JSON.stringify(Replay).includes("original-time"));
 		assert.equal(JSON.stringify(Instance.State).includes("base64"), false);
-		assert.equal(Requests.filter(Value => Value.state).some(Value => JSON.stringify(Value).includes("base64")), false);
+		assert.ok(!Requests.some(R=>R.method?.startsWith("bridge/")));
 		await Instance.persist();
 	}
 	finally { Instance.onunload(); }
 });
 
-test("PDF sends fail before turn submission when bridge capability, original page cache or image modality is absent", async () =>
+test("PDF sends fail before turn submission when original page cache or image modality is absent", async () =>
 {
 	const Data = "data:image/jpeg;base64," + readFileSync("examples/pdf/scanned-page.jpg").toString("base64");
 	const Id = createHash("sha256").update(Data).digest("hex");
-	for(const Case of ["bridge", "cache", "model"])
+	for(const Case of ["cache", "model"])
 	{
-		const Requests: any[] = [], Ordinary = bootstrap_http();
-		const { Instance } = await mobile_fixture(async Params =>
+		const Requests: any[] = [], Ordinary = codex_peer();
+		const { Instance } = await desktop_fixture(async Params =>
 		{
 			const Body = Params.body ? JSON.parse(Params.body) : null;
 			if(Body) { Requests.push(Body); }
 			const Response = await Ordinary(Params);
-			if(new URL(Params.url).pathname === "/info" && Case === "bridge") { delete Response.json.pdfPageImages; }
-			if(Body?.method === "bridge/pdf-images") { Response.json = { present: [], epoch: "fixture" }; }
+
 			if(Body?.method === "model/list" && Case === "model") { Response.json.data[0].inputModalities = ["text"]; }
 			return Response;
 		});
-		Instance.Remote.Url = "https://example.test"; Instance.Remote.Token = "fixture";
+
 		Instance.PdfImages = { get: async () => { throw new Error("原图缺失"); } };
 		const Source: any = { Path: "original.pdf", Mode: "阅读", Kind: "当前位置", Text: "无文字层", SelectedText: "", Mapping: "PDF页图", Heading: "页 1", LineStart: null, LineEnd: null, Truncated: false, CapturedAt: "original-time", Pdf: { schemaVersion: 1, ReadOnly: true, PageCount: 1, Pages: [{ Number: 1, TextLayer: false, Image: { Id, ...jpeg_info(Data) } }] } };
 		try
 		{
 			assert.equal(await Instance.send_message("解释", Source), false);
 			assert.equal(Requests.some(Value => Value.method === "turn/start"), false);
-			assert.match(Instance.Status, Case === "bridge" ? /更新桥/ : Case === "cache" ? /原图缺失/ : /不支持图像/);
+			assert.match(Instance.Status, Case === "cache" ? /原图缺失/ : /不支持图像/);
 			const User = Instance.Session.Messages.find((Value: any) => Value.Role === "user"); assert.ok(User, "a preparation failure preserves the original question before network work");
 			assert.equal(User.Context.Path, "original.pdf"); assert.equal(User.Context.CapturedAt, "original-time");
 			const Op = Instance.operation_state(User.OperationId); assert.equal(Op.Status, "local"); assert.notEqual(Op.Attempted, true);
 		}
 		finally { Instance.onunload(); }
-	}
-});
-
-test("mobile bootstrap displays received models while the following state save is pending", async () =>
-{
-	let Release: () => void = () => {};
-	let Reached: () => void = () => {};
-	const Pending = new Promise<void>(Resolve => { Release = Resolve; });
-	const Saving = new Promise<void>(Resolve => { Reached = Resolve; });
-	const { Instance } = await mobile_fixture(bootstrap_http());
-	const Write = Instance.app.vault.adapter.write;
-	Instance.app.vault.adapter.write = async (Path: string, Text: string) =>
-	{
-		if(Path === Instance.RemoteStatePath && JSON.parse(Text).Settings?.Model === "test-model")
-		{
-			Reached(); await Pending;
-		}
-		await Write(Path, Text);
-	};
-	Instance.Remote.Url = "https://example.test"; Instance.Remote.Token = "fixture";
-	let RenderedModels = 0;
-	Instance.refresh = () => { RenderedModels = Instance.Models.length; };
-	const Work = Instance.ensure_connection();
-	try
-	{
-		await Saving;
-		assert.equal(Instance.Models.length, 1);
-		assert.equal(RenderedModels, 1);
-	}
-	finally
-	{
-		Release(); await Work; Instance.Connection?.close();
-	}
-});
-
-test("changing remote connection does not wait for an unresponsive old state sync", async () =>
-{
-	let Block = false;
-	let Release: () => void = () => {};
-	let Reached: () => void = () => {};
-	const Pending = new Promise<void>(Resolve => { Release = Resolve; });
-	const Saving = new Promise<void>(Resolve => { Reached = Resolve; });
-	const { Instance, Files } = await mobile_fixture(bootstrap_http(async Params =>
-	{
-		if(Block && new URL(Params.url).pathname === "/state" && Params.method === "POST")
-		{
-			Reached(); await Pending;
-		}
-	}));
-	Instance.Remote.Url = "https://old.test"; Instance.Remote.Token = "fixture";
-	await Instance.ensure_connection();
-	Instance.ensure_thread = async () => {};
-	const OldPath = Instance.RemoteStatePath, OldData = Files.get(OldPath);
-	Block = true;
-	const Syncing = Instance.persist(); await Saving;
-	let Reconfigured = false;
-	const Configuring = Instance.configure_remote("https://new.test", "fixture").then(() => { Reconfigured = true; });
-	try
-	{
-		await Promise.race([Configuring, new Promise<never>((_, Reject) => setTimeout(() => Reject(Error("new connection waited for old blocked network sync")), 250))]);
-		assert.equal(Reconfigured, true);
-		assert.equal(Instance.Remote.Url, "https://new.test");
-		assert.ok(Files.has(OldPath));
-		assert.notEqual(Instance.RemoteStatePath, OldPath); assert.ok(Files.has(Instance.RemoteStatePath));
-		assert.equal(Files.get(OldPath), OldData, "late old synchronization does not overwrite either scope");
-	}
-	finally
-	{
-		Release(); await Syncing; await Configuring; Instance.Connection?.close();
-	}
-});
-
-test("mobile network errors identify the failed operation without including credentials or body", async () =>
-{
-	const { Instance } = await mobile_fixture(async () => { throw new Error("请求超时"); });
-	Instance.Remote.Url = "https://example.test"; Instance.Remote.Token = "private-fixture-token";
-	await assert.rejects(Instance.remote_http("/rpc", "POST", { method: "model/list", params: { private: "private-fixture-body" } }), ErrorValue =>
-	{
-		const Message = (ErrorValue as Error).message;
-		assert.match(Message, /远程 POST model\/list: 请求超时/);
-		assert.ok(!Message.includes(Instance.Remote.Token));
-		assert.ok(!Message.includes("private-fixture-body"));
-		return true;
-	});
-});
-
-test("a pending session state upload reports its preparation stage before any turn is submitted", async () =>
-{
-	let Release: () => void = () => {};
-	let Reached: () => void = () => {};
-	const Pending = new Promise<void>(Resolve => { Release = Resolve; });
-	const Saving = new Promise<void>(Resolve => { Reached = Resolve; });
-	const Operations: string[] = [];
-	const { Instance } = await mobile_fixture(bootstrap_http(async Params =>
-	{
-		if(Params.body?.includes('"method"')) Operations.push(JSON.parse(Params.body).method);
-		if(new URL(Params.url).pathname === "/state" && Params.method === "POST")
-		{
-			Reached(); await Pending;
-		}
-	}));
-	Instance.Remote.Url = "https://example.test"; Instance.Remote.Token = "fixture";
-	await Instance.ensure_connection();
-	const Sending = Instance.send_message("fixture question", null);
-	try
-	{
-		await Saving;
-		assert.equal(Instance.Activity, "保存会话");
-		assert.ok(!Operations.includes("turn/start"));
-	}
-	finally
-	{
-		Release(); await Sending; Instance.Connection?.close();
 	}
 });
 
@@ -1537,7 +1317,7 @@ test("session deletion persists only the reviewed chat removal, keeps edit recor
 	await P.delete_session(Id, Stamp);
 	assert.ok(!P.State.Sessions.some((S: any) => S.Id === Id)); assert.ok(P.State.Sessions.length); assert.deepEqual([...P.State.DeletedSessionIds], [Id]);
 	assert.equal(P.Edits.Store.export_records(), Edits); assert.equal(JSON.stringify(P.State.Settings), Settings);
-	const Saved = JSON.parse(F.Files.get(P.RemoteStatePath)!); assert.ok(!Saved.Sessions.some((S: any) => S.Id === Id)); assert.deepEqual(Saved.DeletedSessionIds, [Id]);
+	const Saved = JSON.parse(F.Files.get(P.state_path())!); assert.ok(!Saved.Sessions.some((S: any) => S.Id === Id)); assert.deepEqual(Saved.DeletedSessionIds, [Id]);
 	P.onunload();
 	const Restored = await mobile_fixture(undefined, { Files: F.Files, Local: F.Local });
 	try { assert.ok(!Restored.Instance.State.Sessions.some((S: any) => S.Id === Id)); assert.deepEqual([...Restored.Instance.State.DeletedSessionIds], [Id]); }
@@ -1570,29 +1350,9 @@ test("deletion serializes with other saves, rejects duplicate actions and never 
 	assert.equal(P.SessionDeleting, true); assert.ok(P.State.Sessions.some((S: any) => S.Id === Id));
 	await assert.rejects(P.delete_session(Id, session_stamp(P.Session)), /正在删除/);
 	assert.equal(await P.send_chat("Original question", null, null), false);
-	P.State.Settings.Model = "original-updated-model"; const Saving = P.persist(false); Release();
+	P.State.Settings.Model = "original-updated-model"; const Saving = P.persist(); Release();
 	await Promise.all([Removing, Saving]);
-	const Saved = JSON.parse(F.Files.get(P.RemoteStatePath)!); assert.ok(!Saved.Sessions.some((S: any) => S.Id === Id)); assert.equal(Saved.Settings.Model, "original-updated-model"); assert.equal(P.SessionDeleting, false); P.onunload();
-});
-
-test("a stale remote snapshot cannot revive an offline-deleted chat on reconnect", async () =>
-{
-	let Stale: any; const Ordinary = bootstrap_http(), Methods: string[] = [];
-	const F = await mobile_fixture(async Params =>
-	{
-		if(Params.body) { const Body = JSON.parse(Params.body); if(Body.method) { Methods.push(Body.method); } }
-		if(new URL(Params.url).pathname === "/state" && Params.method === "GET") { return { status: 200, json: { state: structuredClone(Stale), cursor: 0 } }; }
-		return Ordinary(Params);
-	});
-	const P = F.Instance; P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture";
-	const Id = P.Session.Id; P.Session.Messages.push({ Id: "original-user", Role: "user", Text: "Original offline deletion fixture" });
-	Stale = JSON.parse(JSON.stringify(P.State)); await P.delete_session(Id, session_stamp(P.Session));
-	try
-	{
-		await P.ensure_connection(); assert.ok(!P.State.Sessions.some((S: any) => S.Id === Id)); assert.ok(P.State.DeletedSessionIds.includes(Id));
-		assert.ok(!JSON.parse(F.Files.get(P.RemoteStatePath)!).Sessions.some((S: any) => S.Id === Id)); assert.ok(!Methods.includes("turn/start"));
-	}
-	finally { P.onunload(); }
+	const Saved = JSON.parse(F.Files.get(P.state_path())!); assert.ok(!Saved.Sessions.some((S: any) => S.Id === Id)); assert.equal(Saved.Settings.Model, "original-updated-model"); assert.equal(P.SessionDeleting, false); P.onunload();
 });
 
 test("deleting a note-bound conversation installs a stable empty replacement without modifying other chats or records", async () =>
@@ -1605,20 +1365,6 @@ test("deleting a note-bound conversation installs a stable empty replacement wit
 	assert.equal(P.NoteSessions.Data.Links.find((L: any) => L.Path === "Original.md").SessionId, Replacement); assert.equal(P.Edits.Store.export_records(), Edits);
 	P.NoteSessions.observe("Other.md"); await P.NoteSessions.flush(); P.NoteSessions.observe("Original.md"); await P.NoteSessions.flush();
 	assert.equal(P.State.ActiveId, Replacement); assert.ok(!P.State.Sessions.some((S: any) => S.Id === Id)); P.onunload();
-});
-
-test("remote state-sync failure preserves a locally committed deletion and reports the incomplete remote sync", async () =>
-{
-	let Fail = false; const Ordinary = bootstrap_http();
-	const F = await mobile_fixture(async Params => { if(Fail && new URL(Params.url).pathname === "/state" && Params.method === "POST") { throw new Error("Original offline fixture"); } return Ordinary(Params); });
-	const P = F.Instance; P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture";
-	try
-	{
-		await P.ensure_connection(); const Id = P.Session.Id, Stamp = session_stamp(P.Session); Fail = true;
-		await P.delete_session(Id, Stamp); assert.ok(!P.State.Sessions.some((S: any) => S.Id === Id)); assert.ok(P.State.DeletedSessionIds.includes(Id));
-		assert.ok(!JSON.parse(F.Files.get(P.RemoteStatePath)!).Sessions.some((S: any) => S.Id === Id)); assert.ok(F.Notices.some(N => N.includes("远程同步尚未完成")));
-	}
-	finally { P.onunload(); }
 });
 
 test("edit retention setting is device-local, defaults to one and persists never across restart", async () =>
@@ -1644,52 +1390,16 @@ test("actual plugin cache context counts completed dialogue once and excludes in
 	assert.deepEqual([...P.edit_cache_context().Turns], ["t1"]); P.onunload();
 });
 
-test("a locally saved new question survives upload failure, read-only recovery and a fresh plugin instance without automatic inference", async () =>
-{
-	let FailUpload = true; const Requests: any[] = [], Ordinary = bootstrap_http();
-	const Http = async (Params: any) =>
-	{
-		if(Params.body) { Requests.push(JSON.parse(Params.body)); }
-		if(FailUpload && new URL(Params.url).pathname === "/state" && Params.method === "POST") { throw Error("fixture upload offline"); }
-		return Ordinary(Params);
-	};
-	const F = await mobile_fixture(Http), P = F.Instance;
-	P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture";
-	const Context = { Path: "Original.md", Mode: "阅读", Kind: "选区", Text: "固定 $X$, 定义 $[X,Y]=XY-YX$.", SelectedText: "$[X,Y]$", Mapping: "源块", Heading: "交换子", LineStart: 0, LineEnd: 0, Truncated: false, CapturedAt: "original-capture" };
-	let Message: any;
-	try
-	{
-		assert.equal(await P.send_chat("解释线性这一步", Context, null), false);
-		Message = structuredClone(P.Session.Messages.find((M: any) => M.Role === "user")); assert.ok(Message.OperationId);
-		assert.equal(Message.Context.Text, Context.Text); assert.equal(P.operation_state(Message.OperationId).Status, "local");
-		assert.equal(Requests.filter(R => R.method === "turn/start").length, 0);
-		const Saved = JSON.parse(F.Files.get(P.RemoteStatePath)!); assert.equal(Saved.Sessions.find((S: any) => S.Id === P.Session.Id).Messages[0].Prompt, Message.Prompt);
-		FailUpload = false; await P.reconnect();
-		assert.equal(P.Session.Messages.find((M: any) => M.Id === Message.Id).Prompt, Message.Prompt); assert.equal(P.operation_state(Message.OperationId).Status, "local");
-		assert.equal(Requests.filter(R => R.method === "turn/start").length, 0); await P.persist(false);
-	}
-	finally { P.onunload(); }
-	const R = await mobile_fixture(Http, { Files: F.Files, Local: F.Local });
-	try
-	{
-		const Restored = R.Instance.Session.Messages.find((M: any) => M.Id === Message.Id);
-		assert.equal(Restored.OperationId, Message.OperationId); assert.equal(Restored.Prompt, Message.Prompt); assert.equal(JSON.stringify(Restored.Context), JSON.stringify(Context));
-		assert.equal(R.Instance.operation_state(Message.OperationId).Status, "local"); await R.Instance.ensure_connection();
-		assert.equal(Requests.filter(Q => Q.method === "turn/start").length, 0); assert.equal(R.Instance.Session.Messages.filter((M: any) => M.Id === Message.Id).length, 1);
-	}
-	finally { R.Instance.onunload(); }
-});
-
 test("cancelling connection preparation preserves the actual composer draft, quote and saved intent while late metadata cannot submit", async () =>
 {
-	const Gate = deferred(), Reached = deferred(), Requests: any[] = [], Ordinary = bootstrap_http();
-	const F = await mobile_fixture(async Params =>
+	const Gate = deferred(), Reached = deferred(), Requests: any[] = [], Ordinary = codex_peer();
+	const F = await desktop_fixture(async Params =>
 	{
 		if(Params.body) { Requests.push(JSON.parse(Params.body)); }
-		if(new URL(Params.url).pathname === "/info") { Reached.resolve(); await Gate.Promise; }
+		if(JSON.parse(Params.body).method === "initialize") { Reached.resolve(); await Gate.Promise; }
 		return Ordinary(Params);
 	}), P = F.Instance, View = F.Views.get("codex-sidebar-view")!({});
-	P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture";
+
 	const Quote = { SessionId: P.Session.Id, MessageId: "original-answer", SelectedText: "核对分配律", SourceText: "固定 X, 展开交换子并核对加法及数乘.", SelectedTruncated: false, SourceTruncated: false };
 	P.AnswerQuote = Quote; View.Input = { value: "展开这一步" }; View.refresh_quote = () => {};
 	const Sending = View.send_input("question");
@@ -1707,14 +1417,14 @@ test("cancelling connection preparation preserves the actual composer draft, quo
 
 test("a lost turn receipt remains unknown across reconnect and restart and cannot be explicitly resumed as an unattempted send", async () =>
 {
-	let Submissions = 0, SavedAtPost: any, Fixture: Awaited<ReturnType<typeof mobile_fixture>>; const Ordinary = bootstrap_http();
+	let Submissions = 0, SavedAtPost: any, Fixture: Awaited<ReturnType<typeof mobile_fixture>>; const Ordinary = codex_peer();
 	const Http = async (Params: any) =>
 	{
 		const Request = Params.body ? JSON.parse(Params.body) : null;
-		if(Request?.method === "turn/start") { Submissions++; SavedAtPost = JSON.parse(Fixture.Files.get(Fixture.Instance.RemoteStatePath)!).Sync.Operations.find((O: any) => O.Id === Request.id); throw Error("fixture response lost after submission"); }
+		if(Request?.method === "turn/start") { Submissions++; SavedAtPost = JSON.parse(Fixture.Files.get(Fixture.Instance.state_path())!).Sync.Operations.find((O: any) => O.Request?.threadId === Request.params.threadId); throw Error("fixture response lost after submission"); }
 		return Ordinary(Params);
 	};
-	const F = await mobile_fixture(Http), P = F.Instance; P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture";
+	const F = await desktop_fixture(Http), P = F.Instance;
 	Fixture = F;
 	let Id = "", Prompt = "";
 	try
@@ -1723,13 +1433,11 @@ test("a lost turn receipt remains unknown across reconnect and restart and canno
 		const Message = P.Session.Messages.find((M: any) => M.Role === "user"); Id = Message.OperationId; Prompt = Message.Prompt;
 		assert.equal(P.operation_state(Id).Status, "submission-unknown"); assert.equal(P.operation_state(Id).Attempted, true); assert.equal(Submissions, 1);
 		assert.equal(SavedAtPost.Attempted, true, "attempt marker must be durable before the transport receives turn/start"); assert.equal(SavedAtPost.Status, "submission-unknown"); assert.equal(SavedAtPost.Request.input[0].text, Prompt);
-		P.handle_message({ method: "bridge/recovering", params: { message: "核对已提交操作" } }); assert.equal(P.RuntimeState.Stage, "recovering");
-		await assert.rejects(P.stop_turn(), /旧桥不支持操作状态查询/); assert.equal(P.operation_state(Id).Status, "submission-unknown"); assert.equal(P.operation_state(Id).Attempted, true); assert.equal(Submissions, 1);
-		assert.ok(!F.Notices.some(N => /准备已取消/.test(N))); P.handle_message({ method: "bridge/recovered", params: {} }); assert.equal(P.RuntimeState.Stage, "submission-unknown");
-		await P.reconnect(); assert.equal(Submissions, 1); await assert.rejects(P.resume_operation(Id), /未知|盲目/); await P.persist(false);
+		await P.stop_turn(); assert.equal(P.operation_state(Id).Status, "submission-unknown"); assert.equal(Submissions,1);
+		await P.reconnect(); assert.equal(Submissions, 1); await assert.rejects(P.resume_operation(Id), /未知|盲目/); await P.persist();
 	}
 	finally { P.onunload(); }
-	const R = await mobile_fixture(Http, { Files: F.Files, Local: F.Local });
+	const R = await desktop_fixture(Http, { Files: F.Files, Local: F.Local });
 	try
 	{
 		assert.equal(R.Instance.operation_state(Id).Status, "submission-unknown"); assert.equal(R.Instance.Session.Messages.find((M: any) => M.OperationId === Id).Prompt, Prompt);
@@ -1738,42 +1446,10 @@ test("a lost turn receipt remains unknown across reconnect and restart and canno
 	finally { R.Instance.onunload(); }
 });
 
-test("an unloaded old scope stores its late turn receipt separately and never changes a newly opened connection scope", async () =>
-{
-	const Gate = deferred(), Reached = deferred(), Ordinary = bootstrap_http(); let Submissions = 0;
-	const Http = async (Params: any) =>
-	{
-		if(Params.body && JSON.parse(Params.body).method === "turn/start") { Submissions++; Reached.resolve(); await Gate.Promise; }
-		return Ordinary(Params);
-	};
-	const F = await mobile_fixture(Http), P = F.Instance; P.Remote.Url = "https://old.test"; P.Remote.Token = "fixture";
-	const Sending = P.send_chat("原连接问题", null, null); await Reached.Promise;
-	const OldPath = P.RemoteStatePath, OldConfig = F.Local.get("codex-sidebar-remote:test")!, User = structuredClone(P.Session.Messages.find((M: any) => M.Role === "user"));
-	P.onunload(); await Sending;
-	const OldRaw = F.Files.get(OldPath), Config = JSON.parse(OldConfig); Config.CacheId = randomUUID(); Config.Url = "https://new.test"; Config.Server = ""; Config.Cursor = 0; F.Local.set("codex-sidebar-remote:test", JSON.stringify(Config));
-	const Current = await mobile_fixture(Http, { Files: F.Files, Local: F.Local }), B = Current.Instance;
-	try
-	{
-		B.Session.Messages.push({ Id: "new-scope-question", Role: "user", Text: "新连接本机记录" }); await B.persist(false);
-		const NewRaw = F.Files.get(B.RemoteStatePath), NewState = JSON.stringify(B.State); Gate.resolve();
-		await wait_until(() => [...F.Files].some(([K, V]) => K.startsWith(OldPath + ".receipt-") && JSON.parse(V).Record?.TurnId === "fixture-turn"), "old receipt is retained under its original canonical path");
-		assert.equal(F.Files.get(B.RemoteStatePath), NewRaw); assert.equal(JSON.stringify(B.State), NewState); assert.equal(F.Files.get(OldPath), OldRaw); assert.equal(Submissions, 1);
-	}
-	finally { Gate.resolve(); B.onunload(); }
-	F.Local.set("codex-sidebar-remote:test", OldConfig);
-	const Restored = await mobile_fixture(Http, { Files: F.Files, Local: F.Local });
-	try
-	{
-		const Original = Restored.Instance.Session.Messages.find((M: any) => M.Id === User.Id); assert.equal(Original.Prompt, User.Prompt); assert.equal(Original.TurnId, "fixture-turn");
-		assert.equal(Restored.Instance.operation_state(User.OperationId).TurnId, "fixture-turn"); assert.equal(Submissions, 1);
-	}
-	finally { Restored.Instance.onunload(); }
-});
-
 test("background events and duplicate versioned checkpoints stay in their original session and old completion cannot stop a newer turn", async () =>
 {
-	const Requests: any[] = [], F = await mobile_fixture(bootstrap_http(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } })), P = F.Instance;
-	P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture";
+	const Requests: any[] = [], F = await desktop_fixture(codex_peer(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } })), P = F.Instance;
+
 	try
 	{
 		assert.equal(await P.send_chat("解释交换子的线性", null, null), true);
@@ -1782,13 +1458,12 @@ test("background events and duplicate versioned checkpoints stay in their origin
 		const BBefore = JSON.stringify(B), VisibleStatus = P.Status;
 		P.handle_message({ method: "item/agentMessage/delta", params: { threadId: ThreadId, turnId: TurnId, itemId: "a-answer", delta: "固定 X" } });
 		const Checkpoint = { Id: "a-answer", Role: "assistant", TurnId, Text: "固定 X 后, 展开 $[X,Y+Z]$ 核对线性.", CompletionStatus: "completed", SyncVersion: { Revision: 2, Digest: createHash("sha256").update("original complete checkpoint").digest("hex"), Origin: "original-bridge" } };
-		for(let I = 0; I < 2; I++) { P.handle_message({ method: "bridge/message-updated", params: { threadId: ThreadId, sessionId: A.Id, message: Checkpoint } }); }
-		P.handle_message({ method: "bridge/message-updated", params: { threadId: ThreadId, sessionId: A.Id, message: { ...Checkpoint, Text: "旧部分稿", CompletionStatus: undefined, SyncVersion: { ...Checkpoint.SyncVersion, Revision: 1 } } } });
+		for(let I=0;I<2;I++) { P.handle_message({method:"item/completed",params:{threadId:ThreadId,turnId:TurnId,item:{id:Checkpoint.Id,type:"agentMessage",text:Checkpoint.Text}}}); }
 		assert.equal(A.Messages.filter((M: any) => M.Id === Checkpoint.Id).length, 1); assert.equal(A.Messages.find((M: any) => M.Id === Checkpoint.Id).Text, Checkpoint.Text);
 		const Completed = { method: "turn/completed", params: { threadId: ThreadId, turn: { id: TurnId, status: "completed" } } };
 		P.handle_message(Completed); P.handle_message(Completed);
 		assert.equal(JSON.stringify(B), BBefore); assert.equal(P.Status, VisibleStatus); assert.equal(P.Busy, false); assert.equal(P.operation_state(OperationId).Status, "completed");
-		assert.deepEqual([...P.edit_cache_context(JSON.stringify([P.Remote.CacheId, A.Id])).Turns], [TurnId]);
+		assert.deepEqual([...P.edit_cache_context(JSON.stringify(["desktop", A.Id])).Turns], [TurnId]);
 		P.State.ActiveId = A.Id; P.restore_runtime(); assert.equal(await P.send_chat("继续说明齐次性", null, null), true, JSON.stringify({ Status: P.Status, Runtime: P.RuntimeState, Busy: P.Busy, Switching: P.NoteSessions?.Switching, Operations: P.State.Sync?.Operations.map((O: any) => ({Id:O.Id,Status:O.Status,Conflicts:O.Conflicts?.map((C: any) => C.Reason)})) }));
 		const NewTurn = P.TurnId; assert.notEqual(NewTurn, TurnId); assert.equal(P.Busy, true);
 		P.handle_message(Completed); assert.equal(P.TurnId, NewTurn, "a duplicate old completion must not clear the active newer turn"); assert.equal(P.Busy, true); assert.equal(P.RuntimeState.Stage, "generating");
@@ -1797,60 +1472,13 @@ test("background events and duplicate versioned checkpoints stay in their origin
 	finally { P.onunload(); }
 });
 
-test("cancelling during real protocol2 input-blob chunks stops remaining chunks and never reaches inference submission", async () =>
-{
-	const Directory = mkdtempSync(join(tmpdir(), "codex-mobile-chunk-original-")), Skill = join(Directory, "SKILL.md"), Token = "original-mobile-test-".repeat(3); writeFileSync(Skill, "Original integration acceptance skill");
-	let Submits = 0; const Gate = deferred(), Reached = deferred(), Posts: any[] = [];
-	const Bridge = new RemoteBridge({ Port: 0, Cli: "mock", Cwd: Directory, Vault: "test", ObsidianCli: "mock", StateDir: join(Directory, "state"), Clients: [{ Id: "original-mobile", Hash: token_hash(Token) }] }, () => ({
-		async request(Method: string)
-		{
-			if(Method === "account/read") { return { account: { type: "chatgpt" } }; }
-			if(Method === "model/list") { return { data: [{ model: "original-model", displayName: "Original", defaultReasoningEffort: "low", supportedReasoningEfforts: [{ reasoningEffort: "low" }] }], nextCursor: null }; }
-			if(Method === "skills/list") { return { data: [{ cwd: Directory, skills: [{ name: "math-writing", path: Skill, enabled: true }] }] }; }
-			if(Method === "thread/start") { return { model: "original-model", thread: { id: "original-chunk-thread", ephemeral: true, path: null, turns: [] } }; }
-			if(Method === "turn/start") { Submits++; return { turn: { id: "original-chunk-turn", status: "inProgress" } }; }
-			return {};
-		}, send() {}, close() {}
-	}));
-	const Port = await Bridge.listen(); let F: Awaited<ReturnType<typeof mobile_fixture>> | undefined, InputId = "";
-	try
-	{
-		F = await mobile_fixture(async Params =>
-		{
-			const Path = new URL(Params.url).pathname, Body = Params.body ? JSON.parse(Params.body) : null;
-			if(Body) { Posts.push({ Path, Body }); }
-			if(Path === "/sync/blob" && Body?.index === 0 && F?.Instance.State.Sync?.Operations[0])
-			{
-				InputId = await content_digest(F.Instance.State.Sync.Operations[0].Input);
-				if(Body.id === InputId) { assert.ok(Body.count > 1); Reached.resolve(); await Gate.Promise; }
-			}
-			const Response = await fetch(`http://127.0.0.1:${Port}${new URL(Params.url).pathname}${new URL(Params.url).search}`, { method: Params.method, headers: { Authorization: "Bearer " + Token }, ...(Params.body ? { body: Params.body } : {}) });
-			return { status: Response.status, json: await Response.json() };
-		});
-		const P = F.Instance; P.Remote.Url = "https://fixture.test"; P.Remote.Token = Token; P.Remote.Transport = "native";
-		P.Session.EffectiveModel = "original-model"; P.Session.Usage = { modelContextWindow: 800000 };
-		const Sending = P.send_chat("原创交换子算例. ".repeat(3200), null, null);
-		try
-		{
-			await Promise.race([Reached.Promise, Sending.then(() => { throw Error("input upload did not reach a multi-chunk operation: " + P.Status); })]);
-			assert.equal(P.RuntimeState.Stage, "preparing"); await P.stop_turn(); await Sending;
-			const User = P.Session.Messages.find((M: any) => M.Role === "user"); assert.equal(P.operation_state(User.OperationId).Status, "cancelled"); assert.equal(P.operation_state(User.OperationId).Attempted, false);
-			Gate.resolve(); await new Promise(R => setTimeout(R, 30));
-			assert.equal(Posts.filter(Q => Q.Path === "/sync/blob" && Q.Body.id === InputId).length, 1); assert.equal(Posts.filter(Q => Q.Path === "/operations").length, 0); assert.equal(Submits, 0);
-			const Saved = JSON.parse(F.Files.get(P.RemoteStatePath)!); assert.equal(Saved.Sessions.find((S: any) => S.Id === P.Session.Id).Messages.find((M: any) => M.Id === User.Id).Prompt, User.Prompt);
-		}
-		finally { Gate.resolve(); await Sending; P.onunload(); }
-	}
-	finally { Gate.resolve(); F?.Instance.Connection?.close(); await Bridge.close(); assert.ok(resolve(Directory).startsWith(resolve(tmpdir()) + sep)); rmSync(Directory, { recursive: true }); }
-});
-
 test("returning to a conversation with an unknown submission restores its pending runtime instead of permitting another turn", async () =>
 {
-	let Submissions = 0; const Ordinary = bootstrap_http(), F = await mobile_fixture(async Params =>
+	let Submissions = 0; const Ordinary = codex_peer(), F = await desktop_fixture(async Params =>
 	{
 		if(Params.body && JSON.parse(Params.body).method === "turn/start") { Submissions++; throw Error("original unknown receipt"); }
 		return Ordinary(Params);
-	}), P = F.Instance; P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture";
+	}), P = F.Instance;
 	try
 	{
 		assert.equal(await P.send_chat("原未知问题", null, null), true); const Id = P.Session.Id, OperationId = P.Session.Messages[0].OperationId;
@@ -1864,15 +1492,15 @@ test("returning to a conversation with an unknown submission restores its pendin
 
 test("actual conflict confirmation keeps pending evidence on disk failure and only resolves after durable save", async () =>
 {
-	const F = await mobile_fixture(bootstrap_http()), P = F.Instance;
+	const F = await desktop_fixture(codex_peer()), P = F.Instance;
 	try
 	{
-		P.Remote.Enabled = false;
+
 		const S = P.Session, Local = { Id: "conflict-a", Role: "assistant", Text: "Original local proof" }, Remote = { ...Local, Text: "Original remote proof" };
 		S.Messages = [Local];
 		const C = { Key: JSON.stringify([S.Id, Local.Id]), Reason: "Original conflict", Local: structuredClone(Local), Remote };
 		P.State.Sync = { SchemaVersion: 1, Scope: "desktop:test", Revision: 0, Versions: {}, Operations: [], Conflicts: [C] };
-		await P.persist(false);
+		await P.persist();
 		const Write = P.app.vault.adapter.write;
 		P.app.vault.adapter.write = async () => { throw Error("Original disk failure"); };
 		const Failed = P.resolve_message_conflict(C.Key, "remote");
@@ -1891,15 +1519,15 @@ test("actual conflict confirmation keeps pending evidence on disk failure and on
 
 test("actual stream finalization rejects late deltas and saves exact final text after checkpoint coalescing", async () =>
 {
-	const F = await mobile_fixture(bootstrap_http()), P = F.Instance;
+	const F = await desktop_fixture(codex_peer()), P = F.Instance;
 	try
 	{
-		P.Remote.Enabled = false; P.Session.ThreadId = "original-stream"; P.Busy = true; P.TurnId = "original-turn";
+		P.Session.ThreadId = "original-stream"; P.Busy = true; P.TurnId = "original-turn";
 		for(let I = 0; I < 400; I++) { P.handle_message({ method: "item/agentMessage/delta", params: { threadId: "original-stream", turnId: "original-turn", itemId: "a", delta: "original".repeat(32) } }); }
 		P.handle_message({ method: "item/completed", params: { threadId: "original-stream", turnId: "original-turn", item: { id: "a", type: "agentMessage", phase: "final_answer", text: "Final exact $x=1$" } } });
 		P.handle_message({ method: "turn/completed", params: { threadId: "original-stream", turn: { id: "original-turn", status: "completed" } } });
 		P.handle_message({ method: "item/agentMessage/delta", params: { threadId: "original-stream", turnId: "original-turn", itemId: "a", delta: "must not return" } });
-		await P.persist(false); assert.equal(P.Session.Messages[0].Text, "Final exact $x=1$");
+		await P.persist(); assert.equal(P.Session.Messages[0].Text, "Final exact $x=1$");
 		assert.equal(JSON.parse(F.Files.get(".obsidian/plugins/codex-sidebar/desktop-state-v2.json")!).Sessions[0].Messages[0].Text, "Final exact $x=1$");
 		assert.ok(P.Checkpoints.Stats.checkpoints <= 3, "only actually fulfilled checkpoints count; terminal can supersede pending deltas");
 	}
@@ -1908,17 +1536,17 @@ test("actual stream finalization rejects late deltas and saves exact final text 
 
 test("queued old checkpoints cannot persist a future terminal operation before its final body is durable", async () =>
 {
-	const F = await mobile_fixture(bootstrap_http()), P = F.Instance;
+	const F = await desktop_fixture(codex_peer()), P = F.Instance;
 	const Canonical = ".obsidian/plugins/codex-sidebar/desktop-state-v2.json";
 	try
 	{
-		P.Remote.Enabled = false;
+
 		const S = P.Session;
 		S.Messages = [{ Id: "original-answer", Role: "assistant", Text: "A", TurnId: "original-turn" }];
 		P.State.Sync = { SchemaVersion: 1, Scope: "desktop:test", Revision: 0, Versions: {}, Conflicts: [], Operations: [{ Id: "original-operation", Scope: "desktop:test", SessionId: S.Id, MessageId: "original-question", Input: { Prompt: "Original proof" }, Digest: "original-digest", Status: "running", Attempted: true, TurnId: "original-turn" }] };
-		await P.persist(false);
+		await P.persist();
 		const Gate = deferred(), Blocked = P.Writes.enqueue(() => Gate.Promise);
-		const Old = P.persist_snapshot(P.State, false, P.state_target(), "original-stream-checkpoint");
+		const Old = P.persist_snapshot(P.State, P.state_target(), "original-stream-checkpoint");
 		S.Messages[0].Text = "AB"; S.Messages[0].CompletionStatus = "completed"; P.State.Sync.Operations[0].Status = "completed";
 		const Write = P.app.vault.adapter.write;
 		P.app.vault.adapter.write = async (Path: string, Text: string) =>
@@ -1926,14 +1554,14 @@ test("queued old checkpoints cannot persist a future terminal operation before i
 			if(Path === Canonical + ".save.stage.json" && JSON.parse(Text).Sessions.some((V: any) => V.Messages.some((M: any) => M.Text === "AB"))) { throw Error("Original final staging failure"); }
 			await Write(Path, Text);
 		};
-		const Final = P.persist(false), Rejected = assert.rejects(Final, /final staging failure/);
+		const Final = P.persist(), Rejected = assert.rejects(Final, /final staging failure/);
 		Gate.resolve(); await Blocked; await Old; await Rejected;
 		const Durable = JSON.parse(F.Files.get(Canonical)!);
 		assert.equal(Durable.Sessions.find((V: any) => V.Id === S.Id).Messages[0].Text, "A");
 		assert.equal(Durable.Sync.Operations[0].Status, "running", "future operation status must not cross its body persistence barrier");
 		assert.equal(JSON.parse(F.Files.get(Canonical + ".last-committed.json")!).Sync.Operations[0].Status, "running");
 		P.app.vault.adapter.write = Write;
-		await P.persist(false);
+		await P.persist();
 		const FinalDisk = JSON.parse(F.Files.get(Canonical)!);
 		assert.equal(FinalDisk.Sessions.find((V: any) => V.Id === S.Id).Messages[0].Text, "AB");
 		assert.equal(FinalDisk.Sync.Operations[0].Status, "completed");
@@ -1943,22 +1571,22 @@ test("queued old checkpoints cannot persist a future terminal operation before i
 
 test("a queued pre-confirmation snapshot cannot separate a durable conflict decision from its chosen message", async () =>
 {
-	const F = await mobile_fixture(bootstrap_http()), P = F.Instance;
+	const F = await desktop_fixture(codex_peer()), P = F.Instance;
 	const Canonical = ".obsidian/plugins/codex-sidebar/desktop-state-v2.json", Committed: any[] = [];
 	try
 	{
-		P.Remote.Enabled = false;
+
 		const S = P.Session, Local = { Id: "original-conflict", Role: "assistant", Text: "Original local" }, Remote = { ...Local, Text: "Original chosen remote" };
 		S.Messages = [Local]; const C = { Key: JSON.stringify([S.Id, Local.Id]), Reason: "Original conflict", Local: structuredClone(Local), Remote };
 		P.State.Sync = { SchemaVersion: 1, Scope: "desktop:test", Revision: 0, Versions: {}, Operations: [], Conflicts: [C] };
-		await P.persist(false);
+		await P.persist();
 		const Write = P.app.vault.adapter.write;
 		P.app.vault.adapter.write = async (Path: string, Text: string) => { await Write(Path, Text); if(Path === Canonical) { Committed.push(JSON.parse(Text)); } };
 		const Gate = deferred(), Blocked = P.Writes.enqueue(() => Gate.Promise), Resolving = P.resolve_message_conflict(C.Key, "remote");
 		F.Modals.at(-1)!.Buttons.find((B: any) => B.text === "确认采用此消息版本").click();
 		for(let I = 0; I < 100 && P.Writes.pending < 2; I++) { await new Promise(Resolve => setTimeout(Resolve, 1)); }
 		assert.equal(P.Writes.pending, 2, "confirmation must be queued before the older snapshot");
-		const Stale = P.persist(false); Gate.resolve(); await Blocked; await Stale; await Resolving;
+		const Stale = P.persist(); Gate.resolve(); await Blocked; await Stale; await Resolving;
 		assert.ok(Committed.some(V => V.Sync.Resolutions?.length === 1));
 		for(const V of Committed.filter(V => V.Sync.Resolutions?.length === 1))
 		{
@@ -1970,10 +1598,10 @@ test("a queued pre-confirmation snapshot cannot separate a durable conflict deci
 
 test("late history hydration cannot reverse a newer session choice or resend the new session's same message id", async () =>
 {
-	const F = await mobile_fixture(bootstrap_http()), P = F.Instance;
+	const F = await desktop_fixture(codex_peer()), P = F.Instance;
 	try
 	{
-		P.Remote.Enabled = false;
+
 		const A = P.Session, B = { Id: "second-original", Title: "Second", ThreadId: null, Messages: [{ Id: "same-id", Role: "user", Text: "B distinct original" }] };
 		A.Messages = [{ Id: "same-id", Role: "user", Text: "A original source" }]; P.State.Sessions.push(B);
 		const Gate = deferred(); P.ensure_session_history = async (Id: string) => { if(Id === A.Id) { await Gate.Promise; } };
@@ -1989,10 +1617,10 @@ test("late history hydration cannot reverse a newer session choice or resend the
 
 test("a conflict confirmation queued behind another resolution must not resolve removed pending evidence again", async () =>
 {
-	const F = await mobile_fixture(bootstrap_http()), P = F.Instance;
+	const F = await desktop_fixture(codex_peer()), P = F.Instance;
 	try
 	{
-		P.Remote.Enabled = false; const S = P.Session, Local = { Id: "a", Role: "assistant", Text: "Original local" }, Remote = { ...Local, Text: "Original remote" };
+		const S = P.Session, Local = { Id: "a", Role: "assistant", Text: "Original local" }, Remote = { ...Local, Text: "Original remote" };
 		S.Messages = [Local]; const C = { Key: JSON.stringify([S.Id, Local.Id]), Reason: "Original conflict", Local, Remote };
 		P.State.Sync = { SchemaVersion: 1, Scope: "desktop:test", Revision: 0, Versions: {}, Operations: [], Conflicts: [C] };
 		const Gate = deferred(), Blocked = P.Writes.enqueue(() => Gate.Promise), Resolving = P.resolve_message_conflict(C.Key, "remote");
@@ -2095,10 +1723,10 @@ test("configured Responses-only models keep protocol at default/high/default, re
 
 test("actual host checkpoint retries one async readback failure without a new delta and clears its unsaved notice",async()=>
 {
-	const F=await mobile_fixture(bootstrap_http()),P=F.Instance;
+	const F=await desktop_fixture(codex_peer()),P=F.Instance;
 	try
 	{
-		P.Remote.Enabled=false;P.Session.ThreadId="original-async-thread";P.Checkpoints.Interval=5;P.Checkpoints.ByteLimit=1;
+		P.Session.ThreadId="original-async-thread";P.Checkpoints.Interval=5;P.Checkpoints.ByteLimit=1;
 		const Write=P.app.vault.adapter.write;let Failures=0;
 		P.app.vault.adapter.write=async(Path:string,Text:string)=>{if(Path.endsWith(".save.stage.json")&&Text.includes("original async proof")&&!Failures++){await new Promise(R=>setTimeout(R,3));throw Error("original async write failure");}return Write(Path,Text);};
 		P.handle_message({method:"item/agentMessage/delta",params:{threadId:P.Session.ThreadId,turnId:"original-turn",itemId:"a",delta:"original async proof $x=1$"}});
@@ -2185,7 +1813,7 @@ test("R01 final backend staging failure retries storage without any new delta an
 
 test("R04 a hundred unflushed host deltas do not clone whole 10000-message history",async()=>
 {
- let Copies=0;const F=await mobile_fixture(bootstrap_http(),{Clone:((V:any)=>{if(V?.Sessions&&V?.Settings){Copies++;}return structuredClone(V);}) as typeof structuredClone}),P=F.Instance;
+ let Copies=0;const F=await desktop_fixture(codex_peer(),{Clone:((V:any)=>{if(V?.Sessions&&V?.Settings){Copies++;}return structuredClone(V);}) as typeof structuredClone}),P=F.Instance;
  try
  {
   const S=P.Session;S.ThreadId="original-perf-thread";S.Messages=Array.from({length:10000},(_,I)=>({Id:"history-"+I,Role:I%2?"assistant":"user",Text:"原创相近引理 "+I}));
@@ -2201,7 +1829,7 @@ test("R04 host benchmark records clones CPU memory and persistence at 100 and 10
 {
  for(const Size of [100,10000])
  {
-  let Copies=0,Bytes=0,Saves=0;const F=await mobile_fixture(bootstrap_http(),{Clone:((V:any)=>{if(V?.Sessions&&V?.Settings){Copies++;}return structuredClone(V);}) as typeof structuredClone}),P=F.Instance;
+  let Copies=0,Bytes=0,Saves=0;const F=await desktop_fixture(codex_peer(),{Clone:((V:any)=>{if(V?.Sessions&&V?.Settings){Copies++;}return structuredClone(V);}) as typeof structuredClone}),P=F.Instance;
   try
   {
    const S=P.Session;S.ThreadId="bench-thread";S.Messages=Array.from({length:Size},(_,I)=>({Id:"bench-"+I,Role:I%2?"assistant":"user",Text:"原创计算 "+I+" $[H,E]=2E$.".repeat(24)}));S.Messages.push({Id:"bench-stream",Role:"assistant",Text:"",TurnId:"bench-turn"});
@@ -2357,31 +1985,6 @@ test("R01 R03 actual host SSE signed history continuation persists terminal retr
  }finally{P.onunload();await P.SaveQueue?.catch(()=>{});}
 });
 
-test("R05 actual compiled host complete export hydrates saved Input Request and missing Result without operation_status",async()=>
-{
- const {operation_evidence_fixture}=await import("./fixtures/r05-operation-evidence"),R=await operation_evidence_fixture();
- const F=await mobile_fixture(async Q=>{const U=new URL(Q.url),V=await R.Http(U.pathname+U.search,Q.method,Q.body?JSON.parse(Q.body):undefined);return{status:200,json:V};},{Vault:"Original"}),P=F.Instance;
- try
- {
-  const S=await R.load();P.State={...S,Settings:{...P.State.Settings,...S.Settings}};P.Remote.Url="https://fixture.invalid";P.Remote.Token="fixture-in-memory";await P.ensure_connection();
-  assert.equal(P.State.Sync.Operations[0].Evidence.ResultBlob,R.ResultBlob);assert.equal(R.counts().ResultReads,0);
-  const Full=JSON.parse(await P.export_conversations());assert.deepEqual(Full.Sync.Operations[0].Result,R.Result);assert.equal(Full.Sync.Operations[0].Evidence,undefined);assert.ok(R.counts().ResultReads>0);assert.equal(R.counts().StatusReads,0);assert.equal(R.counts().InferencePosts,0);assert.equal(R.counts().InferenceCalls,0);
-  assert.deepEqual(P.State.Sync.Operations[0].Input,R.Operation.Input);assert.deepEqual(P.State.Sync.Operations[0].Request,R.Operation.Request);
- }finally{P.onunload();await P.SaveQueue?.catch(()=>{});await R.close();}
-});
-
-test("R05 failed actual complete export persists missing field locators and retries only downloads",async()=>
-{
- const {operation_evidence_fixture}=await import("./fixtures/r05-operation-evidence"),R=await operation_evidence_fixture();
- const F=await mobile_fixture(async Q=>{const U=new URL(Q.url),V=await R.Http(U.pathname+U.search,Q.method,Q.body?JSON.parse(Q.body):undefined);return{status:200,json:V};},{Vault:"Original"}),P=F.Instance;
- try
- {
-  const S=await R.load();P.State={...S,Settings:{...P.State.Settings,...S.Settings}};P.Remote.Url="https://fixture.invalid";P.Remote.Token="fixture-in-memory";await P.ensure_connection();R.fail_result(true);
-  await assert.rejects(P.export_conversations(),/Result/);assert.equal(P.State.Sync.Operations[0].Evidence.ResultBlob,R.ResultBlob);assert.equal(JSON.parse(F.Files.get(P.state_path())!).Sync.Operations[0].Evidence.ResultBlob,R.ResultBlob);
-  R.fail_result(false);const Full=JSON.parse(await P.export_conversations());assert.deepEqual(Full.Sync.Operations[0].Result,R.Result);assert.equal(R.counts().InferencePosts,0);assert.equal(R.counts().StatusReads,0);
- }finally{R.fail_result(false);P.onunload();await P.SaveQueue?.catch(()=>{});await R.close();}
-});
-
 test("R02 compiled host preserves quote PDF draft across image text unknown and manual-confirmed model switching",async()=>
 {
 	 const Posts:any[]=[],Catalog:import("../src/backend-profile").ApiCatalogModel[]=[{Id:"image",Vision:true,Protocol:"chat"},{Id:"text",Vision:false,Protocol:"chat"},{Id:"unknown"}];
@@ -2424,4 +2027,56 @@ test("R01 returning to a session with received unsaved evidence never restores f
   await P.send_message("不能误报生成中",null);for(let I=0;I<100&&!P.BackendSaves.pending;I++)await new Promise(R=>setTimeout(R,5));const Id=P.Session.Id;await P.choose_session();await P.choose_session(Id);
   assert.equal(P.Busy,false);assert.equal(P.Runtime.Stage,"idle");assert.match(P.PendingBackendSaves[0].Text,/已经收到/);assert.doesNotMatch(P.Activity,/运行.*回合/);
  }finally{Fail=false;await P.retry_backend_saves();P.onunload();await P.SaveQueue?.catch(()=>{});}
+});
+
+test("upgrade ignores paired hosts, retains the direct draft namespace and isolates setup on mobile", async () =>
+{
+	const Key = "codex-sidebar-remote:test", CacheId = randomUUID();
+	const Legacy = JSON.stringify({ Enabled: true, Url: "https://retired.invalid", CacheId });
+	const Local = new Map([[Key, Legacy]]);
+	const Path = ".obsidian/plugins/codex-sidebar/remote-" + CacheId + "-state-v2.json";
+	const DesktopPath = ".obsidian/plugins/codex-sidebar/desktop-state-v2.json";
+	const Files = new Map([[Path, "untouched archive"], [DesktopPath, "not mobile data"]]);
+	let Requests = 0;
+	const F = await mobile_fixture(async () => { Requests++; throw Error("unexpected request"); }, { Local, Files });
+	const P = F.Instance;
+	try
+	{
+		assert.equal(P.needs_api_setup, true);
+		assert.match(P.state_path(), /mobile-setup-.*-state-v2.json$/);
+		assert.ok(P.draft_scope().endsWith(":" + CacheId));
+		assert.equal(P.Remote, undefined); assert.equal(P.configure_remote, undefined);
+		assert.equal(P.connection_label(), "尚未配置 API");
+		F.Tabs[0].display();
+		const Names = F.Settings.map(S => S.Name).join(" ");
+		assert.match(Names, /API 直连/);
+		assert.doesNotMatch(Names, /远程|桥接|配对|移动网络传输|Windows 本机 Agent|本机 Codex/);
+		await assert.rejects(P.ensure_connection(), /配置 API/);
+		let Opened = 0; P.open_api_setup = () => { Opened++; };
+		await P.reconnect();
+		for(const Mode of ["ask", "edit"]) { assert.equal(await P.send_chat("Original question", null, null, { Mode }), false); }
+		assert.equal(Opened, 3); assert.equal(P.Session.Messages.length, 0);
+		await P.persist();
+		assert.equal(Requests + F.browser_requests(), 0);
+		assert.equal(Files.get(Path), "untouched archive"); assert.equal(Files.get(DesktopPath), "not mobile data");
+		assert.equal(Local.get(Key), Legacy);
+	}
+	finally { P.onunload(); }
+	// Next launch no longer depends on a pairing record, even if the old app changes it.
+	Local.set(Key, JSON.stringify({ Enabled: true, CacheId: randomUUID() }));
+	const D = await desktop_fixture(codex_peer(), { Local });
+	try
+	{
+		assert.equal(D.Instance.draft_scope(), "desktop:test:" + CacheId);
+		assert.equal(D.Instance.state_path(), DesktopPath);
+		assert.equal(D.Instance.connection_label(), "本机 Codex");
+		await D.Instance.ensure_connection(); assert.ok(D.Instance.Models.length);
+	}
+	finally { D.Instance.onunload(); }
+});
+
+test("published client does not contain a bridge transport or pairing UI", () =>
+{
+	const Bundle = readFileSync("main.js", "utf8");
+	assert.doesNotMatch(Bundle, /RemoteConnection|bridge\/(?:resume|pdf-images|completion)|远程服务地址|配对密钥|升级独立桥/);
 });

@@ -1,12 +1,12 @@
+import { SyncBudgets } from "./fixtures/legacy-sync/protocol";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SyncServerStore, BlobReaderLimits } from "../src/sync/server-store";
-import { DeltaSyncClient } from "../src/sync/client";
-import { content_digest, SyncBudgets } from "../src/sync/types";
-import { RemoteBridge, token_hash } from "../src/bridge";
+import { SyncServerStore, BlobReaderLimits } from "./fixtures/legacy-sync/server-store";
+import { DeltaSyncClient } from "./fixtures/legacy-sync/client";
+import { content_digest } from "../src/sync/types";
 
 function fixture()
 {
@@ -105,21 +105,4 @@ test("T08 client rejects changing file version, declared sizes and short last pa
 		}
 	}
 	finally { await F.close(); }
-});
-
-test("T08 the real HTTP bridge answers status while a cold blob integrity scan is pending", async () =>
-{
-	const Root = mkdtempSync(join(tmpdir(), "codex-owned-range-http-")), Token = "original-range-token-".repeat(3), Client = "original-http-client";
-	const Bridge = new RemoteBridge({ Port: 0, Cli: "mock", Cwd: Root, Vault: "original-fixture", ObsidianCli: "mock", StateDir: Root, Clients: [{ Id: Client, Hash: token_hash(Token) }] }, () => { throw Error("HTTP storage test must not start inference or an Agent"); });
-	try
-	{
-		const Port = await Bridge.listen(), Get = async (Path: string) => { const R = await fetch(`http://127.0.0.1:${Port}${Path}`, { headers: { Authorization: "Bearer " + Token } }); assert.equal(R.status, 200); return R.json(); };
-		await Get("/sync/catalog?offset=0"); const Store: SyncServerStore = (Bridge as any).Agents.get(Client).Store;
-		const Id = Store.store_value({ Text: "x".repeat(32 * 1024 * 1024) }); let Release!: () => void, Started!: () => void, Finished = false;
-		const Begun = new Promise<void>(R => { Started = R; }), Hold = new Promise<void>(R => { Release = R; }), Scan = (Store as any).scan_reader_async.bind(Store);
-		(Store as any).scan_reader_async = async (R: any) => { Started(); await Hold; return Scan(R); };
-		const Blob = Get(`/sync/blob?id=${Id}&index=0`).then(R => { Finished = true; return R; }); await Begun;
-		const Status: any = await Get("/operations?offset=0"); assert.equal(Finished, false); assert.deepEqual(Status.operations, []); Release(); await Blob;
-	}
-	finally { await Bridge.close(); rmSync(Root, { recursive: true, force: true }); }
 });

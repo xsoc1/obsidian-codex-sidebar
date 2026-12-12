@@ -2,11 +2,11 @@
 
 在 Obsidian 中与 Codex 对话, 随时解释笔记、追问回答, 并通过差异预览审核笔记修改.
 
-从 2.0.0-beta.4 起, iPad 和桌面可以用 API Key 直接连接 OpenAI、DeepSeek、OpenCode Go、Google AI Studio 或 OpenAI 兼容服务. 也可使用原有独立远程桥. Windows 另有后台 Agent 入口. [连接方式与设置](docs/backends.md)
+**[3.0.0 正式版](docs/releases/3.0.0.md) 移除了远程桥。** Windows 可使用本机 Codex、其他本机 Agent 或 API 直连；iPad 只用 API 直连，无需电脑在线。原来用桥的设备请先在旧版导出所需会话，或暂留 [2.2.0](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.2.0)。旧桥记录不会自动转发给 API 服务商。[升级与回退](docs/migration.md)
 
-**[2.2.0 正式版](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.2.0)**：读到难懂的一步，点回答旁的「公式变换」「证明状态」等入口，或点带虚线的公式。可以倒着看一次代入，撤去一条假设，或者亲自选一个 N。点「返回回答」回到原处。[阅读焦点用法](docs/interactive-answers.md) · [验证与兼容性](docs/releases/2.2.0.md)
+**阅读焦点**：读到难懂的一步，点回答旁的「公式变换」「证明状态」等入口，或点带虚线的公式。可以倒着看一次代入，撤去一条假设，或者亲自选一个 N。点「返回回答」回到原处。[阅读焦点用法](docs/interactive-answers.md) · [验证与兼容性](docs/releases/2.2.0.md)
 
-看到「上下文 · 仅位置」时，直接提问即可。侧栏只告诉模型你正在读哪份文件、哪几行或 PDF 哪一页，不附正文或页图。本机和远程 Codex 再按问题决定是否补读。[使用与验证](docs/releases/2.1.0.md)
+看到「上下文 · 仅位置」时，直接提问即可。侧栏只告诉模型你正在读哪份文件、哪几行或 PDF 哪一页，不附正文或页图。本机 Codex 再按问题决定是否补读。[使用与验证](docs/releases/2.1.0.md)
 
 点击「提问」或「生成修改预览」，输入框立即腾空，可以接着写。没发出去时，原文会恢复；如果你已经动过输入框，可在下方展开「保留的发送草稿」找回原文。
 
@@ -41,7 +41,7 @@
 
 `math-writing` 目前是独立私有依赖, 本仓库不提供其下载包, 也不承诺它由 OpenAI 官方供应. 已取得技能的用户按 Codex 支持目录安装启用, 再在插件设置中运行“环境检查”. 获取边界与安装说明见 [开发与依赖](docs/development.md).
 
-**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **2.2.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
+**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.0.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
 
 **手动安装**:
 
@@ -49,14 +49,12 @@
 2. 将包内文件放入笔记库的 `.obsidian/plugins/codex-sidebar/`.
 3. 在 Obsidian 中启用插件. 升级时只替换插件程序, 保留会话、事务日志和设备缓存.
 
-API 直连不需要 Codex CLI 或私有技能；选择远程 Codex 时，技能安装在运行桥的电脑上。beta.15 独立桥可继续用标准或 Fast；远程 Ultrafast 需要更新独立桥。[升级说明](docs/migration.md)
+API 直连不需要 Codex CLI 或私有技能。可选择 OpenAI、DeepSeek、OpenCode Go、Google AI Studio 或自定义 OpenAI 兼容服务。[连接方式与设置](docs/backends.md)
 
 
 ### iPad
 
-iPad 可在插件设置中选择服务商和模型，填写临时 Key 或通过 **记住 API Key（可选）** 关联 Obsidian 密钥，再点 **启用 API 直连**。直连时电脑可以关机。使用独立远程桥时，在 iPad 填写电脑的私有 HTTPS 地址和配对密钥，点击 **保存并连接**。
-
-完整步骤见 [iPad 与 Windows 远程服务指南](docs/ipad-setup.md). [RC.1 的 iPad 真机验收](docs/releases/2.0.0-rc.1.md)已通过 API 直连、重开后保留密钥，以及远程桥切出后返回原回答。
+展开 **会话与连接 → 配置 API**，选择服务商和模型，填写临时 Key 或通过 **记住 API Key（可选）** 关联 Obsidian 密钥，再点 **启用 API 直连**。[iPad 设置与排错](docs/ipad-setup.md)
 
 ## 开始使用
 
@@ -74,13 +72,13 @@ iPad 可在插件设置中选择服务商和模型，填写临时 Key 或通过 
 
 删除历史时, 展开“会话与连接”, 选中会话后点击“删除会话”并确认. 删除不改笔记和修改记录, 其他会话及重发分支保留; 自动关联的当前笔记会话被删除后会使用新的空会话.
 
-设置中的“导出会话”会先补齐远程历史和操作证据, 再生成 JSON 备份. 读取不完整时停止导出. 导出含私人聊天和来源, 请妥善保管; 修改数据库与 PDF 图片使用各自的备份方式.
+设置中的“导出会话”以当前连接的本地记录生成 JSON 备份。记录不完整时停止导出。导出含私人聊天和来源，请妥善保管；修改数据库与 PDF 图片使用各自的备份方式。
 
 ## 数据与权限
 
 Codex 后台和读取工具保持只读, 笔记写入由当前 Obsidian 客户端在用户确认后执行. 完整答案遵循最小修补, 解题思路沿原路线展开; 需要重建时先说明并等待用户决定.
 
-插件保存会话与来源快照以支持重连、追问和重发. 桌面与远程会话分开, 远程按配对设备隔离; 配对信息仅存当前设备. 对话和附带的来源会发送给所选 Codex 服务处理.
+插件保存会话与来源快照以支持重连、追问和重发。本机 Codex 与各直连配置的历史分开保存。发送时，问题和附带材料交给当前连接处理。
 
 修改记录独立保存在当前设备, 旧记录自动迁移, 相同原文快照只保存一份. 新生成的修改预览及还原缓存在原会话后续完成 1 轮对话后自动清理; 采用或安全还原后重新计时. 可在插件设置中改为保留 N 轮或“永不”, 旧记录不追溯清理. 到期不改聊天与笔记, 但不能再采用或安全撤销对应提案. 支持独立导出备份和手动清除.
 
@@ -90,7 +88,7 @@ Codex 后台和读取工具保持只读, 笔记写入由当前 Obsidian 客户�
 - [按需读取与修改缓存](docs/vault-reading-and-cache.md)
 - [PDF 使用](docs/pdf-support.md)
 - [API 直连与 Windows 本机 Agent](docs/backends.md)
-- [iPad 远程连接](docs/ipad-setup.md)
+- [iPad API 直连](docs/ipad-setup.md)
 - [版本更新](https://github.com/xsoc1/obsidian-codex-sidebar/releases)
 
 ## 开发
@@ -103,4 +101,4 @@ npm run build
 npm test
 ```
 
-构建生成插件文件和独立远程桥. 技能依赖与验证方法见 [开发说明](docs/development.md), 维护约束见 [AGENTS.md](AGENTS.md).
+构建只生成插件文件. 技能依赖与验证方法见 [开发说明](docs/development.md), 维护约束见 [AGENTS.md](AGENTS.md).

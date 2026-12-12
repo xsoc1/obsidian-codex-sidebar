@@ -165,7 +165,7 @@
 		const Root = document.body.createDiv(); Root.id = 'interactive-sidebar-fixture'; Root.style.cssText = `width:${Width}px;height:820px`;
 		const session = Id => ({Id,Title:'热方程 · ' + Id,Messages:[{Id:'question',Role:'user',TurnId:'turn',Text:'请完整解释这个热方程振型。',Context:structuredClone(Context)},{Id:'answer',Role:'assistant',TurnId:'turn',Phase:'final_answer',CompletionStatus:'completed',Text}]});
 		const A = session('session-a'), B = session('session-b');
-		const Calls = [], Opened = [], Owner = {Session:A, State:{Sessions:[A,B],Settings:{EditScope:'captured',AttachContext:true,Model:'fixture-model',Effort:'high',Fast:false,Completion:true,ShowUsage:false}},Capture:{Snapshot:null,LastView:null},Models:[{model:'fixture-model',displayName:'离线验收模型',supportedReasoningEfforts:[{reasoningEffort:'high'}]}],Inline:{get_suggestion:()=>null},Status:'离线 UI 验收',SkillStatus:'math-writing',CatalogError:'',Busy:false,BackendSaveBlocked:false,AnswerQuote:null,Remote:{Enabled:false,CacheId:'fixture-other-device'},draft_scope:()=>window.InteractiveCase.Scope,persist:async()=>{},can_capture_pdf_box:()=>false,clear_context(){ this.Capture.Snapshot = null; },async send_chat(...Args){ Calls.push(Args); throw Error('Unexpected inference submission'); },refresh:()=>{}};
+		const Calls = [], Opened = [], Owner = {Session:A, State:{Sessions:[A,B],Settings:{EditScope:'captured',AttachContext:true,Model:'fixture-model',Effort:'high',Fast:false,Completion:true,ShowUsage:false}},Capture:{Snapshot:null,LastView:null},Models:[{model:'fixture-model',displayName:'离线验收模型',supportedReasoningEfforts:[{reasoningEffort:'high'}]}],Inline:{get_suggestion:()=>null},Status:'离线 UI 验收',SkillStatus:'math-writing',CatalogError:'',Busy:false,BackendSaveBlocked:false,AnswerQuote:null,draft_scope:()=>window.InteractiveCase.Scope,persist:async()=>{},can_capture_pdf_box:()=>false,clear_context(){ this.Capture.Snapshot = null; },async send_chat(...Args){ Calls.push(Args); throw Error('Unexpected inference submission'); },refresh:()=>{}};
 		const File = {path:Context.Path,extension:'md',stat:{size:Note.length}};
 		const App = {vault:{getName:()=>'disposable-interactive-fixture',getFileByPath:Path=>Path===File.path?File:null,cachedRead:async()=>Note},workspace:{getLeavesOfType:()=>[],getLeaf:()=>({openFile:async(File, Options)=>{ Opened.push({path:File.path,options:Options}); }})}};
 		const View = new Sidebar.CodexView({}, Owner); View.contentEl = Root; Object.assign(View.app,App);
@@ -207,7 +207,7 @@
 		const P=Panel.getBoundingClientRect(),S=Select.getBoundingClientRect();
 		check('speed-label-and-width', Select.labels[0]?.textContent.startsWith("速度") && S.width>0 && S.left>=P.left && S.right<=P.right+1);
 		Owner.supports_ultrafast=()=>false;Owner.refresh();
-		check('legacy-bridge-ultrafast-not-attempted', Select.options[Select.selectedIndex].disabled && Select.options[Select.selectedIndex].textContent.includes("需更新远程桥"));
+		check('unsupported-ultrafast-not-attempted', Select.options[Select.selectedIndex].disabled && Select.options[Select.selectedIndex].textContent.includes("不可用"));
 		Model.serviceTiers=undefined;Owner.supports_ultrafast=()=>true;Owner.refresh();
 		check('missing-catalog-tier-not-substituted', Select.value==="ultrafast" && Select.options[Select.selectedIndex].disabled);
 		Model.serviceTiers=[];Owner.refresh();
@@ -221,7 +221,7 @@
 		check('legacy-confirmed-standard-only-hides-speed', Label.hidden);
 		delete Model.additionalSpeedTiers;
 		Model.serviceTiers=[{id:"ultrafast",name:"Ultrafast"}];Owner.supports_ultrafast=()=>false;Owner.refresh();
-		check('standard-only-old-bridge-keeps-upgrade-hint', !Label.hidden && [...Select.options].some(O=>O.value==="ultrafast" && O.disabled && O.textContent.includes("需更新远程桥")));
+		check('standard-only-hides-unusable-options', Label.hidden && ![...Select.options].some(O=>O.value==="ultrafast"));
 		Owner.supports_ultrafast=()=>true;Settings.Speed="ultrafast";
 		Model.serviceTiers=[{id:"priority",name:"Fast"},{id:"ultrafast",name:"Ultrafast"}];Owner.refresh();
 		check('supported-speed-reappears', !Label.hidden && Select.checkVisibility() && !Select.disabled && Select.value==="ultrafast");
@@ -302,7 +302,7 @@
 			input_value(2); input_value(1.5,'a'); await choose(0);
 			const OldPanel = panel(), OldInput = slider(), OldDetail = require_element('.codex-symbol-detail',OldPanel), OldPath = require_element('.codex-plot-path',OldPanel), OldCurve = OldPath.getAttribute('d'), Delayed = gate(Spec.symbols[1].meaning);
 			symbol_button(1).click(); await started(Delayed.Gate);
-			if(Kind === 'session') { Owner.Session = C.B; } else { C.Scope = C.OriginalScope + '-other'; Owner.Remote.Enabled = true; }
+			if(Kind === 'session') { Owner.Session = C.B; } else { C.Scope = C.OriginalScope + '-other'; }
 			const Saved = JSON.stringify(stored()), OpenCount = C.Opened.length, CopyCount = E.clipboard.length;
 			OldInput.value = '4'; OldInput.dispatchEvent(new Event('input',{bubbles:true}));
 			check('late-' + Kind + '-slider-does-not-mutate-cached-svg', OldPath.getAttribute('d') === OldCurve);
@@ -314,7 +314,7 @@
 			check('late-' + Kind + '-events-are-inert', JSON.stringify(stored()) === Saved && C.Opened.length === OpenCount && E.clipboard.length === CopyCount && !Owner.AnswerQuote && !View.Input.value && OldDetail.querySelector('.codex-symbol-meaning').textContent === Spec.symbols[0].meaning);
 			View.refresh(); await settle();
 			check(Kind + '-parameters-isolated', value() === 0 && value('a') === 1); input_value(3);
-			Owner.Session = C.A; C.Scope = C.OriginalScope; Owner.Remote.Enabled = false; View.refresh(); await settle();
+			Owner.Session = C.A; C.Scope = C.OriginalScope; View.refresh(); await settle();
 			check(Kind + '-A-B-A-restores-parameters', value() === 2 && value('a') === 1.5,{t:value(),a:value('a')});
 			// A cached old chart may have received the late DOM event; readback must agree with persisted parameters.
 		}

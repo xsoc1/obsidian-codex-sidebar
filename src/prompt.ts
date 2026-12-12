@@ -58,12 +58,10 @@ export interface HostEnvironment
 
 const VaultReadPolicy = "当前用户授权的阅读范围包括整个当前笔记库. 由你依据任务需要自行决定读取哪些相关笔记, 不局限于附带选区. 问题不依赖笔记时直接回答，不因收到位置而例行查库。需要核对当前 Markdown 时，优先按位置给出的 path 调用 obsidian_cli_read 的 read；有 offset_utf16 时从其稍前的非负 offset 起，用较短 length 覆盖定位点，核对内容后再决定是否按版本分页。行号不是字符偏移。不要用文本 read 读取 PDF 二进制。其他材料可先用搜索、目录、链接和大纲定位, 再按需补读定义、前置结论和原文; 不一次上传整个 vault, 不把未读内容当作已知. 保留每次读取的来源和截断事实. 只读权限不妨碍生成供用户确认的修改预览, 但不授权模型直接写入. 不跨 vault, 不读取隐藏配置、认证或凭据文件, 不将读权限扩展成任意命令权限.";
 
-const RemoteInstructions = "这是独立的 iPad/远程 Obsidian 会话. CLI 在 Windows, 用户界面在客户端. 当前笔记以每轮源快照为准, 电脑同步副本可能过时. 只读工具读取的是电脑副本, 不声称看到了 iPad 屏幕、未同步文件或其他会话. 修改只生成提案, 写入由当前客户端确认并执行; 补全也只返回待确认建议.";
-
 export function client_instructions(Instructions: string, Environment: HostEnvironment | null, SourceRules = ""): string
 {
 	const Custom = migrate_instructions(Instructions.trim() ? Instructions : DefaultInstructions);
-	const Work = editing_instructions([SourceRules, VaultReadPolicy, Environment ? "" : RemoteInstructions, Custom].filter(Boolean).join("\n\n"));
+	const Work = editing_instructions([SourceRules, VaultReadPolicy, Custom].filter(Boolean).join("\n\n"));
 	return Environment ? environment_instructions(Work, Environment) : Work;
 }
 
@@ -162,7 +160,7 @@ export function build_prompt(Question: string, Context: ContextSnapshot | null, 
 			`笔记: ${Context.Path}`,
 			`模式: ${Context.Mode}; 范围: ${Context.Kind}; 映射: ${Context.Mapping}; ${Location}`,
 			`标题: ${Context.Heading || "未定位"}; 捕获时间: ${Context.CapturedAt}`,
-			`捕获版本: ${Context.Version ?? "未知"}. 这是客户端当时快照, 远程工具可能读取 Windows 的不同同步副本.`,
+			`捕获版本: ${Context.Version ?? "未知"}. 这是当时的笔记快照，可能与当前版本不同。`,
 			Context.SelectedTruncated === true ? "选区因长度限制已截断." : Context.SelectedTruncated === false ? "选区完整." : Context.Truncated ? "旧快照已截断，未分别记录选区和背景完整性." : "",
 			Context.ContextTruncated === true ? "捕获的来源片段已截断." : "",
 			Context.SelectedText ? `用户选中的渲染文本或精确源文本:\n${Context.SelectedText}` : "",
@@ -207,7 +205,7 @@ export function derived_message_prompt(Message: { Text: string; Prompt?: string;
 
 export function assert_quote_read_capability(Quote: AnswerQuote | null | undefined, BodyVersionsAvailable: boolean): void
 {
-	if(Quote?.SourceTruncated && Quote.SourceVersion && !BodyVersionsAvailable) { throw new Error("该引用需要按原消息版本补读, 当前桥尚不支持正文版本分页; 请升级独立桥. 原引用与草稿保留."); }
+	if(Quote?.SourceTruncated && Quote.SourceVersion && !BodyVersionsAvailable) { throw new Error("该引用需要按原消息版本补读, 当前连接不支持正文版本分页; 请改用支持历史读取的连接. 原引用与草稿保留."); }
 	if(Quote?.SourceTruncated && !Quote.SourceText && !Quote.SourceVersion) { throw new Error("该引用缺少可核验的原文版本, 请重新选择原回答; 未用无关前缀替代选区."); }
 }
 

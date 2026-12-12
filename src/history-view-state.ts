@@ -13,7 +13,7 @@ export function history_source_index(Messages: readonly ChatMessage[])
 }
 export function operation_label(Status: string): string
 {
-	return ({ local: "本地已保存 · 待同步", queued: "本地已保存 · 待同步", received: "服务端已接收", submitting: "正在提交 · 结果待核对", unknown: "提交结果待核对", "submission-unknown": "提交结果待核对", running: "正在生成", completed: "已完成", cancelled: "已取消", failed: "失败", deleted: "会话已删除 · 保留核对信息" } as Record<string, string>)[Status] ?? "操作状态未知";
+	return ({ local: "本地已保存 · 待发送", queued: "本地已保存 · 待发送", received: "已接收", submitting: "正在提交 · 结果待核对", unknown: "提交结果待核对", "submission-unknown": "提交结果待核对", running: "正在生成", completed: "已完成", cancelled: "已取消", failed: "失败", deleted: "会话已删除 · 保留核对信息" } as Record<string, string>)[Status] ?? "操作状态未知";
 }
 export function followup_index(Messages: readonly ChatMessage[], ActiveTurn?: string | null)
 {

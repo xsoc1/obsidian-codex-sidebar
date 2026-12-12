@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { DeltaSyncClient } from "../src/sync/client";
-import { SyncServerStore } from "../src/sync/server-store";
+import { DeltaSyncClient } from "./fixtures/legacy-sync/client";
+import { SyncServerStore } from "./fixtures/legacy-sync/server-store";
 import { prepare_conflict_resolution, pending_conflicts, merge_conflict_resolutions, verify_conflict_resolutions } from "../src/sync/conflicts";
 import { merge_sync_metadata } from "../src/sync/metadata";
 import { restore_sessions } from "../src/sessions";
 import { create_send_operation } from "../src/sync/operations";
-import { BlobCache } from "../src/sync/blob-cache";
+import { BlobCache } from "./fixtures/legacy-sync/blob-cache";
 import { content_digest, entity_key } from "../src/sync/types";
 import { load_state_file, write_state_file } from "../src/runtime/state-store";
 

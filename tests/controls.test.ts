@@ -59,7 +59,7 @@ test("Ultrafast is a separately advertised Codex speed, never an upgrade or fall
 	assert.equal(bridge_run_options(Ultra.model, "low", "ultrafast", [Ultra]).serviceTier, "ultrafast");
 	assert.equal(bridge_run_options(Ultra.model, "low", "fast", [Ultra]).serviceTier, "priority");
 	assert.equal(bridge_run_options(Ultra.model, "low", undefined, [Ultra]).serviceTier, "default");
-	assert.throws(() => run_options(Saved, [Ultra], false), /独立桥未确认支持 Ultrafast/);
+	assert.throws(() => run_options(Saved, [Ultra], false), /当前连接不支持 Ultrafast/);
 	assert.throws(() => run_options(Saved, Models), /未报告 Ultrafast 支持/);
 	assert.throws(() => bridge_run_options(Ultra.model, "low", "superfast", [Ultra]), /不支持此 Codex 速度档位/);
 });

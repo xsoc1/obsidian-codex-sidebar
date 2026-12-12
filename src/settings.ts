@@ -46,7 +46,7 @@ export class CodexSettings extends PluginSettingTab
 		{
 			const Active = this.Owner.Backend;
 			Connection.setDesc(Active ? backend_name(Active) + " · " + (Active.Model || "Agent 当前模型")
-				: this.Owner.Remote.Enabled ? "电脑上的独立远程桥" : "本机 Codex");
+				: this.Owner.connection_label());
 		};
 		UpdateConnection();
 		const Saved = this.Owner.connection_choices();
@@ -135,12 +135,12 @@ export class CodexSettings extends PluginSettingTab
 					finally { Button.setDisabled(false); }
 				}));
 		}
-		new Setting(this.containerEl).setName("环境检查").setDesc("检查完整运行包、登录、模型目录、math-writing、Obsidian 当前库与远程能力, 不自动发起推理或修改配置.").addButton(Button => Button.setButtonText("开始检查").onClick(async () =>
+		new Setting(this.containerEl).setName("环境检查").setDesc(this.Owner.Backend || Platform.isMobileApp ? "检查当前连接与模型配置，不发起推理。" : "检查运行包、登录、模型目录、math-writing 和 Obsidian 当前库，不发起推理。").addButton(Button => Button.setButtonText("开始检查").onClick(async () =>
 		{
 			Button.setDisabled(true); try { await this.Owner.diagnose_environment(); } finally { Button.setDisabled(false); }
 		}));
 		const Notes = this.Owner.NoteSessions;
-		new Setting(this.containerEl).setName("完整会话备份").setDesc("读取当前连接的全部历史及操作凭证后导出 JSON, 包含原文与冲突决议. 读取失败时不生成不完整备份; 配对密钥不包含在导出中.").addButton(Button => Button.setButtonText("导出会话").onClick(async () =>
+		new Setting(this.containerEl).setName("完整会话备份").setDesc("读取当前连接的全部历史及操作凭证后导出 JSON, 包含原文与冲突决议. 读取失败时不生成不完整备份; 请妥善保管导出文件.").addButton(Button => Button.setButtonText("导出会话").onClick(async () =>
 		{
 			Button.setDisabled(true);
 			try
@@ -176,67 +176,27 @@ export class CodexSettings extends PluginSettingTab
 					await this.Owner.persist();
 				});
 			});
-		new Setting(this.containerEl).setName("独立远程连接").setDesc("iPad 使用独立后台 Codex 进程和会话记录. 桌面本机会话单独保留.").addToggle(Toggle => Toggle.setValue(this.Owner.Remote.Enabled).setDisabled(Platform.isMobileApp).onChange(async Value =>
+		if(Platform.isMobileApp || this.Owner.Backend)
 		{
-			try
-			{
-				await this.Owner.set_remote_mode(Value);
-				this.display();
-			}
-			catch(ErrorValue)
-			{
-				new Notice(error_text(ErrorValue));
-			}
-		}));
-		let RemoteUrl = this.Owner.Remote.Url;
-		let RemoteToken = this.Owner.Remote.Token;
-		let RemoteTransport = this.Owner.Remote.Transport ?? "browser";
-		new Setting(this.containerEl).setName("远程服务地址").setDesc("填写电脑私有 HTTPS 地址. 地址与密钥只保存在此设备, 不写入同步的桌面设置.").addText(Value => Value.setValue(RemoteUrl).setPlaceholder("https://电脑地址:8445").onChange(Text => { RemoteUrl = Text.trim(); }));
-		new Setting(this.containerEl).setName("配对密钥").addText(Value =>
-		{
-			Value.inputEl.type = "password";
-			Value.setValue(RemoteToken).onChange(Text => { RemoteToken = Text.trim(); });
-		});
-		if(Platform.isMobileApp)
-		{
-			new Setting(this.containerEl).setName("移动网络传输").setDesc("浏览器请求超时时可手动切换原生请求, 绕过网页 CORS 预检. 两种方式都不自动重发; 原生请求超时后可能仍在服务端进行.").addDropdown(Value => Value.addOption("browser", "浏览器 Fetch").addOption("native", "Obsidian 原生请求").setValue(RemoteTransport).onChange(Text => { RemoteTransport = Text as "browser" | "native"; }));
+			new Setting(this.containerEl).setName("数学写作").setDesc("API 直连和本机 Agent 使用插件内置数学规则。");
 		}
-		new Setting(this.containerEl).setName("连接电脑上的独立 Codex")
-			.setDesc(`远程 API Key 由电脑上的桥配置. ${this.Owner.Remote.Enabled ? this.Owner.Status : ""}`.trim())
-			.addButton(Button => Button.setButtonText("保存并连接").onClick(async () =>
+		else
 		{
-			Button.setDisabled(true).setButtonText("连接中...");
-			try
+			new Setting(this.containerEl).setName("math-writing 技能").setDesc(`${this.Owner.SkillStatus}. 从本机 Codex 的 skills/list 自动发现，聊天与补全每次加载；不更改全局配置。`).addButton(Button => Button.setButtonText("重新检查").onClick(async () =>
 			{
-				await this.Owner.configure_remote(RemoteUrl, RemoteToken, RemoteTransport);
-				new Notice("独立远程会话已连接");
+				try
+				{
+					await this.Owner.ensure_connection();
+					this.Owner.MathWritingSkill = null;
+					await this.Owner.ensure_math_skill();
+				}
+				catch(ErrorValue)
+				{
+					new Notice(error_text(ErrorValue));
+				}
 				this.display();
-			}
-			catch(ErrorValue)
-			{
-				this.Owner.Status = error_text(ErrorValue);
-				this.Owner.refresh();
-				new Notice(error_text(ErrorValue));
-			}
-			finally
-			{
-				Button.setDisabled(false).setButtonText("保存并连接");
-			}
-		}));
-		new Setting(this.containerEl).setName("math-writing 技能").setDesc(this.Owner.Backend ? "当前连接使用插件内置数学规则. Codex 连接可加载已启用的 math-writing." : `${this.Owner.SkillStatus}. 从${this.Owner.Remote.Enabled ? "Windows 服务端" : "本机"} Codex 的 skills/list 自动发现, 聊天与补全每次通过 skill 输入加载. 技能未安装或被禁用时明确报错; 不更改全局配置.`).addButton(Button => Button.setButtonText("重新检查").setDisabled(!!this.Owner.Backend).onClick(async () =>
-		{
-			try
-			{
-				await this.Owner.ensure_connection();
-				this.Owner.MathWritingSkill = null;
-				await this.Owner.ensure_math_skill();
-			}
-			catch(ErrorValue)
-			{
-				new Notice(error_text(ErrorValue));
-			}
-			this.display();
-		}));
+			}));
+		}
 		new Setting(this.containerEl).setName("数学内容修改准则").setDesc("题目可判断并标注补充条件; 完整答案最小修补, 需推倒重来时先由你决定; 解题思路严格沿原路线证明; 模仿原稿语言. 固定随请求注入, 自定义工作提示词仍保留.");
 		new Setting(this.containerEl).setName("修改与还原缓存保留轮数").setDesc("默认 1. 修改预览生成后, 或采用/安全还原后重新计时, 在同一会话后续完成 N 轮对话时清理对应预览和还原数据. 输入 1-1000 或“永不”. 未采用预览也会到期; 聊天和笔记保留, 旧记录不追溯清理. " + (this.Owner.Edits?.Cache.Error ?? "")).addText(Value => Value.setValue(this.Owner.Edits?.Cache.Turns === 0 ? "永不" : String(this.Owner.Edits?.Cache.Turns ?? 1)).setPlaceholder("1 或 永不").onChange(async Text =>
 		{
@@ -246,7 +206,7 @@ export class CodexSettings extends PluginSettingTab
 			try { await this.Owner.Edits?.Cache.set_turns(Turns); } catch(ErrorValue) { new Notice(error_text(ErrorValue)); }
 		}));
 		let ConfirmEdits = false;
-		new Setting(this.containerEl).setName("本设备修改记录").setDesc("普通聊天的修改提案、原文基线与撤销记录仅存本设备, 不随远程聊天覆盖. 导出含原文, 请自行保管. 清除后不能采用或安全撤销旧提案, 不会改动笔记.")
+		new Setting(this.containerEl).setName("本设备修改记录").setDesc("普通聊天的修改提案、原文基线与撤销记录仅存本设备, 不会自动同步. 导出含原文, 请自行保管. 清除后不能采用或安全撤销旧提案, 不会改动笔记.")
 			.addButton(Button => Button.setButtonText("导出记录").onClick(() => { if(this.Owner.Edits) { export_edits(this.app, this.Owner.Edits.Store.export_records()); } }))
 			.addButton(Button => Button.setButtonText("清除记录...").onClick(async () =>
 			{
@@ -256,7 +216,7 @@ export class CodexSettings extends PluginSettingTab
 				this.display();
 			}));
 		let ConfirmClear = false;
-		new Setting(this.containerEl).setName("PDF 页图缓存").setDesc("页图在当前设备单独保存, 远程桥按配对设备隔离. 清除会保留聊天和修改记录, 但缺少原图的请求不能重发. 不会删除 PDF 或撤回模型已收到的图片.").addButton(Button => Button.setButtonText("清除页图缓存...").onClick(async () =>
+		new Setting(this.containerEl).setName("PDF 页图缓存").setDesc("页图在当前设备单独保存, 清除会保留聊天和修改记录, 但缺少原图的请求不能重发. 不会删除 PDF 或撤回模型已收到的图片.").addButton(Button => Button.setButtonText("清除页图缓存...").onClick(async () =>
 		{
 			if(!ConfirmClear) { ConfirmClear = true; Button.setButtonText("确认清除本设备页图"); return; }
 			Button.setDisabled(true);
@@ -274,7 +234,7 @@ export class CodexSettings extends PluginSettingTab
 				await this.Owner.persist();
 			}
 		}));
-		if(!this.Owner.Remote.Enabled && !this.Owner.Backend)
+		if(!Platform.isMobileApp && !this.Owner.Backend)
 		{
 			new Setting(this.containerEl).setName("Obsidian CLI 路径").setDesc("默认检测当前 Obsidian 安装的 Obsidian.com, 将实际路径和 vault 注入工作提示词. 也可填写自定义路径.").addText(TextValue => TextValue.setValue(this.Owner.State.Settings.ObsidianCliPath).onChange(async Value =>
 			{
@@ -319,6 +279,9 @@ export class CodexSettings extends PluginSettingTab
 				this.Owner.refresh();
 				await this.Owner.persist();
 			}));
-		new Setting(this.containerEl).setName("重新连接").addButton(Button => Button.setButtonText("重连 Codex").onClick(() => void this.Owner.reconnect()));
+		if(!this.Owner.needs_api_setup)
+		{
+			new Setting(this.containerEl).setName("重新连接").addButton(Button => Button.setButtonText(this.Owner.Backend ? "重连当前服务" : "重连 Codex").onClick(() => void this.Owner.reconnect()));
+		}
 	}
 }
