@@ -79,6 +79,39 @@ test("waiting for PDF verification clears immediately and sends the frozen text,
 	resume(); await sending; assert.equal(sent,"first"); assert.equal(V.Input.value,"next"); assert.equal(V.DraftStore.load().Text,"next"); assert.equal(V.DraftStore.held().length,0);
 });
 
+test("only a deliberate current-page attachment can send a full snapshot, once, with failed handoff recovery", async () =>
+{
+	const { V } = fixture();
+	V.Owner.AnswerQuote = null;
+	const Page = { ...Snapshot, Kind: "当前位置", Text: "private-page" };
+	V.Owner.Capture.Snapshot = Page;
+	assert.equal(V.current_material().Context, null);
+	V.accept_attachment(Page, "scope", "session");
+	V.Input.value = "这个例子呢？";
+	const Sent: string[] = [];
+	V.Owner.send_chat = async (_Q: string, C: ContextSnapshot | null) => { Sent.push(C?.Text ?? "no material"); return Sent.length > 1; };
+	await V.send_input("question"); assert.equal(V.current_material().Context.Text, "private-page");
+	await V.send_input("question"); assert.equal(V.current_material().Context, null);
+	V.Input.value = "无关问题"; await V.send_input("question");
+	assert.deepEqual(Sent, ["private-page", "private-page", "no material"]);
+	V.Owner.Capture.Snapshot = Snapshot; V.Input.value = "选区"; await V.send_input("question");
+	assert.equal(Sent.at(-1), Snapshot.Text); assert.equal(V.current_material().Context, null);
+});
+
+test("legacy automatically captured body stays recoverable but cannot ride an ordinary new question", async () =>
+{
+	const { V, Data } = fixture(); V.sync_draft();
+	const Context = { ...Snapshot, Kind: "当前位置", Text: "old-page" };
+	V.DraftStore.save("旧问题", { Context, ContextOrigin:"automatic", Quote:null }, 0);
+	const Next = fixture(Data).V;
+	Next.Owner.AnswerQuote = null; Next.Owner.Capture.Snapshot = null; Next.sync_draft();
+	assert.equal(Next.DraftRestore, true); assert.equal(Next.Input.value, "旧问题");
+	let Calls = 0; Next.Owner.send_chat = async () => { Calls++; return true; };
+	await Next.send_input("question");
+	assert.equal(Calls, 0); assert.equal(Next.DraftStore.load().Context.Text, "old-page");
+	assert.equal(Next.save_draft(true), true); assert.equal(Next.DraftStore.load().Context, null);
+});
+
 test("a failed local draft handoff never sends or leaves the original stuck as an in-flight draft",async()=>{
 	const {V}=fixture(); V.Input.value="first"; V.sync_draft(); V.save_draft(true);
 	const S=V.DraftStore, write=S.save.bind(S); let sends=0;

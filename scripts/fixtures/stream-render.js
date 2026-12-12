@@ -38,7 +38,12 @@ HTMLElement.prototype.addClass = function(Name) { this.classList.add(Name); };
 async function exercise_context_panel(View, Root, Owner)
 {
 	const Snapshot = {Path:'原创讲义/矩阵交换子.md',Kind:'当前位置',Mode:'阅读',Mapping:'源块',CapturedAt:'fixture-time',LineStart:3,LineEnd:6,Heading:'交换子的线性',Text:'固定矩阵 X 后，考察 [X,Y] 对 Y 的线性。',SelectedText:'',Truncated:false};
-	Owner.Capture.Snapshot = Snapshot; View.refresh();
+	View.forget_attachment(); Owner.State.Settings.AutoCapture = true;
+	Owner.Capture.reading_path = () => Snapshot.Path;
+	Owner.Capture.Snapshot = null; View.refresh();
+	const LocationOnly = Root.querySelector('.codex-context-trigger').textContent.includes('仅位置') && Root.textContent.includes('仅附阅读位置') && !Root.textContent.includes(Snapshot.Text);
+	if(!LocationOnly) throw Error('Missing location-only state: '+View.ContextElement.textContent);
+	View.accept_attachment(Snapshot, View.draft_scope(), Owner.Session.Id);
 	const Trigger = Root.querySelector('.codex-context-trigger'), Panel = document.getElementById(Trigger.getAttribute('aria-controls'));
 	const Body = Panel.querySelector('.codex-context-popover-body'), Close = Panel.querySelector('button');
 	const Input = View.Input, Draft = Input.value = '尚未发送的中文草稿', Messages = Root.querySelector('.codex-messages');

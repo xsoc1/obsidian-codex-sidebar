@@ -14,7 +14,7 @@ export function history_field(Message: ChatMessage, Field: string): string | und
 {
 	if(Field === "text") { return Message.Text; }
 	if(Field === "prompt" && Message.Role === "user") { return Message.Prompt ?? build_prompt(Message.Text, Message.Context ?? null, Message.Quote ?? null); }
-	if(Field === "source") { return Message.Task?.WriteUnit?.Text ?? Message.Context?.Text ?? Message.Task?.Source?.Text; }
+	if(Field === "source") { return Message.Task?.WriteUnit?.Text ?? (Message.Context?.Mapping === "仅位置" ? undefined : Message.Context?.Text) ?? Message.Task?.Source?.Text; }
 	if(Field === "quote_source") { return Message.Quote?.SourceText; }
 	return undefined;
 }

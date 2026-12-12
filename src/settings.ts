@@ -305,13 +305,14 @@ export class CodexSettings extends PluginSettingTab
 			await this.Owner.persist();
 			this.display();
 		}));
-		new Setting(this.containerEl).setName("自动捕获选区").setDesc("选中文字后更新上下文卡片. 点击快捷动作或发送按钮后提问.").addToggle(Toggle => Toggle
+		new Setting(this.containerEl).setName("自动定位与选区").setDesc("普通提问只发送笔记路径和阅读位置。选中文字后，可随问题附上选区；关闭后仍可手动捕获。").addToggle(Toggle => Toggle
 			.setValue(this.Owner.State.Settings.AutoCapture).onChange(async Value =>
 			{
 				this.Owner.State.Settings.AutoCapture = Value;
+				this.Owner.refresh();
 				await this.Owner.persist();
 			}));
-		new Setting(this.containerEl).setName("默认附带上下文").addToggle(Toggle => Toggle
+		new Setting(this.containerEl).setName("默认附带上下文").setDesc("未选段时不附正文或页图。Codex 自行判断是否补读，API 直连需要手动提供原文。").addToggle(Toggle => Toggle
 			.setValue(this.Owner.State.Settings.AttachContext).onChange(async Value =>
 			{
 				this.Owner.State.Settings.AttachContext = Value;

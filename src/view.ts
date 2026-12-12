@@ -532,6 +532,7 @@ export class CodexView extends ItemView
 	private automatic_snapshot(): ContextSnapshot | null
 	{
 		const Snapshot = this.Owner.Capture.Snapshot;
+		if(this.Owner.State.Settings.AutoCapture === false || Snapshot?.Kind !== "选区") { return null; }
 		return this.Attachment && (this.Attachment.Scope !== this.draft_scope() || this.Attachment.SessionId !== this.Owner.Session.Id) && Snapshot === this.Attachment.Snapshot ? null : Snapshot;
 	}
 	private material_snapshot(): ContextSnapshot | null
@@ -558,7 +559,7 @@ export class CodexView extends ItemView
 	{
 		const Restored = structuredClone(Material.Context);
 		if(!Restored?.Pair) { this.Owner.Capture.Snapshot = Restored; } this.Owner.AnswerQuote = structuredClone(Material.Quote);
-		this.Attachment = Material.Context && Material.ContextOrigin === "explicit" ? { Scope: this.draft_scope(), SessionId: this.Owner.Session.Id, Snapshot: Restored! } : null;
+		this.Attachment = Material.Context && (Material.ContextOrigin === "explicit" || Material.Context.Kind === "当前位置") ? { Scope: this.draft_scope(), SessionId: this.Owner.Session.Id, Snapshot: Restored! } : null;
 		if(Material.Context) { this.Owner.State.Settings.AttachContext = true; }
 	}
 	private clear_material(): void
@@ -654,7 +655,8 @@ export class CodexView extends ItemView
 			if(Draft && (Draft.Text || Draft.Quote || Draft.ContextOrigin === "explicit"))
 			{
 				const Current = this.current_material();
-				if(!Current.Context && !Current.Quote && !Existing) { this.restore_material(this.DraftMaterial); }
+				if(Draft.Context?.Kind === "当前位置" && Draft.ContextOrigin !== "explicit") { this.DraftRestore = true; }
+				else if(!Current.Context && !Current.Quote && !Existing) { this.restore_material(this.DraftMaterial); }
 				else { this.DraftRestore = JSON.stringify(Current) !== JSON.stringify(this.DraftMaterial); }
 				if(Draft.Context && Draft.Quote && Draft.ContextOrigin === undefined) { this.DraftRestore = true; }
 			}
@@ -698,6 +700,14 @@ export class CodexView extends ItemView
 				this.DraftRestore = false; this.save_draft(); this.refresh();
 			});
 			Restore.disabled = this.input_blocked();
+			if(!this.DraftMaterial.Quote && this.DraftMaterial.Context?.Kind === "当前位置" && this.DraftMaterial.ContextOrigin !== "explicit")
+			{
+				const Skip = this.button(this.DraftStatus, "不附旧原文", () =>
+				{
+					if(!this.input_blocked() && this.save_draft(true)) { this.refresh(); }
+				});
+				Skip.disabled = this.input_blocked();
+			}
 		}
 		for(const D of Rows)
 		{
@@ -765,6 +775,13 @@ export class CodexView extends ItemView
 		this.SendingDraft = Held; this.Input.value = "";
 		if(this.Owner.AnswerQuote === Quote) { this.Owner.AnswerQuote = null; }
 		if(this.Attachment?.Snapshot === Context) { this.Attachment = null; }
+		const Taken = Context && this.Owner.Capture.Snapshot === Context;
+		if(Taken) { this.Owner.Capture.Snapshot = null; }
+		const Restore = () =>
+		{
+			this.Owner.AnswerQuote = Quote; this.Attachment = Attachment;
+			if(Taken && !this.Owner.Capture.Snapshot) { this.Owner.Capture.Snapshot = Context; }
+		};
 		const VacatedAttachment = this.Attachment, Cleared = this.current_material(), AttachEnabled = this.Owner.State.Settings.AttachContext;
 		const SameMaterial = () => { const M = this.current_material(); return AttachEnabled === this.Owner.State.Settings.AttachContext && M.Context === Cleared.Context && M.Quote === Cleared.Quote && M.ContextOrigin === Cleared.ContextOrigin; };
 		let Accepted = false, Failure = "";
@@ -772,7 +789,7 @@ export class CodexView extends ItemView
 		{
 			if(!this.save_draft(true))
 			{
-				this.Input.value = Text; this.Owner.AnswerQuote = Quote; this.Attachment = Attachment;
+				this.Input.value = Text; Restore();
 				if(Store.load()?.Revision === Held.Revision) { Store.release(Held.Revision); }
 				throw Error(this.DraftError);
 			}
@@ -795,7 +812,7 @@ export class CodexView extends ItemView
 					// A different window may have edited the draft while this one was waiting.
 					const Saved = Store.save(Text, Material, this.DraftRevision);
 					this.DraftRevision = Saved?.Revision ?? 0; this.Input.value = Text;
-					if(SameMaterial()) { this.Owner.AnswerQuote = Quote; this.Attachment = Attachment; }
+					if(SameMaterial()) { Restore(); }
 					else { this.DraftRestore = true; }
 					this.DraftMaterial = Material;
 					Store.release(Held.Revision);
@@ -804,6 +821,7 @@ export class CodexView extends ItemView
 			}
 			catch(E) { Failure = error_text(E); if(this.DraftStore === Store) { this.HeldDrafts = [Held, ...this.HeldDrafts.filter(D => D.Revision !== Held.Revision)]; } }
 			this.SendingDraft = null;
+			if(Same() && (Taken || Attachment)) { this.refresh(); }
 			if(Same() && Failure) { this.DraftError = Failure; }
 			this.refresh_compose_summary(); this.refresh_quote(); this.refresh_draft_status();
 			void this.Owner.NoteSessions?.flush();
@@ -868,8 +886,9 @@ export class CodexView extends ItemView
 		this.PdfBoxButton.hidden = !this.Owner.can_capture_pdf_box();
 		this.SelectionPreview.update(Snapshot, !!Material.Context);
 		this.refresh_compose_summary();
-		this.describe_context();
-		const ControlOwner = JSON.stringify([this.draft_scope(), Session.Id]);
+		const Reading = !Snapshot && !Material.Quote && this.Owner.State.Settings.AutoCapture ? this.Owner.Capture.reading_path() : null;
+		this.describe_context(Reading);
+		const ControlOwner = JSON.stringify([this.draft_scope(), Session.Id, Reading]);
 		const ContextKey = this.ContextOwner === ControlOwner && this.ContextValue === Snapshot && this.ContextQuoteValue === Material.Quote ? this.ContextKey : JSON.stringify([ControlOwner, Snapshot, Material.Quote]);
 		this.ContextOwner=ControlOwner;
 		this.ContextValue = Snapshot;
@@ -884,9 +903,9 @@ export class CodexView extends ItemView
 				this.button(Reference, "取消引用", () => this.cancel_quote());
 				this.button(Reference, "返回被引用回答", () => void this.reveal_message(Material.Quote!.MessageId, Material.Quote!));
 			}
-			if(Snapshot)
+			const Attachment = Snapshot || Reading ? this.ContextElement.createDiv({ cls: "codex-context-attachment" }) : null;
+			if(Attachment)
 			{
-				const Attachment = this.ContextElement.createDiv({ cls: "codex-context-attachment" });
 				const Label = Attachment.createEl("label", { cls: "codex-context-label" });
 				const Checkbox = Label.createEl("input", { type: "checkbox" });
 				Checkbox.checked = this.Owner.State.Settings.AttachContext;
@@ -896,8 +915,15 @@ export class CodexView extends ItemView
 					this.save_draft(true); this.refresh();
 					void this.Owner.persist();
 				});
-				Label.createSpan({ text: "附带到提问" });
-				this.button(Attachment, "清除上下文", () => this.clear_material());
+				Label.createSpan({ text: Reading ? "仅附阅读位置" : "附带到提问" });
+				if(Snapshot) { this.button(Attachment, "移除附件", () => this.clear_material()); }
+			}
+			if(Reading)
+			{
+				this.ContextElement.createDiv({ text: Reading, cls: "codex-message-context" });
+			}
+			else if(Snapshot && Attachment)
+			{
 				this.pair_controls(this.ContextElement,Snapshot);
 				if(Snapshot.PdfTarget?.Kind === "text") { this.button(Attachment, "补充同页图像", () => this.supplement_pdf(Snapshot)); }
 				if(Snapshot.PdfTarget?.Kind === "text" && Snapshot.Pdf)
@@ -945,10 +971,10 @@ export class CodexView extends ItemView
 		void this.Owner.NoteSessions?.flush();
 	}
 
-	private describe_context(): void
+	private describe_context(Reading: string | null): void
 	{
 		const Material = this.current_material(), Snapshot = Material.Context;
-		this.ContextPanel?.describe([Material.Quote ? "引用" : "", Snapshot?.Pair ? ({pin:"已留甲段",manual:"甲乙对读",agent:"跨文件候选"}[Snapshot.Pair.Mode]) : Snapshot ? `${Snapshot.Kind}${Snapshot.Pdf ? ` · ${Snapshot.Pdf.Pages.length}/2 图` : ""}` : ""].filter(Boolean).join(" + ") || "未附带");
+		this.ContextPanel?.describe([Material.Quote ? "引用" : "", Snapshot?.Pair ? ({pin:"已留甲段",manual:"甲乙对读",agent:"跨文件候选"}[Snapshot.Pair.Mode]) : Snapshot ? `${Snapshot.Kind}${Snapshot.Pdf ? ` · ${Snapshot.Pdf.Pages.length}/2 图` : ""}` : ""].filter(Boolean).join(" + ") || (Reading && this.Owner.State.Settings.AttachContext ? "仅位置" : "未附带"));
 	}
 
 	reveal_pdf_context(): void { this.ContextPanel?.show(true); }

@@ -720,11 +720,13 @@ test("native note event handlers in the mobile-safe bundle switch locally withou
 		const Old = P.State.ActiveId; source_view(F, "A.md", "# A\n\n$x=1$."); F.emit("file-open");
 		assert.equal(P.NoteSessions.Data.Enabled, true); assert.equal(P.NoteSessions.Path, "A.md");
 		Object.assign(P.State.Settings, { Model: "saved-model", Effort: "xhigh", Fast: true }); const Settings = JSON.stringify(P.State.Settings);
-		await P.NoteSessions.flush(); const A = P.State.ActiveId; assert.notEqual(A, Old); assert.ok(P.State.Sessions.some((Value: any) => Value.Id === Old)); assert.equal(P.Capture.Snapshot.Path, "A.md");
-		P.Session.Messages.push({ Id: "original", Role: "user", Text: "original question", Context: structuredClone(P.Capture.Snapshot) });
+		await P.NoteSessions.flush(); const A = P.State.ActiveId; assert.notEqual(A, Old); assert.ok(P.State.Sessions.some((Value: any) => Value.Id === Old)); assert.equal(P.Capture.Snapshot, null);
+		const APosition = P.default_position();
+		assert.equal(APosition.Path, "A.md"); assert.equal(APosition.Mapping, "仅位置");
+		P.Session.Messages.push({ Id: "original", Role: "user", Text: "original question", Context: APosition });
 		P.Busy = true; source_view(F, "B.md", "# B\n\n$x=2$."); F.emit("active-leaf-change"); F.emit("file-open"); await P.NoteSessions.flush();
-		assert.equal(P.State.ActiveId, A); assert.equal(P.Capture.Snapshot.Path, "A.md");
-		P.Busy = false; await P.NoteSessions.flush(); const B = P.State.ActiveId; assert.notEqual(A, B); assert.equal(P.Capture.Snapshot.Path, "B.md");
+		assert.equal(P.State.ActiveId, A); assert.equal(P.Session.Messages[0].Context.Path, "A.md"); assert.equal(P.Capture.Snapshot, null);
+		P.Busy = false; await P.NoteSessions.flush(); const B = P.State.ActiveId; assert.notEqual(A, B); assert.equal(P.default_position().Path, "B.md");
 		assert.equal(P.State.Sessions.find((Value: any) => Value.Id === A).Messages[0].Context.Path, "A.md");
 		const Sidebar = F.Views.get("codex-sidebar-view")!({}); Sidebar.Input = { value: "中文草稿" };
 		P.app.workspace.getLeavesOfType = (Type: string) => Type === "codex-sidebar-view" ? [{ view: Sidebar }] : [];
@@ -733,7 +735,7 @@ test("native note event handlers in the mobile-safe bundle switch locally withou
 		P.app.workspace.activeLeaf = { view: { getViewType: () => "codex-sidebar-view" } }; F.emit("active-leaf-change"); assert.equal(P.State.ActiveId, A);
 		assert.equal(JSON.stringify(P.State.Settings), Settings); assert.equal(P.State.Sessions.length, 3); assert.equal(F.browser_requests(), 0); assert.equal(P.NoteSessions.Error, "");
 		assert.equal(JSON.stringify(P.State).includes("codex-sidebar-note-sessions"), false);
-		P.State.Settings.AutoCapture = false; source_view(F, "C.md", "# Private capture opt-out"); F.emit("file-open"); await P.NoteSessions.flush(); assert.equal(P.Capture.Snapshot, null);
+		P.State.Settings.AutoCapture = false; source_view(F, "C.md", "# Private capture opt-out"); F.emit("file-open"); await P.NoteSessions.flush(); assert.equal(P.Capture.Snapshot, null); assert.equal(P.default_position(), null);
 	}
 	finally { P.onunload(); }
 });
@@ -753,7 +755,7 @@ test("warm note switches expose the right source before disk I/O, queued revisit
 		{
 			const Done = visit(Name);
 			await wait_until(() => P.Session.Id === Id && !P.NoteSessions.Switching, "warm note ready without releasing disk");
-			await Done; assert.equal(P.Capture.Snapshot.Path, Name + ".md");
+			await Done; assert.equal(P.default_position().Path, Name + ".md");
 		}
 		assert.equal(P.Writes.Stats.coalesced - Before, 2);
 		assert.equal(JSON.parse(F.Files.get(P.RemoteStatePath)!).ActiveId, B);
@@ -786,7 +788,7 @@ for(const Fails of [false, true]) test("obsolete history load cannot select or b
 		P.refresh=()=>{seen.push(P.Session.Id);refresh();};
 		P.ensure_session_history=async(id:string)=>{if(id===A){Enter.resolve();await Release.Promise;if(Fails)throw Error("obsolete load failed");}return load(id);};
 		const first=visit("A"); await Enter.Promise; void visit("B"); Release.resolve(); await first; await P.NoteSessions.flush();
-		assert.equal(P.Session.Id,B);assert.ok(!seen.includes(A));assert.equal(P.Capture.Snapshot.Path,"B.md");
+		assert.equal(P.Session.Id,B);assert.ok(!seen.includes(A));assert.equal(P.default_position().Path,"B.md");
 	}
 	finally { Release.resolve(); P.onunload(); }
 });
@@ -813,6 +815,66 @@ test("bridge restore retains locally linked note sessions and the intended activ
 		assert.equal(P.State.Settings.EditScope, "captured");
 	}
 	finally { P.onunload(); }
+	}
+});
+
+test("a normal mobile question sends only the click-time location; replay ignores refocus and keeps the two-input skill contract", async () =>
+{
+	const Calls: any[] = [], Http = bootstrap_http();
+	const F = await mobile_fixture(async Params => { if(Params.body) { Calls.push(JSON.parse(Params.body)); } return Http(Params); });
+	const P = F.Instance, V = F.Views.get("codex-sidebar-view")!({});
+	P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture";
+	try
+	{
+		const View = source_view(F, "Example.md", "# marker-heading\n\nmarker-body");
+		let Reads = 0;
+		View.getViewData = () => { Reads++; return "marker-body"; };
+		F.emit("file-open"); await P.NoteSessions.flush();
+		V.Input = { value: "为什么这里成立？" }; V.refresh_quote = () => {};
+		V.sync_draft(); V.save_draft(true);
+		View.editor.getCursor = () => ({ line: 2, ch: 1 });
+		await V.send_input("question");
+		const User = P.Session.Messages.find((M:any) => M.Role === "user");
+		assert.equal(User.Context.LineStart, 2); assert.equal(User.Context.Mapping, "仅位置");
+		assert.equal(User.Context.Text, ""); assert.equal(User.Sources.length, 0);
+		assert.match(User.ContextLabel, /第 3 行 · 仅位置/);
+		const Turns = () => Calls.filter(C => C.method === "turn/start").map(C => C.params.input);
+		assert.equal(Turns().length, 1);
+		const Input = Turns()[0]; assert.equal(Input.length, 2); assert.equal(Input[1].name, "math-writing");
+		assert.match(Input[0].text, /"path":"Example.md"/); assert.match(Input[0].text, /"line_start":3/);
+		assert.equal(Reads, 0); assert.doesNotMatch(JSON.stringify([Calls, P.State]), /marker-(body|heading)/);
+		P.handle_message({ method:"turn/completed", params:{ threadId:"fixture-thread", turn:{ id:"fixture-turn", status:"completed" } } });
+		P.Capture.LastView = source_view(F, "Other.md", "marker-other");
+		assert.equal(await P.resend_message(User.Id), true);
+		assert.equal(Turns()[1][0].text, Input[0].text);
+		assert.deepEqual(P.Session.Messages.find((M:any) => M.Role === "user").Context, User.Context);
+	}
+	finally { P.onunload(); }
+});
+
+test("a PDF question uses only a physical page even when the cached file is an image; opt-out sends neither", async () =>
+{
+	for(const Enabled of [true, false])
+	{
+		const Requests: any[] = [], Http = bootstrap_http();
+		const F = await mobile_fixture(async Params => { if(Params.body) { Requests.push(JSON.parse(Params.body)); } return Http(Params); });
+		const P = F.Instance, V = F.Views.get("codex-sidebar-view")!({});
+		P.Remote.Url = "https://example.test"; P.Remote.Token = "fixture";
+		try
+		{
+			const Root = { isConnected:true, ownerDocument:{}, querySelectorAll:()=>[], querySelector:(S:string) => S.includes(".pdf-page-input") ? { value:"17" } : S.includes("input[type=number]") ? { value:"98" } : null, getBoundingClientRect:()=>({}) };
+			P.Capture.LastView = { file:{ path:"scan.pdf",extension:"pdf" }, containerEl:Root, getViewType:()=>"pdf" };
+			P.Capture.Snapshot = { Kind:"当前位置", Path:"scan.pdf", Text:"old-page", Pdf:{ Pages:[{ Number:3 }] } };
+			P.State.Settings.AttachContext = Enabled;
+			V.Input = { value:"如何理解？" }; V.refresh_quote = () => {};
+			await V.send_input("question");
+			const Input = Requests.find(R => R.method === "turn/start").params.input;
+			assert.equal(Input.length, 2); assert.doesNotMatch(JSON.stringify(Input), /old-page|type":"image/);
+			const User = P.Session.Messages.find((M:any) => M.Role === "user");
+			if(Enabled) { assert.match(Input[0].text, /"pdf_page":17/); assert.equal(User.Context.ReadingPage, 17); }
+			else { assert.equal(Input[0].text,"如何理解？"); assert.equal(User.Context, null); }
+		}
+		finally { P.onunload(); }
 	}
 });
 

@@ -61,6 +61,7 @@ function usable_sources(Refs: unknown): SourceReference[]
 
 export function source_reference(Context: ContextSnapshot, Host: SourceReference["Host"] = "client-snapshot"): SourceReference[]
 {
+	if(Context.Mapping === "仅位置") { return []; }
 	try { safe_source_path(Context.Path); } catch { return []; }
 	if(typeof Context.Text !== "string") { return []; }
 	if(Context.Pdf) { try { validate_pdf(Context.Pdf); } catch { return []; } }

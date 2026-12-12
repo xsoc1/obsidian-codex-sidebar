@@ -5,6 +5,7 @@ import {
 	MarkdownRenderer, MarkdownView, Component, FileSystemAdapter, Modal, editorInfoField, Platform, requestUrl, parseYaml, type App, type FileView, type TFile
 } from "obsidian";
 import { ContextCapture } from "./context";
+import { position_label } from "./reading-position";
 import { build_prompt, derived_message_prompt, assert_quote_read_capability, DefaultInstructions, client_instructions, migrate_instructions, instruction_items, type ContextSnapshot, type AnswerQuote } from "./prompt";
 import { answer_quote, answer_status } from "./quote";
 import { followup_summary } from "./followup";
@@ -720,7 +721,7 @@ export default class CodexSidebarPlugin extends Plugin
 			}
 			this.observe_note_file(); this.refresh();
 		}));
-		this.registerEvent(this.app.workspace.on("file-open", () => { this.sync_pdf_toolbar(); this.observe_note_file(); }));
+		this.registerEvent(this.app.workspace.on("file-open", () => { this.Capture.track_view(); this.sync_pdf_toolbar(); this.observe_note_file(); this.refresh(); }));
 		this.registerEvent(this.app.vault.on("rename", (File, Old) =>
 		{
 			try
@@ -792,8 +793,6 @@ export default class CodexSidebarPlugin extends Plugin
 					await this.choose_session(Id, true, { Current, Revisit });
 					if(!Current() || Router?.Pending || this.State.ActiveId !== Id) { return; }
 					this.Capture.track_view();
-					const View = this.Capture.LastView;
-					if(this.State.Settings.AutoCapture && note_file_path(View) === Path) { await this.Capture.capture("选区", View) ?? await this.Capture.capture("当前位置", View); }
 				}
 			});
 		}
@@ -1023,13 +1022,17 @@ export default class CodexSidebarPlugin extends Plugin
 		const Capture = () =>
 		{
 			this.CaptureTimer = null;
-			if(this.NoteSessions?.Pending || this.NoteSessions?.Switching) { return; }
+			if(!this.State.Settings.AutoCapture || this.NoteSessions?.Pending || this.NoteSessions?.Switching) { return; }
 			if(this.Capture.PdfPending) { this.queue_capture(); return; }
+			const Before = this.Capture.Snapshot;
 			void this.Capture.capture("选区").then(Snapshot =>
 			{
-				if(Snapshot && !this.Unloaded)
+				if(this.Unloaded) { return; }
+				if(Snapshot) { this.refresh(); }
+				else if(Finished && Before?.Kind === "选区" && this.Capture.Snapshot === Before)
 				{
-					this.refresh();
+					// Clicking back into the note drops the previous automatic selection, not a pinned attachment.
+					this.Capture.Snapshot = null; this.refresh();
 				}
 			}).catch(() => {});
 		};
@@ -1800,11 +1803,25 @@ export default class CodexSidebarPlugin extends Plugin
 		return false;
 	}
 
+	private default_position(): ContextSnapshot | null
+	{
+		const Settings = this.State.Settings;
+		return Settings.AutoCapture && Settings.AttachContext ? this.Capture.reading_position() : null;
+	}
+
 	async send_chat(Question: string, Context: ContextSnapshot | null, Quote: AnswerQuote | null, Options: { Mode?: ComposeAction; Scope?: EditScope; Role?: EditRole; MaterialOrigin?: "explicit" | "automatic" } = {}): Promise<boolean>
 	{
 		if(this.BackendSaveBlocked || this.Busy || this.ChatPreparing || this.Runtime.BlocksInput || this.SessionDeleting || this.Capture.Suspended || this.NoteSessions?.Switching) { return false; }
 		if(Context?.Pair && Options.Mode === "edit") { new Notice("对读材料只用于提问；请先清除对读，另选修改目标"); return false; }
-		if(Options.Mode !== "edit") { return this.send_message(Question, Context, Quote, null, undefined, { MaterialOrigin: Options.MaterialOrigin }); }
+		if(Options.Mode !== "edit")
+		{
+			// Only new, unquoted questions follow the reader. Replay goes straight to send_message.
+			if(!Quote && (!Context || Options.MaterialOrigin === "automatic" && Context.Kind === "当前位置"))
+			{
+				Context = this.default_position();
+			}
+			return this.send_message(Question, Context, Quote, null, undefined, { MaterialOrigin: Context?.Mapping === "仅位置" ? "automatic" : Options.MaterialOrigin });
+		}
 		const Ticket = this.Runtime.begin(this.local_scope(), this.Session.Id);
 		this.ChatPreparing = true; this.StartedAt = Date.now(); this.Activity = "准备修改目标"; this.refresh();
 		try
@@ -1813,7 +1830,7 @@ export default class CodexSidebarPlugin extends Plugin
 			if(!this.Edits) { throw new Error("本设备修改记录不可用, 请先导出检查, 不会覆盖旧数据"); }
 			if(Quote) { throw new Error("当前引用的是助手回答, 请取消引用并捕获要修改的笔记"); }
 			if(!this.State.Settings.AttachContext) { throw new Error("修改需要附带目标原文, 请打开附带上下文并捕获笔记"); }
-			if(!Context)
+			if(!Context || Context.Mapping === "仅位置")
 			{
 				this.Capture.track_view(); Context = await preparation_step(this.Capture.capture("选区", undefined, Ticket.Controller.signal), Ticket, this.Runtime) ?? await preparation_step(this.Capture.capture("当前位置", undefined, Ticket.Controller.signal), Ticket, this.Runtime);
 			}
@@ -1838,7 +1855,7 @@ export default class CodexSidebarPlugin extends Plugin
 		finally { if(!this.Runtime.Active || this.Runtime.Active === Ticket) { this.ChatPreparing = false; if(!this.Busy) { this.Activity = ""; } this.refresh(); } }
 	}
 
-	async send_message(Question: string, Context = this.State.Settings.AttachContext ? this.Capture.Snapshot : null, Quote: AnswerQuote | null = null, Task: TaskSpec | null = null, Resume?: { MessageId: string; OperationId: string }, Material: { MaterialOrigin?: "explicit" | "automatic"; ContinuesMessageId?: string } = {}): Promise<boolean>
+	async send_message(Question: string, Context = this.default_position(), Quote: AnswerQuote | null = null, Task: TaskSpec | null = null, Resume?: { MessageId: string; OperationId: string }, Material: { MaterialOrigin?: "explicit" | "automatic"; ContinuesMessageId?: string } = {}): Promise<boolean>
 	{
 		if(this.BackendSaveBlocked) { this.Status = "回答已收到，尚未保存；请先重试保存"; this.refresh(); return false; }
 		if(Task && Task.Action !== "edit") { new Notice("旧版学习任务仅保留历史记录. 请通过提问或生成修改预览发起新请求."); return false; }
@@ -1862,7 +1879,7 @@ export default class CodexSidebarPlugin extends Plugin
 			{
 				const Prompt = Task ? task_prompt(Task) : build_prompt(Question.trim(), Context, Quote);
 				if(Prompt.length > 95000) { throw new Error("本轮输入超过已核对的协议上限, 请缩小来源或分段; 历史不删除"); }
-				Message = { Id: crypto.randomUUID(), Role: "user", ...Material, Text: Task ? question_label(Task) : Question.trim(), Prompt, Context: Context ? structuredClone(Context) : null, Quote: Quote ? structuredClone(Quote) : null, Task: PublicTask, ContextLabel: Quote ? "追问选中的回答 / 渲染选区 + 原回答 Markdown" : Context ? `${Context.Path} / ${Context.Kind} / ${Context.Mapping}` : undefined, Sources: [...(Context ? source_reference(Context, Target.Remote ? "client-snapshot" : "desktop-read") : []), ...structuredClone(Quote?.SourceReferences??[])] };
+				Message = { Id: crypto.randomUUID(), Role: "user", ...Material, Text: Task ? question_label(Task) : Question.trim(), Prompt, Context: Context ? structuredClone(Context) : null, Quote: Quote ? structuredClone(Quote) : null, Task: PublicTask, ContextLabel: Quote ? "追问选中的回答 / 渲染选区 + 原回答 Markdown" : Context?.Mapping === "仅位置" ? position_label(Context) : Context ? `${Context.Path} / ${Context.Kind} / ${Context.Mapping}` : undefined, Sources: [...(Context ? source_reference(Context, Target.Remote ? "client-snapshot" : "desktop-read") : []), ...structuredClone(Quote?.SourceReferences??[])] };
 				const Refs = message_pdf_refs(Message); if(Refs.length > 2) { throw new Error("每轮最多两张 PDF 图片, 整页和局部图共同占用名额"); }
 				Intent = await send_intent(Target.Scope, Session.Id, Message.Id, { Prompt, Context: Message.Context, Quote: Message.Quote, Task: PublicTask, ...(Message.ContinuesMessageId?{ContinuesMessageId:Message.ContinuesMessageId}:{}), ...(Message.MaterialOrigin?{MaterialOrigin:Message.MaterialOrigin}:{}), PdfRefs: Refs, Run: { Model: this.State.Settings.Model, Effort: this.State.Settings.Effort, Fast: this.State.Settings.Fast, ...(this.State.Settings.Speed === "ultrafast" ? { Speed: this.State.Settings.Speed } : {}), Scope: Target.Scope, ...(this.Backend ? { Backend: structuredClone(this.Backend) } : {}) } });
 				this.Runtime.check(Ticket); Message.OperationId = Intent.Id; Ticket.OperationId = Intent.Id;

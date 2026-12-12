@@ -13,7 +13,7 @@ export function is_pdf_view(ViewValue: View | null | undefined): ViewValue is Fi
 
 export function pdf_location(Root: HTMLElement, Kind: "选区" | "当前位置"): { Pages: number[]; SelectedText: string; Truncated: boolean } | null
 {
-	const SelectionValue = Root.ownerDocument.defaultView?.getSelection();
+	const SelectionValue = Kind === "选区" ? Root.ownerDocument.defaultView?.getSelection() : null;
 	const RangeValue = SelectionValue?.rangeCount ? SelectionValue.getRangeAt(0) : null;
 	const Selected = Kind === "选区" && !!RangeValue && !RangeValue.collapsed && Root.contains(RangeValue.commonAncestorContainer) && !!SelectionValue?.toString().trim();
 	if(Kind === "选区" && !Selected) { return null; }
@@ -30,7 +30,7 @@ export function pdf_location(Root: HTMLElement, Kind: "选区" | "当前位置")
 	if(!Candidates.length)
 	{
 		if(Selected) { throw new Error("无法定位 PDF 选区页码, 请用“选择 PDF 页”指定页面"); }
-		const Input = Root.querySelector<HTMLInputElement>(".page-number-input, #pageNumber, .pdf-toolbar input[type=number]");
+		const Input = Root.querySelector<HTMLInputElement>(".pdf-page-input, .page-number-input, #pageNumber");
 		const Page = Number(Input?.value);
 		if(!Number.isInteger(Page) || Page < 1) { throw new Error("无法定位当前 PDF 页, 请用“选择 PDF 页”指定页面"); }
 		return { Pages: [Page], SelectedText: "", Truncated: false };

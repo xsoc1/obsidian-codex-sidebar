@@ -7,6 +7,8 @@ import { context_window, index_markdown, type ContextWindow } from "./markdown-b
 import type { PdfCaptureRequest } from "./pdf/types";
 import { native_pdf_text_target } from "./pdf/native-view";
 import { PdfTextRangeError, type PdfTarget } from "./pdf/target";
+import { editor_position, position_snapshot, preview_position } from "./reading-position";
+import { safe_source_path } from "./safe-source-path";
 
 type CaptureDocument = { Path: string; Index: ReturnType<typeof index_markdown>; Version?: Promise<string> };
 
@@ -43,20 +45,47 @@ export class ContextCapture
 	{
 		const ActiveFile = this.App.workspace.getActiveFile();
 		const Active = this.App.workspace.activeLeaf?.view;
+		// When the sidebar takes focus, prefer the actual reading pane over another tab of the same file.
+		const Recent = this.App.workspace.getMostRecentLeaf?.()?.view;
+		const Reader = Recent instanceof MarkdownView || is_pdf_view(Recent) ? Recent : null;
 		const View = this.App.workspace.getActiveViewOfType(MarkdownView)
 			?? (is_pdf_view(Active) ? Active : null)
+			?? (Reader && (!ActiveFile || Reader.file?.path === ActiveFile.path) ? Reader : null)
+			?? (this.LastView?.containerEl.isConnected && this.LastView.file?.path === ActiveFile?.path ? this.LastView : null)
 			?? this.App.workspace.getLeavesOfType("pdf").map(Leaf => Leaf.view).find(Value => is_pdf_view(Value) && Value.file?.path === ActiveFile?.path)
 			?? this.App.workspace.getLeavesOfType("markdown").map(Leaf => Leaf.view)
 				.find(Value => Value instanceof MarkdownView && Value.file?.path === ActiveFile?.path)
-			?? (this.LastView?.containerEl.isConnected ? this.LastView : null)
-			?? this.App.workspace.getLeavesOfType("markdown").map(Leaf => Leaf.view)
-				.find(Value => Value instanceof MarkdownView);
-		if(View)
+			?? (!ActiveFile && !Recent && this.LastView?.containerEl.isConnected ? this.LastView : null);
+		const Path = (View as FileView | null)?.file?.path ?? "";
+		if(this.LastView !== View || this.LastPath !== Path)
 		{
-			if(this.LastView !== View || this.LastPath !== (View as FileView).file?.path) { this.Generation++; }
-			this.LastView = View as MarkdownView | FileView;
-			this.LastPath = this.LastView.file?.path ?? "";
+			this.clear();
+			this.LastView = View as MarkdownView | FileView | null;
+			this.LastPath = Path;
 		}
+	}
+
+	reading_path(): string | null
+	{
+		const View = this.LastView;
+		if(this.Suspended || !View?.file || !View.containerEl.isConnected || !(View instanceof MarkdownView || is_pdf_view(View))) { return null; }
+		try { return safe_source_path(View.file.path); } catch { return null; }
+	}
+
+	reading_position(): ContextSnapshot | null
+	{
+		const Path = this.reading_path(), View = this.LastView;
+		if(!Path || !View) { return null; }
+		const Mode = View instanceof MarkdownView && View.getMode() !== "preview" ? "编辑" : "阅读";
+		try
+		{
+			if(View instanceof MarkdownView)
+			{
+				return position_snapshot(Path, Mode, Mode === "编辑" ? editor_position(View) : preview_position(View, this.Blocks));
+			}
+			return position_snapshot(Path, Mode, { Page: pdf_location(View.containerEl, "当前位置")?.Pages[0] });
+		}
+		catch { return position_snapshot(Path, Mode, {}); } // The reader may still be laying out this file.
 	}
 
 	async capture(Kind: "选区" | "当前位置", View = this.LastView, Signal?: AbortSignal): Promise<ContextSnapshot | null>

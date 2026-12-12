@@ -4,7 +4,7 @@
 
 从 2.0.0-beta.4 起, iPad 和桌面可以用 API Key 直接连接 OpenAI、DeepSeek、OpenCode Go、Google AI Studio 或 OpenAI 兼容服务. 也可使用原有独立远程桥. Windows 另有后台 Agent 入口. [连接方式与设置](docs/backends.md)
 
-**[2.0.5 正式版](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.0.5)**：流式回答只更新正在续写的消息。公式后追加中文时保留已排好的行内公式，上翻阅读时减少反复排版。[实测与复验](docs/releases/2.0.5.md)
+**[2.1.0 正式版](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.1.0)**：看到「上下文 · 仅位置」时，直接提问即可。侧栏只告诉模型你正在读哪份文件、哪几行或 PDF 哪一页，不附正文或页图。本机和远程 Codex 再按问题决定是否补读。[使用与验证](docs/releases/2.1.0.md)
 
 点击「提问」或「生成修改预览」，输入框立即腾空，可以接着写。没发出去时，原文会恢复；如果你已经动过输入框，可在下方展开「保留的发送草稿」找回原文。
 
@@ -39,7 +39,7 @@
 
 `math-writing` 目前是独立私有依赖, 本仓库不提供其下载包, 也不承诺它由 OpenAI 官方供应. 已取得技能的用户按 Codex 支持目录安装启用, 再在插件设置中运行“环境检查”. 获取边界与安装说明见 [开发与依赖](docs/development.md).
 
-**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **2.0.5**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
+**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **2.1.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
 
 **手动安装**:
 
@@ -62,9 +62,11 @@ iPad 可在插件设置中选择服务商和模型，填写临时 Key 或通过 
 
 1. 点击 Obsidian 工具栏上的机器人图标, 打开侧栏.
 2. 在“模型与选项”中选择模型和思考档次.
-3. 选中笔记文字, 或点 **上下文 → 捕获当前位置**. PDF 可直接框选, 也可用“选择 PDF 页”指定来源.
+3. 不选材料时，发送瞬间定位。要明确提供原文，可选中文字或点 **上下文 → 捕获当前位置**；PDF 也可直接框选或用“选择 PDF 页”指定来源。
 4. 输入问题后点击 **提问**, 或按 Enter. Shift+Enter 换行.
 5. 需要修改笔记时, 点击 **生成修改预览**, 核对差异后再确认写入.
+
+「仅位置」只约束本轮自动提供的新材料，不会清除已有对话。API 直连等快照模式不能查库；涉及具体段落、扫描页或尚未同步的改动，请主动选段或框选。取消勾选「仅附阅读位置」可连路径也不发。
 
 点 **上下文** 可临时预览来源; 再点一次、点面板外或按 Esc 收起, 不清除已附带的内容. 其他控制区记住开合状态. 在回答中选中文字, 可使用“追问这段”. “随笔记切换会话”“修改范围”、补全和工作提示词在插件设置中调整.
 

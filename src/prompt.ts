@@ -5,6 +5,7 @@ import { InteractiveRules, V028InteractiveRules } from "./interactive/rules";
 import { V017InteractiveRules } from "./interactive/legacy";
 import { V019InteractiveRules } from "./interactive/legacy-v19";
 import { LegacyInstructions, PreviousInstructions, PriorDefaultInstructions, V09DefaultInstructions, V0111DefaultInstructions } from "./exposition/legacy";
+import { position_prompt } from "./reading-position";
 export { LegacyInstructions, PreviousInstructions, PriorDefaultInstructions, V09DefaultInstructions, V0111DefaultInstructions, EditingRules };
 
 const CurrentInstructions = `你是 Obsidian 侧栏中的 Codex 助手, 帮助用户阅读、学习、研究数学与计算机科学. 默认用中文, 按用户要求解释、检查证明、展开思路或编写讲义.
@@ -54,7 +55,7 @@ export interface HostEnvironment
 	Cli: string;
 }
 
-const VaultReadPolicy = "当前用户授权的阅读范围包括整个当前笔记库. 由你依据任务需要自行决定读取哪些相关笔记, 不局限于附带选区. 先用搜索、目录、链接和大纲定位, 再按需补读定义、前置结论和原文; 不一次上传整个 vault, 不把未读内容当作已知. 保留每次读取的来源和截断事实. 只读权限不妨碍生成供用户确认的修改预览, 但不授权模型直接写入. 不跨 vault, 不读取隐藏配置、认证或凭据文件, 不将读权限扩展成任意命令权限.";
+const VaultReadPolicy = "当前用户授权的阅读范围包括整个当前笔记库. 由你依据任务需要自行决定读取哪些相关笔记, 不局限于附带选区. 问题不依赖笔记时直接回答，不因收到位置而例行查库。需要核对当前 Markdown 时，优先按位置给出的 path 调用 obsidian_cli_read 的 read；有 offset_utf16 时从其稍前的非负 offset 起，用较短 length 覆盖定位点，核对内容后再决定是否按版本分页。行号不是字符偏移。不要用文本 read 读取 PDF 二进制。其他材料可先用搜索、目录、链接和大纲定位, 再按需补读定义、前置结论和原文; 不一次上传整个 vault, 不把未读内容当作已知. 保留每次读取的来源和截断事实. 只读权限不妨碍生成供用户确认的修改预览, 但不授权模型直接写入. 不跨 vault, 不读取隐藏配置、认证或凭据文件, 不将读权限扩展成任意命令权限.";
 
 const RemoteInstructions = "这是独立的 iPad/远程 Obsidian 会话. CLI 在 Windows, 用户界面在客户端. 当前笔记以每轮源快照为准, 电脑同步副本可能过时. 只读工具读取的是电脑副本, 不声称看到了 iPad 屏幕、未同步文件或其他会话. 修改只生成提案, 写入由当前客户端确认并执行; 补全也只返回待确认建议.";
 
@@ -93,6 +94,8 @@ export function instruction_items(Instructions: string)
 
 export interface ContextSnapshot
 {
+	ReadingOffset?: number;
+	ReadingPage?: number;
 	Pair?: import("./paired-reading").ReadingPair;
 	Path: string;
 	Mode: "编辑" | "阅读";
@@ -102,7 +105,7 @@ export interface ContextSnapshot
 	LineStart: number | null;
 	LineEnd: number | null;
 	Heading: string;
-	Mapping: "源文本" | "源块" | "渲染文本" | "PDF文本层" | "PDF页图";
+	Mapping: "源文本" | "源块" | "渲染文本" | "PDF文本层" | "PDF页图" | "仅位置";
 	CapturedAt: string;
 	Truncated: boolean;
 	SelectedTruncated?: boolean;
@@ -146,7 +149,8 @@ import { pair_prompt } from "./paired-reading";
 export function build_prompt(Question: string, Context: ContextSnapshot | null, Quote: AnswerQuote | null = null): string
 {
 	let Prompt = Question;
-	if(Context?.Pair) { Prompt += "\n\n" + pair_prompt(Context); }
+	if(Context?.Mapping === "仅位置") { Prompt += "\n\n" + position_prompt(Context); }
+	else if(Context?.Pair) { Prompt += "\n\n" + pair_prompt(Context); }
 	else if(Context)
 	{
 		const Location = Context.Pdf ? `PDF 第 ${Context.Pdf.Pages.map(Page => Page.Number).join(", ")} 页 / 共 ${Context.Pdf.PageCount} 页` : Context.PdfTarget ? `PDF 第 ${Context.PdfTarget.Page} 页` : Context.LineStart === null ? "源行未知" : `第 ${Context.LineStart + 1}-${(Context.LineEnd ?? Context.LineStart) + 1} 行`;
