@@ -47,6 +47,12 @@ export function unique_proof_block(Blocks: readonly MarkdownBlock[], Quote: stri
 /** A neighbouring exercise or an earlier turn is not evidence for the selected problem. */
 export function proof_source(Quote: string, Context: ContextSnapshot | null, Sources: readonly SourceReference[]): SourceReference | undefined
 {
+	if(Context?.Mapping === "仅位置")
+	{
+		const Reads = Sources.filter(R => R.Kind === "tool-read" && R.PathExact === true && R.Path === Context.Path && R.VersionKind === "cli-output" && R.Range && R.Version);
+		const M = locate_symbol({ id: "read", symbol: "条件", meaning: "补读原句", quote: Quote }, [], Reads);
+		return M.Status === "matched" ? M.Source : undefined;
+	}
 	if(!Context || !["源文本", "源块", "PDF文本层"].includes(Context.Mapping)) { return; }
 	const Text = Context.Kind === "选区" ? Context.SelectedText : Context.Text;
 	if(!Text.includes(Quote) || Text.indexOf(Quote) !== Text.lastIndexOf(Quote)) { return; }

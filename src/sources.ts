@@ -1,3 +1,4 @@
+import { current_read_text, verified_output } from "./interactive/reading-link";
 import { as_snapshot, pair_choice, validate_pair } from "./paired-reading";
 import { safe_source_path } from "./safe-source-path";
 export { safe_source_path } from "./safe-source-path";
@@ -176,12 +177,15 @@ export async function locate_source(AppValue: App, Ref: SourceReference, Preview
 		}
 		return { Status: "unknown", Path, Page: Ref.Page, Message: "打开原 PDF 页码; 当时快照保留, 当前版本未知" };
 	}
-	const Editors = AppValue.workspace?.getLeavesOfType("markdown").map(Leaf => Leaf.view as unknown as { file?: { path: string }; getViewData?: () => string }).filter(View => View.file?.path === Path && typeof View.getViewData === "function") ?? [];
-	const OpenText = Editors.map(View => View.getViewData!()), Distinct = [...new Set(OpenText)];
-	if(Distinct.length > 1) { return { Status: "unknown", Path, Message: "同文件的编辑器内容存在差异, 仅打开准确文件; 未将磁盘或另一编辑器内容冒充为当前快照" }; }
-	const Text = Distinct[0] ?? await AppValue.vault.cachedRead(File), Same = Ref.VersionKind === "file-text" && !!Ref.Version && await version_of(Text) === Ref.Version;
+	const Text = await current_read_text(AppValue, File, Path);
+	if(Text === undefined) { return { Status: "unknown", Path, Message: "同文件的编辑器内容存在差异, 仅打开准确文件; 未将磁盘或另一编辑器内容冒充为当前快照" }; }
+	const Same = Ref.VersionKind === "file-text" && !!Ref.Version && await version_of(Text) === Ref.Version;
 	PreviewText?.(Text);
 	if(Same) { return { Status: "exact", Path, Line: Ref.LineStart ?? undefined, Message: "文件版本与捕获时一致" }; }
+	if(Ref.Kind === "tool-read" && Ref.Anchor && Ref.Range && Text.length <= 8 * 1024 * 1024 && await verified_output(Text,Ref) && Text.startsWith(Ref.Anchor, Ref.Range.From))
+	{
+		return { Status:"exact", Path, Line: Text.slice(0,Ref.Range.From).split("\n").length - 1, Message:"版本与实际补读范围一致" };
+	}
 	if(Ref.Anchor)
 	{
 		const From = Text.indexOf(Ref.Anchor);
@@ -215,6 +219,8 @@ export async function open_source(AppValue: App, Ref: SourceReference): Promise<
 
 export function render_sources(AppValue: App, Root: HTMLElement, Refs: readonly SourceReference[], Preview?: (Ref: SourceReference, Button: HTMLButtonElement) => void): void
 {
+	// A verified quote narrows an existing read, it is not an additional file read.
+	Refs = Refs.filter(R => R.Kind !== "tool-read" || !R.Id.startsWith("read-quote-"));
 	if(!Refs.length) { return; }
 	const Details = Root.createEl("details", { cls: "codex-answer-sources" }); Details.createEl("summary", { text: `来源 (${Refs.length})` });
 	const Status = Preview ? null : Details.createDiv({ attr: { role: "status" } });

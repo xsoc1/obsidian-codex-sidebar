@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { RemoteBridge, token_hash } from "../src/bridge";
+import { tool_read_reference } from "../src/sources";
 import type { RpcMessage } from "../src/rpc";
 import { create_send_operation } from "../src/sync/operations";
 import { CheckpointPolicy } from "../src/runtime/checkpoints";
@@ -162,6 +163,38 @@ test("a delayed saved terminal cannot replace the bridge's newer running turn", 
 		await eventually(() => F.Agent.events(0, 2).events.some((E: any) => E.message.method === "turn/completed"));
 		const Turn = (await F.Rpc("bridge/resume", { threadId: "thread" })).thread.turns[0];
 		assert.equal(Turn.id, "newer-turn"); assert.equal(Turn.status, "inProgress"); assert.equal(F.Submits, 1);
+	}
+	finally { await F.cleanup(); }
+});
+
+test("bridge publishes narrowed read evidence after storage succeeds and recovers it without the full page", async () =>
+{
+	const F = await fixture();
+	try
+	{
+		const Q = "设空间完备。", Text = "前".repeat(600) + Q + "后".repeat(120);
+		const Answer = "完整回答\n\n```codex-ui\n" + JSON.stringify({ schemaVersion:1, plots:[], symbols:[], focus:[{ id:"x", title:"完备性", quote:Q }] }) + "\n```";
+		// Replace only the note read. Exercise the real item/turn checkpoint, event log and restart.
+		const Reply = { success:true, contentItems:[{ type:"inputText", text:JSON.stringify({ version:"a".repeat(64), text:Text, total_chars:Text.length, offset:0, truncated:false }) }] };
+		const Ref = tool_read_reference({ command:"read", params:{ path:"Original.md" } },Reply)!;
+		F.Agent.ReadSources.set("thread:turn",[Ref]);
+		F.Agent.ReadPages.remember("thread","turn",Ref,Reply);
+		F.fail(()=>true); F.complete(Answer);
+		assert.equal(F.Agent.events(0,2).events.some((E:any)=>E.message.method==="bridge/source-read"),false);
+		F.fail(()=>false);
+		await eventually(()=>F.Agent.events(0,2).events.some((E:any)=>E.message.method==="turn/completed"));
+		const Events = (await F.Http("/events?after=0&protocol=2")).events;
+		const Hits = Events.filter((E:any)=>E.message.method==="bridge/source-read");
+		assert.equal(Hits.length,1);
+		assert.equal(Hits[0].message.params.source.Range.From,600);
+		assert.ok(Hits[0].seq < Events.find((E:any)=>E.message.method==="item/completed").seq);
+		assert.deepEqual(F.Agent.ReadPages.quotes("thread","turn",Answer),[]);
+		await F.restart();
+		const Recovered = (await F.Http("/state")).state.Sessions[0].Messages.find((M:any)=>M.Id==="a");
+		assert.equal(Recovered.Sources[1].Anchor,Q);
+		assert.equal(Recovered.Sources[1].Host,"windows-copy");
+		assert.ok(!JSON.stringify(Recovered).includes("后".repeat(100)));
+		assert.equal(F.Submits,1);
 	}
 	finally { await F.cleanup(); }
 });

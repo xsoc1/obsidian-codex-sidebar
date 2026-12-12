@@ -1,3 +1,4 @@
+import type { SourceReference } from "../sources";
 import type { InteractivePanelOptions } from "./panel";
 import { locate_symbol, validate_symbol, type SymbolSpec } from "./symbols";
 
@@ -6,7 +7,30 @@ export function ui_element<K extends keyof HTMLElementTagNameMap>(Root: HTMLElem
 	const E = Root.ownerDocument.createElement(Tag); E.className = Class; E.textContent = Text; Root.append(E); return E;
 }
 
-type SymbolViewOptions = Pick<InteractivePanelOptions, "Contexts" | "Sources" | "Markdown" | "OpenSource" | "Followup" | "Active"> & { Status: (Text: string) => void };
+type SymbolViewOptions = Pick<InteractivePanelOptions, "Contexts" | "Sources" | "Markdown" | "Recheck" | "OpenSource" | "Followup" | "Active"> & { Status: (Text: string) => void };
+
+export function offer_recheck(Root: HTMLElement, Quote: string, O: Pick<InteractivePanelOptions,"Recheck"|"Active"|"OpenSource">, OnMatch?: (Ref: SourceReference) => void)
+{
+	if(!O.Recheck) { return; }
+	const B = ui_element(Root, "button", "codex-proof-action", "核对已读范围"); B.type = "button";
+	let Found: SourceReference | undefined;
+	B.addEventListener("click", async () =>
+	{
+		if(!O.Active() || B.disabled) { return; }
+		B.disabled = true;
+		try
+		{
+			Found ??= await O.Recheck!(Quote);
+			if(!O.Active() || !B.isConnected) { return; }
+			if(!Found) { B.textContent = "版本或原句未匹配"; return; }
+			if(OnMatch) { OnMatch(Found); return; }
+			B.textContent = "已核对 · 预览原句"; B.setAttribute("aria-haspopup", "dialog");
+			await O.OpenSource(Found,B);
+		}
+		catch { if(B.isConnected) { B.textContent = "重试核对"; } }
+		finally { B.disabled = false; }
+	});
+}
 
 /** Only a current, live selection may publish asynchronous render/navigation results. */
 export async function render_symbol_detail(Root: HTMLElement, S: SymbolSpec, Options: SymbolViewOptions, Question?: string, AskLabel = "追问此符号"): Promise<void>
@@ -31,6 +55,7 @@ export async function render_symbol_detail(Root: HTMLElement, S: SymbolSpec, Opt
 		if(Safe) { await Options.Markdown(Location.Quote, Quote); } else { Quote.textContent = Location.Quote; }
 		if(!Active()) { return; }
 	}
+	if(Location.Quote && Location.Status === "unverified") { offer_recheck(Root,Location.Quote,Options); }
 	if(Location.Source)
 	{
 		const Ref = Location.Source;

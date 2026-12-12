@@ -48,7 +48,7 @@ function unique_at(Text: string, Part: string): number | undefined
 }
 function origin(Ref: SourceReference): string
 {
-	return JSON.stringify([Ref.Kind, Ref.Path, Ref.PathExact, Ref.CurrentPath, Ref.Version, Ref.VersionKind, Ref.CapturedAt, Ref.Host, Ref.Page, Ref.ImageKind, Ref.Region]);
+	return JSON.stringify([Ref.Kind, Ref.Path, Ref.PathExact, Ref.CurrentPath, Ref.Version, Ref.VersionKind, Ref.Kind === "tool-read" && Ref.Version ? null : Ref.CapturedAt, Ref.Host, Ref.Page, Ref.ImageKind, Ref.Region]);
 }
 function same_match(A: Match, B: Match): boolean
 {
@@ -135,7 +135,7 @@ export function locate_symbol(Spec: SymbolSpec, Contexts: readonly ContextSnapsh
 			const M: Match = { Ref, Origin: origin(Ref), Key: Segment.Key + ":" + At, From: Segment.From === undefined ? undefined : Segment.From + At, Line: Segment.Line === undefined ? undefined : Segment.Line + Newlines, Column: Newlines ? At - Before.lastIndexOf("\n") - 1 : Segment.Column === undefined ? undefined : Segment.Column + At, Exact: Segment.Exact };
 			const Existing = Matches.find(Value => same_match(Value, M));
 			if(!Existing) { Matches.push(M); }
-			else if(!Existing.Exact && M.Exact) { Object.assign(Existing, M); }
+			else if((!Existing.Exact && M.Exact) || (Ref.Kind === "tool-read" && Ref.Anchor === Quote && Ref.Id.startsWith("read-quote-"))) { Object.assign(Existing, M); }
 			if(Matches.length > 1) { return; }
 		}
 	};
@@ -144,7 +144,10 @@ export function locate_symbol(Spec: SymbolSpec, Contexts: readonly ContextSnapsh
 		if(Matches.length > 1) { break; }
 		if(Ref.Kind === "tool-read")
 		{
-			if(Ref.Anchor) { Add(Ref, { Text: Ref.Anchor, Key: JSON.stringify(["tool-anchor", Ref.Range?.From, Ref.Anchor]), From: Ref.Range?.From }); }
+			if(Ref.Anchor && (!Ref.Range || Ref.Range.To - Ref.Range.From === Ref.Anchor.length))
+			{
+				Add(Ref, { Text: Ref.Anchor, Key: JSON.stringify(["tool-anchor", Ref.Range?.From, Ref.Anchor]), From: Ref.Range?.From });
+			}
 			continue;
 		}
 		// ContextSnapshot is captured on the client. A Windows/unknown-host read

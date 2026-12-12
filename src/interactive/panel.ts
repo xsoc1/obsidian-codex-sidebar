@@ -7,6 +7,7 @@ import { render_plot } from "./plot-view";
 import { render_symbol_detail, symbol_reading } from "./symbol-view";
 import { render_relation, render_walkthrough, structures_reading } from "./structures-view";
 import { mount_proof_basis } from "./proof-basis-view";
+import { mount_focus } from "./focus-view";
 import { proof_blocks } from "./proof-basis";
 
 export interface InteractivePanelOptions
@@ -16,6 +17,10 @@ export interface InteractivePanelOptions
 	Storage: { getItem(Key: string): string | null; setItem(Key: string, Value: string): void };
 	Active: () => boolean;
 	Markdown: (Text: string, Root: HTMLElement) => Promise<void>;
+	FocusRenderer?: () => { render: InteractivePanelOptions["Markdown"]; dispose: () => void };
+	Locate?: (Source: SourceReference) => void;
+	Correct?: () => void;
+	Recheck?: (Quote: string) => Promise<SourceReference | undefined>;
 	OpenSource: (Source: SourceReference, Trigger: HTMLButtonElement) => Promise<string>;
 	Followup: (Question: string, Selection: string) => void;
 	Copy: (Text: string) => Promise<void>;
@@ -49,7 +54,7 @@ export async function render_interactive(Parent: HTMLElement, Body: HTMLElement,
 	};
 	const Pins = new Map<string, Record<string, number>>();
 	let Copy: HTMLButtonElement | undefined;
-	const copy_label = () => Pins.size ? "复制阅读版（含对照参数）" : Spec.relations?.length || Spec.walkthroughs?.length ? "复制阅读版与当前选择" : "复制阅读版与当前参数";
+	const copy_label = () => Spec.focus?.length && !Spec.plots.length ? "复制阅读版" : Pins.size ? "复制阅读版（含对照参数）" : Spec.relations?.length || Spec.walkthroughs?.length ? "复制阅读版与当前选择" : "复制阅读版与当前参数";
 	const plot_parameters = (Id: string, Delimiter = "") =>
 	{
 		const wrap = (V: Record<string, number>) => Delimiter + JSON.stringify(V) + Delimiter;
@@ -140,6 +145,11 @@ export async function render_interactive(Parent: HTMLElement, Body: HTMLElement,
 		const ViewOptions = { ...Options, Active, ShowBasis, Status: (Message: string) => { if(Active()) { Status.textContent = Message; } }, Changed: (Id: string) => { if(Active()) { State.Views = { ...State.Views, [Group.id]: Id }; Save(); } } };
 		const View = await ("nodes" in Group ? render_relation(Panel, Group, State.Views?.[Group.id], ViewOptions) : render_walkthrough(Panel, Group, State.Views?.[Group.id], ViewOptions));
 		Disposers.push(View.dispose);
+	}
+	if(Spec.focus?.length && Output.From !== undefined && Output.To !== undefined)
+	{
+		const Blocks = proof_blocks(Text,Output.From,Output.To);
+		for(const F of Spec.focus) { Disposers.push(mount_focus(Body,Panel,F,Blocks,{ ...Options, Active })); }
 	}
 	Copy = element(Panel, "button", "codex-interactive-copy", copy_label()); Copy.type = "button";
 	Copy.addEventListener("click", () =>

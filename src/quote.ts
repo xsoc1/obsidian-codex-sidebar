@@ -98,7 +98,7 @@ export function quote_blocks(Root: HTMLElement, Range: Range, Markdown: string, 
 {
 	if(!Root.contains(Range.commonAncestorContainer) || Root.dataset.codexAnswerVersion !== text_identity(Markdown)) { return { Mapping: "unknown" }; }
 	if(MessageKey !== undefined && Root.dataset.codexAnswerMessage !== MessageKey) { return { Mapping: "unknown" }; }
-	if([...Root.children].some(N => Range.intersectsNode(N) && !(N as HTMLElement).dataset.codexAnswerBlock && !N.matches(".copy-code-button,.mod-footer,details.codex-proof-basis[data-codex-proof-ui]"))) { return { Mapping: "unknown" }; }
+	if([...Root.children].some(N => Range.intersectsNode(N) && !(N as HTMLElement).dataset.codexAnswerBlock && !N.matches(".copy-code-button,.mod-footer,details.codex-proof-basis[data-codex-proof-ui],button.codex-focus-open[data-codex-proof-ui]"))) { return { Mapping: "unknown" }; }
 	const Known = new Map(markdown_blocks(Markdown).map(B => [B.Id, B]));
 	const Selected = [...Root.querySelectorAll<HTMLElement>("[data-codex-answer-block]")].filter(E => Range.intersectsNode(E)).map(E => Known.get(E.dataset.codexAnswerBlock ?? "")).filter((B): B is MarkdownBlock => !!B);
 	if(!Selected.length) { return { Mapping: "unknown" }; }

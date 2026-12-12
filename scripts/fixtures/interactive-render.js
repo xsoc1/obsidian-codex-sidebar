@@ -21,6 +21,13 @@
 		}
 	}
 	class ItemView extends Component { constructor() { super(); this.app = {}; } }
+	class Modal
+	{
+		constructor() { this.modalEl = document.createElement("section"); this.modalEl.addClass = Name => this.modalEl.classList.add(Name); this.contentEl = this.modalEl.createDiv(); }
+		setTitle(Title) { this.modalEl.setAttribute('aria-label',Title); }
+		open() { document.body.append(this.modalEl); void this.onOpen(); }
+		close() { this.onClose(); this.modalEl.remove(); }
+	}
 	class Notice { constructor(Text) { Evidence.notices.push(String(Text)); } }
 	const Platform = { isMobile: false };
 	window.InteractiveRenderGate = null;
@@ -75,7 +82,7 @@
 			}
 		}
 	} };
-	window.require = Name => Name === 'obsidian' ? { ...BaseRequire(Name), Component, ItemView, Notice, Platform, MarkdownRenderer } : BaseRequire(Name);
+	window.require = Name => Name === 'obsidian' ? { ...BaseRequire(Name), Component, Modal, ItemView, Notice, Platform, MarkdownRenderer } : BaseRequire(Name);
 	Object.defineProperty(navigator, 'clipboard', { configurable:true, value:{writeText:async Text => { Evidence.clipboard.push(Text); }} });
 	for(const Name of ['fetch', 'WebSocket', 'EventSource'])
 	{
@@ -161,7 +168,7 @@
 		const Calls = [], Opened = [], Owner = {Session:A, State:{Sessions:[A,B],Settings:{EditScope:'captured',AttachContext:true,Model:'fixture-model',Effort:'high',Fast:false,Completion:true,ShowUsage:false}},Capture:{Snapshot:null,LastView:null},Models:[{model:'fixture-model',displayName:'离线验收模型',supportedReasoningEfforts:[{reasoningEffort:'high'}]}],Inline:{get_suggestion:()=>null},Status:'离线 UI 验收',SkillStatus:'math-writing',CatalogError:'',Busy:false,BackendSaveBlocked:false,AnswerQuote:null,Remote:{Enabled:false,CacheId:'fixture-other-device'},draft_scope:()=>window.InteractiveCase.Scope,persist:async()=>{},can_capture_pdf_box:()=>false,clear_context(){ this.Capture.Snapshot = null; },async send_chat(...Args){ Calls.push(Args); throw Error('Unexpected inference submission'); },refresh:()=>{}};
 		const File = {path:Context.Path,extension:'md',stat:{size:Note.length}};
 		const App = {vault:{getName:()=>'disposable-interactive-fixture',getFileByPath:Path=>Path===File.path?File:null,cachedRead:async()=>Note},workspace:{getLeavesOfType:()=>[],getLeaf:()=>({openFile:async(File, Options)=>{ Opened.push({path:File.path,options:Options}); }})}};
-		const View = new Sidebar.CodexView({}, Owner); View.contentEl = Root; View.app = App;
+		const View = new Sidebar.CodexView({}, Owner); View.contentEl = Root; Object.assign(View.app,App);
 		window.InteractiveCase = {Root,View,Owner,A,B,Scope,OriginalScope:Scope,Calls,Opened,Checks:[],BeforeMessages:JSON.stringify([A,B]),OriginalText:Text};
 		Owner.refresh = () => View.refresh();
 		View.load(); await View.onOpen(); await settle();
@@ -241,6 +248,9 @@
 		check('local-parameter-output-and-no-network', require_element('input[id$="-t"]',panel()).getAttribute('aria-valuetext') === '2' && panel().querySelector('output').textContent === '2' && E.requests.length === C.InitialRequests && C.Calls.length === 0);
 		check('symbol-meaning-and-conditions', panel().querySelector('.codex-symbol-meaning')?.textContent === Spec.symbols[0].meaning && !!panel().querySelector('.codex-symbol-conditions .math-inline'));
 		const Open = require_element('.codex-symbol-open',panel()); Open.click();
+		for(let Index = 0; Index < 100 && !document.querySelector('.codex-link-preview-footer .mod-cta'); Index++) { await tick(); }
+		await tick(); check('source-button-previews-first',!C.Opened.length && document.querySelector('.codex-link-preview-body')?.textContent.includes('时间参数'));
+		require_element('.codex-link-preview-footer .mod-cta',document).click();
 		for(let Index = 0; Index < 100 && !C.Opened.length; Index++) { await tick(); }
 		check('source-button-actual-navigation', C.Opened.length === 1 && C.Opened[0].path === Context.Path && C.Opened[0].options.eState.line === Note.slice(0,Note.indexOf(Spec.symbols[0].quote)).split('\n').length-1,{opened:C.Opened});
 		await choose(1);
@@ -447,6 +457,78 @@
 		const C = window.InteractiveCase;
 		check('page-reload-restores-parameters-symbol-and-draft', value() === Expected.t && value('a') === Expected.a && symbol_button(1).getAttribute('aria-pressed') === 'true' && C.View.Input.value === Expected.draft && equal(C.Owner.AnswerQuote,Expected.quote) && C.Calls.length === 0);
 		return {checks:C.Checks,storage:stored()};
+	};
+	// Use an authored, portable answer, not personal notes or model credentials.
+	window.exercise_focus = async (Text, Phase) =>
+	{
+		const {Root, View, A, Owner, B, Calls} = window.InteractiveCase;
+		const get = S => require_element(S,Root);
+		const click = Label =>
+		{
+			const Button = [...get('.codex-focus').querySelectorAll('button')].find(B => B.textContent === Label);
+			if(!Button || Button.disabled) { throw Error('Missing enabled action ' + Label + ': ' + get('.codex-focus').textContent.slice(0,160)); }
+			Button.click();
+		};
+		const pane = () => get('.codex-focus');
+		const fits = (Name) =>
+		{
+			const P = pane(), Footer = get('.codex-focus-footer'), Area = get('.codex-reading-area');
+			check(Name, P.scrollWidth <= P.clientWidth+1 && Footer.getBoundingClientRect().bottom <= Area.getBoundingClientRect().bottom+1 && get('.codex-focus-body').clientHeight>70 && get('.codex-messages').inert);
+		};
+		if(Phase === 'formula')
+		{
+			A.Messages[0].Context.Text = Text.split('\n\n')[1];
+			A.Messages[1] = {...A.Messages[1], Text};
+			View.history_changed(A.Id,['question','answer']); await View.render_messages(); await settle();
+			const Log = get('.codex-messages'); Log.scrollTop = 50; window.InteractiveCase.FocusScroll = Log.scrollTop;
+			check('three-focus-entries',card().querySelectorAll('.codex-focus-open').length === 3);
+			get('.codex-focus-math').click(); await tick(); fits('formula-fits');
+			const Eq = () => get('.codex-focus-equation').textContent;
+			const First = Eq(); click('反向看'); await tick(); check('reverse-preserves-direction',Eq() !== First && pane().textContent.includes('不推断逆命题'));
+			click('正向看'); click('下一步'); get('.codex-focus-more').open = true; await tick();
+			check('adjoint-substitutions', get('.codex-focus-pairs').textContent.includes('Tu') && pane().textContent.includes('第二个变量'));
+			return true;
+		}
+		if(Phase === 'proof')
+		{
+			click('原文'); check('verified-quote',pane().textContent.includes('预览原文') && pane().textContent.includes('定位原文'));
+			pane().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await tick();
+			check('return-with-scroll',!Root.querySelector('.codex-focus') && !get('.codex-messages').inert && Math.abs(get('.codex-messages').scrollTop-window.InteractiveCase.FocusScroll)<2);
+			card().querySelectorAll('.codex-focus-open')[1].click();
+			click('下一步'); await tick(); fits('proof-fits');
+			check('proof-state-progress',pane().textContent.includes('极限') && pane().textContent.includes('排除第二个') && pane().textContent.includes('迭代列是基本列'));
+			return true;
+		}
+		if(Phase === 'condition')
+		{
+			click('撤去条件');
+			check('condition-hidden-until-withdrawn',!pane().textContent.includes('对照情形'));
+			click('撤去这一条件'); check('compare-and-check',pane().textContent.includes('反例 ·') && pane().textContent.includes('核对剩余条件'));
+			click('恢复条件'); check('reversible',!pane().textContent.includes('反例 ·'));
+			click('撤去这一条件'); await tick(); fits('condition-fits');
+			return true;
+		}
+		if(Phase === 'game')
+		{
+			click('‹ 返回回答'); card().querySelectorAll('.codex-focus-open')[2].click();
+			get('.codex-focus-form input').value = '0'; click('挑战'); check('choice-validated',pane().textContent.includes('整数'));
+			get('.codex-focus-form input').value = '37'; click('挑战'); await tick();
+			check('game-response',pane().textContent.includes('n=37') && pane().textContent.includes('1/37'));
+			click('重新选择 N'); check('reset-round',!pane().textContent.includes('n=37'));
+			get('.codex-focus-form input').value = '53'; click('挑战'); get('.codex-focus-more').open = true; await tick(); fits('challenge-fits');
+			return true;
+		}
+		click('继续追问'); await settle();
+		check('followup-includes-current-state',View.Input.value.includes('N=53') && !!Owner.AnswerQuote && Calls.length === 0);
+		Owner.AnswerQuote = null;
+		const Draft = Value => { View.Input.value = Value; View.Input.dispatchEvent(new Event('input',{bubbles:true})); };
+		Draft('刚输入的内容');
+		const correct = () => { get('.codex-focus-open').click(); click('原文'); click('不是这里'); };
+		correct(); check('existing-draft-safe',View.Input.value === '刚输入的内容');
+		Draft(''); correct(); check('recover-original-not-resend',View.Input.value.includes(A.Messages[0].Text) && Calls.length === 0 && A.Messages[1].Text === Text);
+		get('.codex-focus-open').click(); Owner.Session = B; View.refresh(); await settle();
+		check('session-switch-dismisses-focus',!Root.querySelector('.codex-focus') && !get('.codex-messages').inert && View.Input.value === '');
+		return window.InteractiveCase.Checks;
 	};
 	window.close_interactive_case = async () =>
 	{

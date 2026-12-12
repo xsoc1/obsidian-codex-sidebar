@@ -2,10 +2,10 @@ import type { MarkdownBlock } from "../markdown-blocks";
 import type { InteractivePanelOptions } from "./panel";
 import { proof_source, unique_proof_block } from "./proof-basis";
 import type { WalkthroughSpec } from "./structures";
-import { ui_element as el } from "./symbol-view";
+import { offer_recheck, ui_element as el } from "./symbol-view";
 import { validate_symbol } from "./symbols";
 
-type Options = Pick<InteractivePanelOptions, "Contexts" | "Sources" | "OpenSource" | "Active" | "Markdown"> & Partial<Pick<InteractivePanelOptions,"Followup">>;
+type Options = Pick<InteractivePanelOptions, "Contexts" | "Sources" | "OpenSource" | "Recheck" | "Active" | "Markdown"> & Partial<Pick<InteractivePanelOptions,"Followup">>;
 
 /** Answer offsets come from the frozen Markdown block binding, never from formatted glyphs. */
 export async function mount_proof_basis(Body: HTMLElement, Panel: HTMLElement, Group: WalkthroughSpec, Blocks: readonly MarkdownBlock[], Options: Options)
@@ -79,7 +79,7 @@ export async function mount_proof_basis(Body: HTMLElement, Panel: HTMLElement, G
 				if(N.sourceQuote && Ref)
 				{
 					quote(Row, N.sourceQuote);
-					action(Row, "查看本题原句", Btn => { void Options.OpenSource(Ref, Btn).catch(() => { if(Options.Active()) { Btn.textContent = "来源预览未打开"; } }); }).setAttribute("aria-haspopup", "dialog");
+					action(Row, Ref.Kind === "tool-read" ? "查看补读原句" : "查看本题原句", Btn => { void Options.OpenSource(Ref, Btn).catch(() => { if(Options.Active()) { Btn.textContent = "来源预览未打开"; } }); }).setAttribute("aria-haspopup", "dialog");
 					Origin = target(unique_proof_block(Blocks, N.sourceQuote), N.sourceQuote);
 				}
 				else if(Prior && N.earlierQuote)
@@ -87,6 +87,11 @@ export async function mount_proof_basis(Body: HTMLElement, Panel: HTMLElement, G
 					quote(Row, N.earlierQuote);
 					Origin = target(Prior, N.earlierQuote);
 					if(Origin) { const O = Origin; action(Row, "查看前一步", () => { O.tabIndex = -1; go(O); }); }
+				}
+				else if(N.sourceQuote && Options.Recheck)
+				{
+					quote(Row,N.sourceQuote);
+					offer_recheck(Row,N.sourceQuote,Options);
 				}
 				else { el(Row, "div", "codex-proof-muted", N.sourceQuote || N.earlierQuote ? "未能在本题选段或前一步中唯一定位这条依据。" : "未提供这项条件的依据。"); }
 				if(Options.Followup && (Ref || Prior)) { action(Row,"去掉这个条件呢？",()=>Options.Followup!("请只撤去「"+N.condition+"」，保留其余假设。说明原证明哪一步受影响、结论哪些部分仍成立；举反例时核对它满足其余全部条件，不能由证明失效断定结论为假。先解释，再整合重述，不改笔记。",B.at)); }

@@ -174,7 +174,7 @@ export function structures_reading(Relations: readonly RelationSpec[], Walkthrou
 			return Entry(S, I) + (B ? "\n\n本步依据:\n" + B.needs.map(N =>
 			{
 				const Ref = N.sourceQuote && proof_source(N.sourceQuote, Options.Contexts.length === 1 ? Options.Contexts[0] : null, Options.Sources);
-				const Q = Ref ? N.sourceQuote : N.earlierQuote, Label = Ref ? "本题引句" : Q ? "引用的前文" : "未提供可定位的本题依据";
+				const Q = Ref ? N.sourceQuote : N.earlierQuote, Label = Ref ? (Ref.Kind === "tool-read" ? "补读引句" : "本题引句") : Q ? "引用的前文" : "未提供可定位的本题依据";
 				return "- " + N.condition + " · " + Label + (Q ? "\n\n" + Q.split("\n").map(L => "    " + L).join("\n") + "\n" : "");
 			}).join("\n") : "");
 		}).join("\n\n")}`)

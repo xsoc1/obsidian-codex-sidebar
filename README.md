@@ -4,7 +4,9 @@
 
 从 2.0.0-beta.4 起, iPad 和桌面可以用 API Key 直接连接 OpenAI、DeepSeek、OpenCode Go、Google AI Studio 或 OpenAI 兼容服务. 也可使用原有独立远程桥. Windows 另有后台 Agent 入口. [连接方式与设置](docs/backends.md)
 
-**[2.1.0 正式版](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.1.0)**：看到「上下文 · 仅位置」时，直接提问即可。侧栏只告诉模型你正在读哪份文件、哪几行或 PDF 哪一页，不附正文或页图。本机和远程 Codex 再按问题决定是否补读。[使用与验证](docs/releases/2.1.0.md)
+**[2.2.0 正式版](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.2.0)**：读到难懂的一步，点回答旁的「公式变换」「证明状态」等入口，或点带虚线的公式。可以倒着看一次代入，撤去一条假设，或者亲自选一个 N。点「返回回答」回到原处。[阅读焦点用法](docs/interactive-answers.md) · [验证与兼容性](docs/releases/2.2.0.md)
+
+看到「上下文 · 仅位置」时，直接提问即可。侧栏只告诉模型你正在读哪份文件、哪几行或 PDF 哪一页，不附正文或页图。本机和远程 Codex 再按问题决定是否补读。[使用与验证](docs/releases/2.1.0.md)
 
 点击「提问」或「生成修改预览」，输入框立即腾空，可以接着写。没发出去时，原文会恢复；如果你已经动过输入框，可在下方展开「保留的发送草稿」找回原文。
 
@@ -39,7 +41,7 @@
 
 `math-writing` 目前是独立私有依赖, 本仓库不提供其下载包, 也不承诺它由 OpenAI 官方供应. 已取得技能的用户按 Codex 支持目录安装启用, 再在插件设置中运行“环境检查”. 获取边界与安装说明见 [开发与依赖](docs/development.md).
 
-**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **2.1.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
+**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **2.2.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
 
 **手动安装**:
 

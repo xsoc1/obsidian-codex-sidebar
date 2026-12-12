@@ -17,6 +17,7 @@ import { canonical_json, SyncBudgets, SyncCapabilities, SyncProtocol, type SendO
 import { restore_sessions } from "./sessions";
 import { HistoryReadTool, read_history_page } from "./history-budget";
 import { record_history_read } from "./history-ledger";
+import { ReadEvidence } from "./interactive/read-evidence";
 import { tool_read_reference, type SourceReference } from "./sources";
 import { StreamCheckpoints } from "./runtime/checkpoints";
 import { authenticate_api_key, openai_api_key } from "./api-auth";
@@ -72,6 +73,7 @@ class DeviceAgent
 	private Completion = new CompletionService();
 	private File: string;
 	readonly Store: SyncServerStore;
+	private readonly ReadPages = new ReadEvidence();
 	private ReadSources = new Map<string, SourceReference[]>();
 	private SnapshotCursors = new Map<number, number>();
 	private AgentInstance = randomUUID();
@@ -165,6 +167,7 @@ class DeviceAgent
 						const Result = await run_obsidian_read(this.Config.ObsidianCli, this.Config.Vault, Value.params.arguments), Ref = tool_read_reference(Value.params.arguments, Result, "windows-copy");
 						if(Ref)
 						{
+							this.ReadPages.remember(Value.params.threadId, Value.params.turnId, Ref, Result);
 							const Key = Value.params.threadId + ":" + Value.params.turnId, Refs = this.ReadSources.get(Key) ?? [];
 							if(!Refs.some(R => R.Id === Ref.Id)) { Refs.push(Ref); } this.ReadSources.set(Key, Refs);
 							const Thread = this.Threads.get(Value.params.threadId)!, User = this.State?.Sessions?.find((S: any) => S.Id === Thread.Session)?.Messages.find((M: any) => M.Role === "user" && M.TurnId === Value.params.turnId);
@@ -217,6 +220,7 @@ class DeviceAgent
 		if(Thread && MessageId && this.Messages.get(this.checkpoint_key(Thread.Session, MessageId))?.Message.CompletionStatus && ["item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/completed"].includes(Value.method ?? "")) { return; }
 		const Terminal = !!Thread && ["item/completed", "turn/completed"].includes(Value.method ?? "");
 		if(!Terminal) { this.publish_event(Value); }
+		let Evidence: SourceReference[] = [];
 		if(Thread && Params)
 		{
 			if(Value.method === "turn/started" || Value.method === "turn/completed")
@@ -224,6 +228,8 @@ class DeviceAgent
 				if(Value.method === "turn/started") { Thread.Turn = { id: Params.turn.id, status: Params.turn.status, items: [] }; }
 				if(Value.method === "turn/completed")
 				{
+					this.ReadPages.forget(Params.threadId, Params.turn.id);
+					this.ReadSources.delete(Params.threadId + ":" + Params.turn.id);
 					for(const Stored of this.Messages.values())
 					{
 						if(Stored.Session === Thread.Session && Stored.Message.TurnId === Params.turn.id)
@@ -257,7 +263,15 @@ class DeviceAgent
 				if(Value.method === "item/completed")
 				{
 					Message.Text = Reasoning ? (Params.item.summary ?? []).join("\n\n") : Params.item.text;
-					if(!Reasoning) { Message.Phase = ["commentary", "final_answer"].includes(Params.item.phase) ? Params.item.phase : null; }
+					if(!Reasoning)
+					{
+						Message.Phase = ["commentary", "final_answer"].includes(Params.item.phase) ? Params.item.phase : null;
+						if(Message.Phase !== "commentary")
+						{
+							Evidence = this.ReadPages.quotes(Params.threadId, Params.turnId, Message.Text);
+							if(Evidence.length) { Message.Sources = [...(Refs ?? []), ...Evidence]; }
+						}
+					}
 				}
 				else if(Reasoning)
 				{
@@ -310,6 +324,7 @@ class DeviceAgent
 					else if(MessageId) { this.checkpoint_message(Params.threadId, TurnId, MessageId); }
 					this.save();
 					if(Value.method === "turn/completed" && (!Thread.Turn || Thread.Turn.id === TurnId)) { Thread.Turn = { id: TurnId, status: Params.turn.status, items: [] }; }
+					for(const source of Evidence) { this.publish_event({ method: "bridge/source-read", params: { threadId: Params.threadId, turnId: TurnId, source } }); }
 					this.publish_event(Value);
 				});
 				void this.Checkpoints.flush(Key).catch(() => {});

@@ -5,6 +5,7 @@ import {
 	MarkdownRenderer, MarkdownView, Component, FileSystemAdapter, Modal, editorInfoField, Platform, requestUrl, parseYaml, type App, type FileView, type TFile
 } from "obsidian";
 import { ContextCapture } from "./context";
+import { ReadEvidence } from "./interactive/read-evidence";
 import { position_label } from "./reading-position";
 import { build_prompt, derived_message_prompt, assert_quote_read_capability, DefaultInstructions, client_instructions, migrate_instructions, instruction_items, type ContextSnapshot, type AnswerQuote } from "./prompt";
 import { answer_quote, answer_status } from "./quote";
@@ -2400,6 +2401,8 @@ export default class CodexSidebarPlugin extends Plugin
 		return Message;
 	}
 
+	private readonly ReadPages = new ReadEvidence();
+
 	private add_read_source(Session: ChatSession, TurnId: string, Ref: SourceReference): void
 	{
 		for(const M of Session.Messages.filter(M => M.TurnId === TurnId)) { M.Sources ??= []; if(!M.Sources.some(S => S.Id === Ref.Id)) { M.Sources.push(structuredClone(Ref)); } }
@@ -2578,7 +2581,16 @@ export default class CodexSidebarPlugin extends Plugin
 			case "item/completed":
 				if(Params.item.backendResult) { return; }
 				this.Checkpoints.forget(JSON.stringify([Target.Scope, Session.Id, Params.turnId ?? "", Params.item.id]));
-				if(Params.item.type === "agentMessage") { const Reply = this.assistant_message(Params.item.id, Params.turnId, "assistant", Session); Reply.Text = Params.item.text; Reply.Phase = ["commentary", "final_answer"].includes(Params.item.phase) ? Params.item.phase : null; }
+				if(Params.item.type === "agentMessage")
+				{
+					const Reply = this.assistant_message(Params.item.id, Params.turnId, "assistant", Session);
+					Reply.Text = Params.item.text; Reply.Phase = ["commentary", "final_answer"].includes(Params.item.phase) ? Params.item.phase : null;
+					if(Reply.Phase !== "commentary")
+					{
+						const Quotes = this.ReadPages.quotes(Params.threadId, Params.turnId, Reply.Text);
+						if(Quotes.length) { Reply.Sources = [...(Reply.Sources ?? []), ...Quotes]; }
+					}
+				}
 				if(Params.item.type === "reasoning" && Params.item.summary?.length) { this.assistant_message(Params.item.id, Params.turnId, "reasoning", Session).Text = Params.item.summary.join("\n\n"); }
 				if(Visible && this.Busy && ["commandExecution", "mcpToolCall", "webSearch"].includes(Params.item.type)) { this.Activity = "思考中"; }
 				if(Params.item.type === "contextCompaction") { Session.InstructionsHash = ""; this.LastInputLedger.delete(Session.Id); }
@@ -2605,6 +2617,7 @@ export default class CodexSidebarPlugin extends Plugin
 			}
 			case "turn/completed":
 			{
+				this.ReadPages.forget(Params.threadId, Params.turn.id);
 				if(Params.backend?.result) { return; }
 				for(const M of Session.Messages.filter(M => M.TurnId === Params.turn.id)) { this.Checkpoints.forget(JSON.stringify([Target.Scope, Session.Id, M.TurnId ?? "", M.Id])); }
 				for(const Reply of Session.Messages.filter(M => M.Role !== "reasoning" && M.TurnId === Params.turn.id)) { Reply.CompletionStatus = Params.turn.status === "completed" ? "completed" : Params.turn.status === "interrupted" ? "interrupted" : "failed"; }
@@ -2647,7 +2660,7 @@ export default class CodexSidebarPlugin extends Plugin
 						if(Operations.length === 1) { this.record_history_success(Session, Operations[0].Id, Message.params.arguments, Result as BackendHistoryResult); }
 					}
 					const Ref = Message.params.tool === ObsidianTool.name ? tool_read_reference(Message.params.arguments, Result, "desktop-read") : null;
-					if(Ref && Scope === this.local_scope() && this.State.Sessions.includes(Session)) { this.add_read_source(Session, Message.params.turnId, Ref); this.history_changed(Session.Id, Session.Messages.filter(M => M.TurnId === Message.params.turnId).map(M => M.Id), false); this.persist_background(); }
+					if(Ref && Scope === this.local_scope() && this.State.Sessions.includes(Session)) { this.ReadPages.remember(Message.params.threadId, Message.params.turnId, Ref, Result); this.add_read_source(Session, Message.params.turnId, Ref); this.history_changed(Session.Id, Session.Messages.filter(M => M.TurnId === Message.params.turnId).map(M => M.Id), false); this.persist_background(); }
 				}
 				catch(E) { Result = { success: false, contentItems: [{ type: "inputText", text: error_text(E) }] }; }
 				if(Visible()) { this.Activity = this.Busy ? "思考中" : ""; this.refresh(); }

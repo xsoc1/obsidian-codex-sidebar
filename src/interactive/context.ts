@@ -13,7 +13,7 @@ export function interactive_contexts(Messages: readonly ChatMessage[], Answer: C
 		const User: ChatMessage | undefined = Current.TurnId ? Messages.find(M => M.Role === "user" && M.TurnId === Current!.TurnId) : undefined;
 		for(const C of [User?.Context, User?.Task?.Source])
 		{
-			if(C) { Contexts.set(JSON.stringify([C.Path, C.CapturedAt, C.Version, C.Text]), C); }
+			if(C && (Depth === 0 || C.Mapping !== "仅位置")) { Contexts.set(JSON.stringify([C.Path, C.CapturedAt, C.Version, C.Text]), C); }
 		}
 		const Quote: ChatMessage["Quote"] = User?.Quote;
 		const Previous: ChatMessage | undefined = Quote ? Messages.find(M => M.Id === Quote.MessageId && M.Role === "assistant") : undefined;

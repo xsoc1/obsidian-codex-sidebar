@@ -14,7 +14,7 @@ const Browser = process.env.CODEX_LAYOUT_BROWSER;
 const AppCss = process.env.CODEX_LAYOUT_APP_CSS;
 const Focus = process.env.CODEX_INTERACTIVE_FOCUS;
 const Report = { directory:Directory, startedAt:new Date().toISOString(), tier:'actual CodexView + production panel/protocol/state/plot/symbols; SDK/Markdown/clipboard/vault boundaries simulated', boundaries:['No real inference, publication, deployment or daily Obsidian access','Chrome mobile/touch emulation, not iPad hardware or native MathJax validation','Authored Markdown subset renderer; synthetic MathJax exact data-latex metadata, not math typesetting','State is real localStorage in a unique disposable loopback origin and Chrome profile'], command:'node scripts/check-interactive-ui.mjs', browser:Browser, appCss:AppCss, surfaces:[], screenshots:[], failures:[], requests:[], browserErrors:[] };
-const SourcePaths = ['src/view.ts','src/explanation-actions.ts','src/interactive/protocol.ts','src/interactive/panel.ts','src/interactive/state.ts','src/interactive/plot.ts','src/interactive/plot-view.ts','src/interactive/symbols.ts','src/interactive/structures.ts','src/interactive/structures-view.ts','src/interactive/symbol-view.ts','styles.css'];
+const SourcePaths = ['src/view.ts','src/explanation-actions.ts','src/interactive/protocol.ts','src/interactive/panel.ts','src/interactive/state.ts','src/interactive/plot.ts','src/interactive/plot-view.ts','src/interactive/symbols.ts','src/interactive/focus.ts','src/interactive/focus-view.ts','src/interactive/structures.ts','src/interactive/structures-view.ts','src/interactive/symbol-view.ts','styles.css'];
 const source_times = () => Object.fromEntries(SourcePaths.map(Path => [Path,statSync(join(Root,Path)).mtime.toISOString()]));
 let Server, Child, Socket, Sequence = 0;
 const Pending = new Map();
@@ -175,6 +175,23 @@ try
 				console.log(JSON.stringify({surface:Name,passed:Surface.checks.filter(Check=>Check.passed).length,failed:Surface.checks.filter(Check=>!Check.passed).map(Check=>Check.name),error:Surface.error}));
 			}
 		}
+	}
+	const FocusExample = readFileSync(join(Root,'examples/interactive/focus.md'),'utf8');
+	Report.readingFocus = [];
+	for(const [Width,Mobile,Theme] of [[320,true,'theme-dark'],[420,false,'theme-light']])
+	{
+		await emulate(Width,Mobile);
+		await evaluate('start_interactive_case('+JSON.stringify({Width,Theme,Mobile})+')');
+		const Start = Report.requests.length;
+		for(const Phase of ['formula','proof','condition','game','done'])
+		{
+			const Results = await evaluate('exercise_focus('+JSON.stringify(FocusExample)+','+JSON.stringify(Phase)+')');
+			if(Phase !== 'done') { await screenshot('reading-'+Phase+'-'+Width,Width); continue; }
+			Results.push({name:'no-network',passed:Report.requests.length === Start});
+			Report.readingFocus.push({Width,Theme,Mobile,checks:Results});
+			Report.failures.push(...Results.filter(R=>!R.passed).map(R=>({...R,surface:'focus-'+Width})));
+		}
+		await evaluate('close_interactive_case()');
 	}
 	Report.preReloadFixtureEvidence = await evaluate('({requests:InteractiveEvidence.requests,errors:InteractiveEvidence.errors,markdownRenders:InteractiveEvidence.renders.length,notices:InteractiveEvidence.notices,registered:InteractiveEvidence.registered,disposed:InteractiveEvidence.disposed})');
 	// A page reload recreates the JS heap while retaining the browser's real origin-local storage.

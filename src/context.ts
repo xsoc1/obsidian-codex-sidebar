@@ -8,6 +8,7 @@ import type { PdfCaptureRequest } from "./pdf/types";
 import { native_pdf_text_target } from "./pdf/native-view";
 import { PdfTextRangeError, type PdfTarget } from "./pdf/target";
 import { editor_position, position_snapshot, preview_position } from "./reading-position";
+import { flash_source } from "./interactive/reading-link";
 import { safe_source_path } from "./safe-source-path";
 
 type CaptureDocument = { Path: string; Index: ReturnType<typeof index_markdown>; Version?: Promise<string> };
@@ -63,6 +64,12 @@ export class ContextCapture
 			this.LastView = View as MarkdownView | FileView | null;
 			this.LastPath = Path;
 		}
+	}
+
+	highlight(Path: string, Line: number): void
+	{
+		const View = this.App.workspace.getActiveViewOfType(MarkdownView);
+		if(View?.file?.path === Path) { flash_source(View, Path, Line, this.Blocks); }
 	}
 
 	reading_path(): string | null

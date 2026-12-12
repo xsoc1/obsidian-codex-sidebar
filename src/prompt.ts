@@ -1,7 +1,7 @@
 import { ChatWriteRules, EditingRules } from "./edit/rules";
 import { ExpositionRules, V1ExpositionRules } from "./exposition/rules";
 import { followup_instructions } from "./followup";
-import { InteractiveRules, V028InteractiveRules } from "./interactive/rules";
+import { InteractiveRules, V210InteractiveRules, V028InteractiveRules } from "./interactive/rules";
 import { V017InteractiveRules } from "./interactive/legacy";
 import { V019InteractiveRules } from "./interactive/legacy-v19";
 import { LegacyInstructions, PreviousInstructions, PriorDefaultInstructions, V09DefaultInstructions, V0111DefaultInstructions } from "./exposition/legacy";
@@ -31,20 +31,21 @@ const V020ManagedTail = "\n\n" + PreviousManagedInstructions + "\n\n" + V028Inte
 export const V020DefaultInstructions = CurrentInstructions + V020ManagedTail;
 const V028ManagedTail = "\n\n" + ChatWriteRules + "\n\n" + EditingRules + "\n\n" + ExpositionRules + "\n\n" + V028InteractiveRules;
 export const V028DefaultInstructions = CurrentInstructions + V028ManagedTail;
+const V210ManagedTail = "\n\n" + ChatWriteRules + "\n\n" + EditingRules + "\n\n" + ExpositionRules + "\n\n" + V210InteractiveRules;
 export const ManagedInstructions = ChatWriteRules + "\n\n" + EditingRules + "\n\n" + ExpositionRules + "\n\n" + InteractiveRules;
 const ManagedTail = "\n\n" + ManagedInstructions;
 export const DefaultInstructions = CurrentInstructions + ManagedTail;
 
 export function migrate_instructions(Instructions: string): string
 {
-	return [LegacyInstructions, PreviousInstructions, PriorDefaultInstructions, V09DefaultInstructions, V0111DefaultInstructions, CurrentInstructions + "\n\n" + PreviousManagedInstructions, V017DefaultInstructions, V019DefaultInstructions, V020DefaultInstructions, V028DefaultInstructions].includes(Instructions) ? DefaultInstructions : Instructions;
+	return [LegacyInstructions, PreviousInstructions, PriorDefaultInstructions, V09DefaultInstructions, V0111DefaultInstructions, CurrentInstructions + "\n\n" + PreviousManagedInstructions, V017DefaultInstructions, V019DefaultInstructions, V020DefaultInstructions, V028DefaultInstructions, CurrentInstructions + V210ManagedTail].includes(Instructions) ? DefaultInstructions : Instructions;
 }
 
 export function editing_instructions(Instructions: string): string
 {
 	const Work = migrate_instructions(Instructions.trim() ? Instructions : DefaultInstructions);
 	// Only recognize our complete exact suffix; custom text remains opaque.
-	for(const Tail of [V017ManagedTail, V019ManagedTail, V020ManagedTail, V028ManagedTail]) { if(Work.endsWith(Tail)) { return Work.slice(0, -Tail.length) + ManagedTail; } }
+	for(const Tail of [V017ManagedTail, V019ManagedTail, V020ManagedTail, V028ManagedTail, V210ManagedTail]) { if(Work.endsWith(Tail)) { return Work.slice(0, -Tail.length) + ManagedTail; } }
 	return Work.endsWith(ManagedTail) ? Work : Work + ManagedTail;
 }
 

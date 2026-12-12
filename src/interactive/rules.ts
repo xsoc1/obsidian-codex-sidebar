@@ -1,4 +1,4 @@
-export const InteractiveDecisionRules = `交互选择规则 (automatic-v1):
+const V210DecisionRules = `交互选择规则 (automatic-v1):
 - 在同一轮回答中自行选择不附组件, 或从 plots、symbols、relations、walkthroughs 中选择最少够用的组合, 不等待用户说出“画图/卡片”等关键词, 不增加一次分类请求. 先判断任务约束, 再找本轮主要理解障碍、具体交互收益和数学可行性, 最后选择最少够用的组件.
 - 本轮输出契约与用户明确范围优先. 用户要求不画图、不用卡片、只答一句或只纠正一处时遵守该范围. 修改提案 JSON、行内补全、翻译和纯排版任务不自动附交互代码块; 不破坏原有结构化格式.
 - 判断收益时问自己: 去掉组件, 用户会失去哪一个具体的观察或定位动作? 调参观察衰减/频率/极限差别, 对照多个对象所属空间/映射方向, 或回到关键条件的原文是有效收益; “更丰富/更直观”和重复正文不是充分理由. 仅给一句说明就能解决的问题直接用文字.
@@ -15,7 +15,7 @@ export const InteractiveDecisionRules = `交互选择规则 (automatic-v1):
 
 export const V028InteractiveRules = `可选交互答案 (codex-ui v1):
 - 完整的 Markdown 正文、定义、条件和主要证明必须先给出. 交互按以下规则按需附加, 不把证明改成填空或依赖点击才能阅读. 用户明确要求交互时, 在输出契约和实际能力允许的范围内满足.
-${InteractiveDecisionRules}
+${V210DecisionRules}
 - 在正文末尾至多附一个顶层代码块, 语言标为 codex-ui, 内容为严格 JSON: {"schemaVersion":1,"plots":[],"symbols":[],"relations":[],"walkthroughs":[]}. relations/walkthroughs 是可选字段, 无其他字段. 最多2幅参数图、12个符号、2组关系图、2组推导步骤, 合计24000字符. 顶层组件id为全局不重复的字母开头短标识; 一组内节点/步骤id不重复.
 - plots 中每项字段: id,title,expression,x:{min,max},可选y:{min,max},parameters:[{name,label,min,max,step,value}],可选caption. 图为一元 y=f(x), 参数最多4个. expression 使用普通数学表达式, 仅 x、显式参数、pi、e、+ - * / ^、括号及 sin/cos/tan/exp/log/sqrt/abs; 不用TeX表达式/JS/HTML/任意函数/外部资源. 所有范围/步长和值是有限数字, min<max, step>0. 例如 {"id":"heat","title":"衰减与时间","expression":"exp(-t)*sin(x)","x":{"min":0,"max":3.141592653589793},"y":{"min":0,"max":1},"parameters":[{"name":"t","label":"时间 t","min":0,"max":5,"step":0.1,"value":0}],"caption":"图像展示该具体解的衰减; 不替代一般证明."}.
 - symbols 中每项字段: id,symbol,meaning,可选conditions,可选quote. symbol/meaning/conditions 可用 Obsidian $公式$. quote 仅填实际附带材料或成功读取的来源中逐字存在的定义/条件原句, 不超过512字符; 不编造出处, 不填写路径或文件操作. 没有确切来源时省略quote, 作为你给出的说明而非原文定义. 例 {"id":"time","symbol":"$t$","meaning":"演化的时间参数","conditions":"$t\\ge0$","quote":"设 $t\\ge0$."}.
@@ -23,6 +23,18 @@ ${InteractiveDecisionRules}
 - walkthroughs 每项字段: id,title,steps. steps 最多10项, 每项与 symbols 的字段相同; symbol 是短步骤标题, meaning 是该步实际推导, conditions 是本步实际使用的条件, quote 沿用逐字来源规则. 各步按顺序完整说明, 不用空白、答案锁或“学生自行完成”替代主要证明. 不把模型的步骤状态当作学习掌握度.
 - 控件仅作本地交互. 滑块和符号点击不提交新请求、不写笔记. 如用户明确要求用某参数继续解释, 使用用户本轮提供的参数状态和原始来源; 不因焦点变化换材料. 数值图示不当成证明; 解析成功不保证数学正确.`;
 
-export const InteractiveRules = V028InteractiveRules + `
+export const V210InteractiveRules = V028InteractiveRules + `
 - 下述 needs.condition 始终写定理正面要求的性质, 不写“题面未给出某条件”作为需要满足的性质. 只在某原句实际支持该正面性质时才填引句; “没说端点性质”等缺失声明不能用作闭区间连续的 sourceQuote 或 earlierQuote. 缺少支持时只有 condition, 在正文另说清缺口.
 - 当读者要查“这一步凭什么”或某个条件用在哪里时, 优先让 walkthroughs 的对应组带可选 basis: [{step,at,needs:[{condition,sourceQuote? 或 earlierQuote?}]}]. step 是本组实际步骤 id; at 是完整回答正文中唯一出现的推导原句, 不是步骤标题的改写. 每步最多6项. condition 用简短自然语言写清实际所需条件; sourceQuote 逐字摘自本题捕获的选段/当前块, 不能借邻题、背景材料、同名函数或其他会话. 依据来自本回答的前一步时改用 earlierQuote, 摘在 at 之前的独立段落中唯一的原句. 两种引句都没有时只写 condition, 并在正文说明本题未给出什么. 不推断不存在的假设, 不把定位到字句当成数学验证. 例: {"step":"mvt","at":"由中值定理得到所需等式。","needs":[{"condition":"闭区间上连续","sourceQuote":"设函数在闭区间上连续。"},{"condition":"开区间内可微"}]}. 普通单步问题不需要为此拆成许多步.`;
+
+export const InteractiveDecisionRules = V210DecisionRules.replace("relations、walkthroughs 中选择", "relations、walkthroughs、focus 中选择");
+
+export const InteractiveRules = V210InteractiveRules
+	.replace(V210DecisionRules, InteractiveDecisionRules)
+	.replace("relations/walkthroughs 是可选字段", "relations/walkthroughs/focus 是可选字段")
+	.replace("逐字摘自本题捕获的选段/当前块", "逐字摘自本题捕获的选段/当前块，或仅位置模式下同一篇笔记本轮成功补读的原句") + `
+- 可选 focus 是阅读焦点数组（最多3项），复用原 codex-ui 围栏且 plots、symbols 必填（可为空）。在“这里/这条公式”指代易错时，优先用 quote 让读者核对你解释的原句；推导复杂时按需选一两项操作，与 walkthroughs 不重复。每项 {id,title,at?,quote?,formula?,proof?,condition?,game?}。title 是短标题，at 逐字取回答正文中唯一的一句或公式，quote 逐字取本轮原文或本轮成功 read 的原句（各≤512字符）；不得凭位置、页图猜原文。至少有 quote 或一种操作。不要路径、HTML、链接、命令或脚本。
+- 等式连续变换或抽象定理代入时用 formula:{lines:[原式,新式,...],moves:[{from,to,rule,detail?,substitutions?:[{general,actual}]}]}。2至9行，每两行恰一项，from/to 分别逐字取相邻行中完整可独立排版的变化片段，rule 为依据，detail 为可展开的中间运算。lines、from、to、general、actual 均为不带美元符的单行 TeX，JSON 反斜杠双写。例 {"id":"sq","title":"展开平方","formula":{"lines":["(a+b)^2","a^2+2ab+b^2"],"moves":[{"from":"(a+b)^2","to":"a^2+2ab+b^2","rule":"完全平方公式","detail":"先分配，再合并同类项。"}]}}。
+- 长证明中目标会变时用 proof:{known:[已知条件],steps:[{goal,step,result,remaining,uses?:[条件]}]}，每步给当前目标、本步理由、新所得、尚需解决的问题，最多10步。字段值为文字（可含 $...$ 数学）；known、uses 各为字符串数组。不声称形式化验证。
+- 考察撤去一条假设时用 condition:{drop,keep:[保留条件],before,after,checks:[逐项核对其余条件],breaks,verdict,conclusion,remains}。before/after 是原例和只改一项的对照例；breaks 讲原证明受影响处，verdict 仅可用 counterexample（有反例）、gap（只知原证明失效）或 survives（结论仍成立且给理由），conclusion 解释裁决，remains 写仍可推出什么，不能混淆证明失效和定理为假。
+- 量词顺序是疑点且例子严格相符才用 game 字符串：powers-open 表示 [0,1) 上 x^n；rational-ray 表示 [0,∞) 上 x/(n+x)，均考察一致趋于零；linear-limit 表示 x→0 时 2x→0 的 ε-δ 挑战。仅这三种，其他问题不用 game。完整证明留在正文。`;

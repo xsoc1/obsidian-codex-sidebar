@@ -24,7 +24,9 @@ import { preview_pair, render_pair_result, confirm_cached_excerpt } from "./pair
 import { SelectionPreview, selection_in_source, explanation_preview } from "./selection-preview";
 import { accessible_name, error_text } from "./ui-helpers";
 import { HistoryWindow } from "./history-window";
-import { answer_sources, source_path, render_sources } from "./sources";
+import { close_focus } from "./interactive/focus-view";
+import { recheck_read } from "./interactive/reading-link";
+import { answer_sources, open_source, source_path, render_sources } from "./sources";
 import { bind_sidebar_links, SidebarLinkPreview } from "./sidebar-link-preview";
 import { interactive_output } from "./interactive/protocol";
 import { render_interactive } from "./interactive/panel";
@@ -85,6 +87,7 @@ export class CodexView extends ItemView
 	private StatusElement!: HTMLElement;
 	private ContextElement!: HTMLElement;
 	private ContextKey = "";
+	private FocusOwner = "";
 	private ContextOwner = "";
 	private SelectionPreview!: SelectionPreview;
 	private CompletionElement!: HTMLElement;
@@ -836,7 +839,9 @@ export class CodexView extends ItemView
 			return;
 		}
 		const Session = this.Owner.Session;
-		this.ReadingNavigation.enter(this.reading_context());
+		const ReadingKey = this.reading_context();
+		if(ReadingKey !== this.FocusOwner) { close_focus(this.MessagesElement?.parentElement); this.FocusOwner = ReadingKey; }
+		this.ReadingNavigation.enter(ReadingKey);
 		this.sync_draft(); this.refresh_draft_status();
 		const CurrentLabel = JSON.stringify([Session.Id, Session.Title]);
 		if(this.SessionOptionsSource !== this.Owner.State.Sessions || this.SessionOptionsCount !== this.Owner.State.Sessions.length || this.SessionOptionsCurrent !== CurrentLabel)
@@ -1279,15 +1284,46 @@ export class CodexView extends ItemView
 						bind_answer_blocks(Body, Message.Text, MessageKey);
 						const OriginalText = Message.Text;
 						const Output = interactive_output(OriginalText, Message.Phase !== "commentary" && Message.CompletionStatus === "completed" && (!Message.BackendResult || Message.BackendResult.Status === "completed"));
+						const Active = () => RenderScope === this.draft_scope() && RenderSessionId === this.Owner.Session.Id && this.Owner.Session.Messages.some(M => M.Id === Message.Id && M.Text === OriginalText);
+						const Correct = WorkUser && !WorkUser.Task && !WorkUser.Quote ? () =>
+						{
+							if(!Active() || this.input_blocked()) { return; }
+							this.sync_draft();
+							if(this.Input.value || this.Owner.AnswerQuote || this.DraftRestore || this.DraftBlocked || this.SendingDraft || this.EditingId) { new Notice("请先处理已有草稿或引用，再重新定位"); return; }
+							this.Input.value = "上次解释的位置不对，请按本轮重新指定的位置或选段回答：\n" + WorkUser.Text;
+							this.composer_input_changed(); this.refresh();
+							if(this.ComposePanel) { reveal_sidebar_panel(this.ComposePanel); }
+							new Notice("原问题已放回草稿。请到正确位置或选段，核对上下文后再提问。");
+						} : undefined;
+						if(Correct && WorkUser?.Context?.Mapping === "仅位置" && !Output.Spec?.focus?.some(F => F.quote) && Message.CompletionStatus === "completed" && Message.Phase !== "commentary" && (Source?.Sources ?? answer_sources(Messages, Message)).some(R => R.Kind === "tool-read"))
+						{
+							const Button = Card.createEl("button", { text: "不是这里", cls: "codex-focus-correct", attr: { type: "button" } });
+							Button.addEventListener("click",Correct);
+						}
 						if(Output.Status !== "none")
 						{
 							const Refs = structuredClone(Source?.Sources ?? answer_sources(Messages, Message));
 							const Contexts = interactive_contexts(Messages, Message);
-							const Active = () => RenderScope === this.draft_scope() && RenderSessionId === this.Owner.Session.Id && this.Owner.Session.Messages.some(M => M.Id === Message.Id && M.Text === OriginalText);
 							const Dispose = await render_interactive(Card, Body, OriginalText, Output, {
 									Scope: RenderScope, SessionId: RenderSessionId, MessageId: Message.Id, Contexts, Sources: Refs, Storage: localStorage, Active,
 								Markdown: async (Text, Root) => { await MarkdownRenderer.render(this.app, Text, Root, Path, RenderComponent); bind_sidebar_links(Root, RenderComponent, this.LinkPreview, Path, Moved || Missing); },
 								OpenSource: async (Ref, Button) => { this.LinkPreview.source(Ref, Button); return ""; },
+								Locate: Ref =>
+								{
+									if(!Active()) { return; }
+									void open_source(this.app,Ref).then(T =>
+									{
+										if(T.Status === "exact" && T.Line !== undefined) { this.Owner.Capture.highlight(T.Path,T.Line); }
+										else if(T.Status !== "exact") { new Notice(T.Message); }
+									}).catch(E => new Notice(error_text(E)));
+								},
+								Recheck: WorkUser?.Context?.Mapping === "仅位置" && Refs.some(R => R.Kind === "tool-read" && R.PathExact && R.Path === WorkUser.Context?.Path && R.Range && R.Anchor && R.Range.To - R.Range.From > R.Anchor.length) ? Q => recheck_read(this.app,Refs,WorkUser.Context!.Path,Q) : undefined,
+								Correct,
+								FocusRenderer: () =>
+								{
+									const View = new Component(); View.load();
+									return { render: (Text, Root) => MarkdownRenderer.render(this.app, Text, Root, Path, View), dispose: () => View.unload() };
+								},
 								Copy: async Text => { if(!navigator.clipboard?.writeText) { throw Error("当前环境无法访问剪贴板"); } await navigator.clipboard.writeText(Text); },
 								Followup: (Question, Selection) =>
 								{
@@ -1493,6 +1529,7 @@ export class CodexView extends ItemView
 
 	async onClose(): Promise<void>
 	{
+		close_focus(this.MessagesElement?.parentElement);
 		this.save_draft();
 		this.LinkPreview.close();
 		this.ExplanationBar?.dispose(); this.ExplanationBar = null;
