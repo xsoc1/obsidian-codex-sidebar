@@ -2080,3 +2080,215 @@ test("published client does not contain a bridge transport or pairing UI", () =>
 	const Bundle = readFileSync("main.js", "utf8");
 	assert.doesNotMatch(Bundle, /RemoteConnection|bridge\/(?:resume|pdf-images|completion)|远程服务地址|配对密钥|升级独立桥/);
 });
+
+test("session storage profile: same compiled host and synthetic histories", {skip: process.env.CODEX_SESSION_BENCH !== "1"}, async () =>
+{
+	const Probe=await desktop_fixture(codex_peer()), Host=Probe.Instance;
+	Host.Session.ThreadId="synthetic-tools";
+	Host.Session.Messages=Array.from({length:1024},(_,I)=>({Id:"m"+I,Role:"user",Text:"旧稿 "+I}));
+	await Host.persist();
+	const Count=Host.Writes.Stats.submitted, StartBurst=performance.now();
+	for(let I=0;I<100;I++)
+	{
+		Host.handle_message({method:"item/completed",params:{threadId:"synthetic-tools",turnId:"turn",item:{id:"cmd"+I,type:"mcpToolCall"}}});
+	}
+	const Queued=Host.Writes.pending, Burst=performance.now()-StartBurst;
+	await Host.SaveQueue;
+	console.log("TOOL_BURST " + JSON.stringify({Writes:Host.Writes.Stats.submitted-Count,Queued,Burst,Total:performance.now()-StartBurst}));
+	Host.onunload();
+	for(const Size of [10000, 100000])
+	{
+		const F = await desktop_fixture(codex_peer()), P = F.Instance;
+		const Adapter = P.app.vault.adapter, Write = Adapter.write;
+		let Bytes = 0;
+		Adapter.write = async (Path: string, Text: string) => { Bytes += Buffer.byteLength(Text); await Write(Path, Text); };
+		const Id = (N: number) => "session-" + N;
+		P.State.Sessions = Array.from({length: Size / 100}, (_, N) => ({
+			Id: Id(N), Title: "原创引理 " + N, ThreadId: "thread-" + N,
+			Messages: Array.from({length: 100}, (_, I) => ({
+				Id: N + "-m-" + I, Role: I % 2 ? "assistant" : "user", TurnId: "turn-" + (I >> 1),
+				Text: "原创推导 " + N + ":" + I + " $[H,E]=2E$.".repeat(6)
+			}))
+		}));
+		P.State.ActiveId = Id(0);
+		await P.persist();
+		const Samples = [];
+		for(let Pass = 0; Pass < 3; Pass++)
+		{
+			Bytes = 0;
+			const Start = performance.now();
+			await P.choose_session(Id((Pass+1)%2), true, { Current: () => true, Revisit: true });
+			const Ready = performance.now();
+			await P.SaveQueue;
+			const Focus = performance.now(), FocusBytes = Bytes;
+			const S = P.Session, Last = S.Messages.at(-1), Before = Last.Text;
+			Bytes = 0;
+			const Tick = performance.now();
+			for(let I=0; I<100; I++)
+			{
+				P.handle_message({ method:"item/agentMessage/delta", params:{ threadId:S.ThreadId, turnId:Last.TurnId, itemId:Last.Id, delta:"x" } });
+			}
+			const Stream = performance.now();
+			await P.Checkpoints.flush();
+			assert.equal(Last.Text, Before + "x".repeat(100));
+			Samples.push({ switchMs: Ready-Start, focusSavedMs: Focus-Start, focusBytes: FocusBytes, deltaMs: Stream-Tick, flushMs: performance.now()-Stream, flushBytes: Bytes });
+		}
+		const Files = new Map(F.Files);
+		const Start = performance.now();
+		const G = await desktop_fixture(codex_peer(), {Files,Local:F.Local});
+		const RestartMs = performance.now() - Start;
+		assert.equal(G.Instance.Session.Id, Id(1));
+		assert.ok(G.Instance.Session.Messages.at(-1).Text.endsWith("x".repeat(200)));
+		assert.equal(JSON.parse(await G.Instance.export_conversations()).Sessions.length, Size/100);
+		const Restored=G.Instance, Disk=Restored.app.vault.adapter, Put=Disk.write;
+		let SavedBytes=0;
+		Disk.write=async (Path:string,Raw:string)=>{ SavedBytes+=Buffer.byteLength(Raw); await Put(Path,Raw); };
+		const ColdStart=performance.now();
+		await Restored.choose_session(Id(2),true,{Current:()=>true, Revisit:true});
+		const FirstVisitMs=performance.now()-ColdStart;
+		await Restored.SaveQueue;
+		const Msg=Restored.Session.Messages.at(-1);
+		assert.equal(Msg.Id,"2-m-99");
+		Msg.CompletionStatus="completed"; Msg.Text+="final";
+		SavedBytes=0;
+		const Barrier=performance.now();
+		await Restored.persist();
+		const CommitMs=performance.now()-Barrier;
+		const H=await desktop_fixture(codex_peer(),{Files:new Map(G.Files),Local:F.Local});
+		assert.equal(H.Instance.Session.Messages.at(-1).Text,Msg.Text);
+		H.Instance.onunload();
+		console.log("SESSION_BENCH " + JSON.stringify({Size,Samples,RestartMs,FirstVisitMs,CommitMs,SavedBytes}));
+		G.Instance.onunload(); P.onunload();
+		await Promise.all([G.Instance.SaveQueue,P.SaveQueue]);
+	}
+});
+
+test("paged desktop sessions survive manual and automatic switches, full export and a v2 rollback",async () =>
+{
+	const F = await desktop_fixture(codex_peer()), P = F.Instance;
+	const Sessions = Array.from({length:11},(_,N)=>({
+		Id:"id-"+N,Title:"引理 "+N,ThreadId:null,Messages:Array.from({length:100},(_,I)=>({
+			Id:N+"-m-"+I,Role:I%2?"assistant":"user",Text:"原文 "+N+":"+I+" $T^*$"
+		}))
+	}));
+	P.State.Sessions=structuredClone(Sessions); P.State.ActiveId=Sessions[0].Id;
+	await P.persist();
+	const Path = P.state_path(), Files = new Map(F.Files);
+	assert.equal(JSON.parse(Files.get(Path) as string).SchemaVersion,3);
+	const G = await desktop_fixture(codex_peer(),{Files, Local:F.Local}), Q=G.Instance;
+	try
+	{
+		assert.ok(Q.State.Sessions[1].StoredPages);
+		await Q.choose_session("id-1",true,{Current:()=>true, Revisit:true});
+		await Q.SaveQueue;
+		assert.equal(Q.Session.Messages[99].Text,Sessions[1].Messages[99].Text);
+		await Q.choose_session("id-3");
+		assert.equal(Q.Session.Id,"id-3");
+		assert.ok(Q.State.Sessions[2].StoredPages);
+		const Check = (List:any[])=>assert.deepEqual(List.map(S=>[S.Id,S.Messages]),Sessions.map(S=>[S.Id,S.Messages]));
+		Check(JSON.parse(await Q.export_conversations()).Sessions);
+		const Compatible=await Q.export_conversations(true), Copy=JSON.parse(Compatible);
+		Check(Copy.Sessions);
+		assert.equal(Copy.SchemaVersion,2);
+		assert.ok(Copy.Settings && Copy.Sessions.every((S:any)=>!S.StoredPages));
+		assert.ok(Q.State.Sessions[2].StoredPages);
+		const Previous=process.env.CODEX_SIDEBAR_TEST_BUNDLE;
+		if(process.env.CODEX_ROLLBACK_TEST_BUNDLE) { process.env.CODEX_SIDEBAR_TEST_BUNDLE=process.env.CODEX_ROLLBACK_TEST_BUNDLE; }
+		try
+		{
+			const R=await desktop_fixture(codex_peer(),{Files:new Map([[Path,Compatible]]), Local:F.Local});
+			try
+			{
+				assert.equal(R.Instance.Session.Id,"id-3");
+				Check(JSON.parse(await R.Instance.export_conversations()).Sessions);
+			}
+			finally { R.Instance.onunload(); }
+		}
+		finally { if(Previous) { process.env.CODEX_SIDEBAR_TEST_BUNDLE=Previous; } else { delete process.env.CODEX_SIDEBAR_TEST_BUNDLE; } }
+		const S=Q.Session;
+		await Q.delete_session(S.Id,JSON.stringify([S.Id,S.Title,S.Messages]));
+		const Remaining=JSON.parse(await Q.export_conversations());
+		assert.equal(Remaining.Sessions.length,10);
+		assert.equal(Q.Session.Messages.length,100);
+		assert.ok(Remaining.DeletedSessionIds.includes(S.Id));
+	}
+	finally { Q.onunload(); P.onunload(); }
+});
+
+test("mobile buffered API in paged storage restores the scoped key alias, history and new reply without resubmission", async () =>
+{
+	const Alias="fixture-remembered", Secret="synthetic-mobile-test", Model="deepseek-v4.1-flash";
+	const Secrets=new Map([[Alias,Secret]]);
+	let Posts=0;
+	const Http=async (Params:any)=>
+	{
+		if(Params.method==="GET") { return {status:200,json:{data:[{id:Model,api:{"chat-completions":{}}}]}}; }
+		assert.equal(Params.headers.Authorization,"Bearer "+Secret);
+		Posts++;
+		return {status:200,json:{id:"fixture",model:Model,choices:[{message:{content:"原创建议"},finish_reason:"stop"}]}};
+	};
+	const F=await mobile_fixture(Http,{Secrets}), P=F.Instance;
+	await F.activate_backend({Kind:"api",Provider:"opencode",Model,Stream:"buffered",HistoryTools:false},"",[{Id:Model,Protocol:"chat"}],Alias);
+	P.State.Sessions.push({Id:"archive",Title:"long",ThreadId:null,Messages:Array.from({length:1025},(_,I)=>({Id:"m"+I,Text:"旧稿 "+I,Role:"user"}))});
+	await P.persist();
+	const Path=P.state_path();
+	assert.ok(Path.includes("backend-")); assert.equal(JSON.parse(F.Files.get(Path)!).SchemaVersion,3);
+	const G=await mobile_fixture(Http,{Files:new Map(F.Files),Local:F.Local,Secrets}), Q=G.Instance;
+	try
+	{
+		assert.ok(Q.State.Sessions[1].StoredPages);
+		await Q.ensure_connection();
+		assert.equal(await Q.send_message("仅供测试",null),true);
+		for(let I=0;I<200 && (Q.Busy || Q.BackendSaveBlocked);I++) { await new Promise(R=>setTimeout(R,5)); }
+		await Q.SaveQueue;
+		const R=await mobile_fixture(Http,{Files:new Map(G.Files),Local:G.Local,Secrets});
+		try
+		{
+			assert.equal(R.Instance.Session.Messages.at(-1).Text,"原创建议");
+			assert.equal(JSON.parse(await R.Instance.export_conversations()).Sessions[1].Messages.length,1025);
+			assert.equal(Posts,1); assert.ok(![...R.Files.values()].some(Text=>Text.includes(Secret)));
+		}
+		finally { R.Instance.onunload(); }
+	}
+	finally { Q.onunload(); P.onunload(); }
+});
+
+test("tool status bursts do not enqueue snapshots; item barriers survive restart before a terminal notification", async () =>
+{
+	const F=await desktop_fixture(codex_peer()), P=F.Instance;
+	const Session=P.Session;
+	Session.ThreadId="test-thread";
+	Session.Messages=Array.from({length:1024},(_,I)=>({Id:"m"+I,Role:"user",Text:"旧稿 "+I}));
+	await P.persist();
+	const Before=P.Writes.Stats.submitted;
+	const Emit=(method:string,params:any)=>P.handle_message({method,params:{threadId:"test-thread",turnId:"t1",...params}});
+	for(let I=0;I<100;I++) { Emit("item/completed",{item:{id:"cmd"+I,type:"mcpToolCall"}}); }
+	assert.equal(P.Writes.Stats.submitted,Before);
+	Emit("item/reasoning/summaryTextDelta",{itemId:"r1",summaryIndex:0,delta:"阶段摘要"});
+	Emit("item/completed",{item:{id:"r1",type:"reasoning",summary:[]}});
+	Emit("item/completed",{item:{id:"a1",type:"agentMessage",text:"第一版",phase:"final_answer"}});
+	const Last=Session.Messages.at(-1);
+	Last.Text="新正文";
+	await P.SaveQueue;
+	const Load=async ()=>(await desktop_fixture(codex_peer(),{Files:new Map(F.Files),Local:F.Local})).Instance;
+	const Q=await Load();
+	try
+	{
+		assert.equal(Q.Session.Messages.at(-2).Text,"阶段摘要");
+		assert.equal(Q.Session.Messages.at(-1).Text,"第一版");
+		assert.equal(Q.Session.Messages.at(-1).Phase,"final_answer");
+		assert.equal(Q.Session.Messages.at(-1).CompletionStatus,undefined);
+		Emit("turn/completed",{turn:{id:"t1",status:"completed"}});
+		await P.SaveQueue;
+		const R=await Load();
+		try
+		{
+			assert.equal(R.Session.Messages.at(-1).Text,"新正文");
+			assert.equal(R.Session.Messages.at(-1).CompletionStatus,"completed");
+			assert.equal(R.Session.Messages.length,1026);
+			assert.equal(JSON.parse(F.Files.get(P.state_path())!).Fragments.length,0);
+		}
+		finally { R.onunload(); }
+	}
+	finally { P.onunload(); Q.onunload(); }
+});

@@ -6,8 +6,12 @@ import { merge_conflict_resolutions, pending_conflicts, resolved_message } from 
 import { merge_history_loads } from "./sync/metadata";
 import { merge_history_read_records } from "./history-ledger";
 
+import type { PageRef } from "./runtime/state-pages";
+
 export interface ChatSession
 {
+	StoredPages?: PageRef[];
+	PendingSourceMoves?: [string,string][];
 	Id: string;
 	Title: string;
 	ThreadId: string | null;
@@ -50,7 +54,7 @@ export function prune_sessions<T extends SessionState>(State: T, Extra: unknown 
 {
 	const Deleted = [...new Set([...deleted_session_ids(State.DeletedSessionIds), ...deleted_session_ids(Extra)])], Ids = new Set(Deleted);
 	const DeletedMessages = deleted_messages(State.DeletedMessages), Keys = new Set(DeletedMessages.map(M => JSON.stringify([M.SessionId, M.MessageId])));
-	const Sessions = State.Sessions.filter(Session => !Ids.has(Session.Id)).map(Session => { const Messages = Session.Messages.filter(M => !Keys.has(JSON.stringify([Session.Id, M.Id]))); return Messages.length === Session.Messages.length ? Session : { ...Session, Messages }; });
+	const Sessions = State.Sessions.filter(Session => !Ids.has(Session.Id)).map(Session => { if(!Keys.size) { return Session; } const Messages = Session.Messages.filter(M => !Keys.has(JSON.stringify([Session.Id, M.Id]))); return Messages.length === Session.Messages.length ? Session : { ...Session, Messages }; });
 	if(!Sessions.length) { Sessions.push(new_session()); }
 	const Next = { ...State, Sessions, ActiveId: Sessions.some(Session => Session.Id === State.ActiveId) ? State.ActiveId : Sessions.at(-1)!.Id };
 	if(Deleted.length) { Next.DeletedSessionIds = Deleted; } else { delete Next.DeletedSessionIds; }

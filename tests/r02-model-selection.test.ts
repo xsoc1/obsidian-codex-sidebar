@@ -163,7 +163,7 @@ for(const [Before, After] of [[true, false], [false, true]])
 			BackendCatalog: [{ Id: "one", Vision: Before, Protocol: "responses" }, { Id: "two", Vision: After, Protocol: "chat" }],
 			Models: [{ model: "two", supportedReasoningEfforts: [] }], Draft,
 			async start_backend(Profile: unknown) { this.Backend = Profiles.backend_profile(Profile); this.State.Settings.Model = this.Backend.Model; },
-			refresh() {}, async persist() {}
+			refresh() {}, async persist_controls() {}
 		};
 		await host_selection().call(Host, "two", "high", false);
 		assert.equal(Host.Backend.Model, "two");

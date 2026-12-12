@@ -1,3 +1,4 @@
+import { SidebarUpdates, type SidebarPart } from "./runtime/sidebar-updates";
 import { LiveMarkdown } from "./live-markdown";
 import { ItemView, WorkspaceLeaf, Notice, MarkdownRenderer, Component, Platform } from "obsidian";
 import type { SidebarOwner } from "./view-owner";
@@ -56,8 +57,8 @@ export class CodexView extends ItemView
 	private DisplayedConflicts: NonNullable<SidebarOwner["State"]["Sync"]>["Conflicts"] = [];
 	private SessionOptionsSource: unknown;
 	private SessionOptionsCount = -1;
-	private SessionOptionsCurrent = "";
-	private SessionOptions = "";
+	private SessionLabels = new Map<string,string>();
+	private SessionRevision = 0;
 	private ContextValue: unknown;
 	private ContextQuoteValue: unknown;
 	private QuoteValue: unknown;
@@ -119,6 +120,8 @@ export class CodexView extends ItemView
 	private RenderSession = "";
 	private RenderStatus = "";
 	private RenderActivity = "";
+	private RedrawAfterPaint = false;
+	private WasBusy = false;
 	private RenderTimer: ReturnType<typeof setTimeout> | null = null;
 	private LastRendered = "";
 	private Rendering = false;
@@ -251,6 +254,7 @@ export class CodexView extends ItemView
 			void this.Owner.persist();
 		});
 		this.CatalogElement = Composer.createDiv({ cls: "codex-catalog-status" });
+		this.UsageKey = "";
 		this.UsageElement = OptionsPanel.Body.createDiv({ cls: "codex-usage" });
 		this.ComposePanel = Panel(Composer, "codex-send-tools", "提问与发送");
 		this.Input = this.ComposePanel.Body.createEl("textarea", { attr: { placeholder: "随时提问... Enter 提问, Shift+Enter 换行" } });
@@ -265,7 +269,6 @@ export class CodexView extends ItemView
 		this.button(this.SkillHelp,"配置 API",()=>this.Owner.open_api_setup());
 		const Actions = this.ComposePanel.Body.createDiv({ cls: "codex-compose-actions" });
 		this.ComposeActions = new ComposerActions(Actions, this.Input, Mode => void this.send_input(Mode), () => void this.Owner.stop_turn());
-		this.ActivityTimer = setInterval(() => this.refresh_activity(), 1000);
 		const CaptureAnswer = () => this.capture_answer_selection();
 		this.ExplanationBar?.dispose();
 		this.ExplanationBar = new ExplanationActionBar(Root, (Action, Quote) => this.explain_selection(Action, Quote));
@@ -385,12 +388,16 @@ export class CodexView extends ItemView
 	private refresh_activity(): void
 	{
 		const Stage = this.Owner.RuntimeState?.Stage, Active = this.Owner.Busy || this.Owner.ChatPreparing || (!!Stage && !["idle", "offline"].includes(Stage));
-		this.ActivityElement.hidden = !Active;
+		const Clock = this.Opened && Active && !!this.Owner.StartedAt;
+		if(Clock && !this.ActivityTimer) { this.ActivityTimer = setInterval(() => this.refresh_activity(), 1000); }
+		if(!Clock && this.ActivityTimer) { clearInterval(this.ActivityTimer); this.ActivityTimer = null; }
+		if(this.ActivityElement.hidden === Active) { this.ActivityElement.hidden = !Active; }
 		if(Active)
 		{
 			const Seconds = this.Owner.StartedAt ? Math.max(0, Math.floor((Date.now() - this.Owner.StartedAt) / 1000)) : null;
 			const Label = ({ connecting: "正在连接", preparing: "准备请求", "submission-unknown": "提交结果待核对", generating: "正在生成", stopping: "正在停止", recovering: "正在恢复" } as Record<string, string>)[Stage ?? ""];
-			this.ActivityLabel.setText(`${this.Owner.Activity || Label || "思考中"}${Seconds !== null ? " · " + Seconds + " 秒" : ""}`);
+			const Text = `${this.Owner.Activity || Label || "思考中"}${Seconds !== null ? " · " + Seconds + " 秒" : ""}`;
+			if(this.ActivityLabel.textContent !== Text) { this.ActivityLabel.setText(Text); }
 		}
 	}
 
@@ -459,11 +466,21 @@ export class CodexView extends ItemView
 		this.CompletionToggle.checked = Settings.Completion;
 		this.CatalogElement.setText(this.Owner.CatalogError);
 		this.CatalogElement.hidden = !this.Owner.CatalogError;
+		this.refresh_usage();
+	}
+
+	private UsageKey = "";
+	private refresh_usage(): void
+	{
+		const Settings = this.Owner.State.Settings;
+		const Usage = Settings.ShowUsage ? context_usage(this.Owner.Session.Usage) : null;
+		const Key = JSON.stringify([!!Settings.ShowUsage,Usage?.Used,Usage?.Window]);
+		if(this.UsageKey === Key) { return; }
+		this.UsageKey = Key;
 		this.UsageElement.hidden = !Settings.ShowUsage;
 		this.UsageElement.empty();
 		if(Settings.ShowUsage)
 		{
-			const Usage = context_usage(this.Owner.Session.Usage);
 			if(!Usage)
 			{
 				this.UsageElement.setText("上下文: 等待后端用量报告");
@@ -833,8 +850,33 @@ export class CodexView extends ItemView
 	}
 	has_pending_input(): boolean { return !!this.SendingDraft || !!this.Input?.value.trim() || !!this.EditingId; }
 
+	private readonly Updates = new SidebarUpdates(Parts =>
+	{
+		if(!this.Opened || !this.StatusElement) { return; }
+		if(this.RenderSession !== this.Owner.Session.Id) { this.refresh(); return; }
+		if(Parts.has("usage")) { this.refresh_usage(); }
+		if(Parts.has("status")) { this.refresh_status(); }
+		if(Parts.has("messages")) { this.paint_messages(); }
+	});
+
+	invalidate(...Changes: SidebarPart[]): void
+	{
+		if(this.Opened) { this.Updates.invalidate(...Changes); }
+	}
+
+	private refresh_status(): void
+	{
+		const Session = this.Owner.Session;
+		this.RenderStatus = this.Owner.Status; this.RenderActivity = this.Owner.Activity;
+		const Effective = [Session.EffectiveModel, Session.EffectiveEffort, tier_label(Session.EffectiveTier)].filter(Boolean).join(" / ");
+		const Text = `${this.Owner.Status}${Effective ? ` | 最近请求: ${Effective}` : ""} | ${this.Owner.SkillStatus}`;
+		if(this.StatusElement.textContent !== Text) { this.StatusElement.setText(Text); }
+		this.refresh_activity();
+	}
+
 	refresh(): void
 	{
+		this.Updates.reset();
 		if(!this.Opened || !this.StatusElement)
 		{
 			return;
@@ -844,11 +886,10 @@ export class CodexView extends ItemView
 		if(ReadingKey !== this.FocusOwner) { close_focus(this.MessagesElement?.parentElement); this.FocusOwner = ReadingKey; }
 		this.ReadingNavigation.enter(ReadingKey);
 		this.sync_draft(); this.refresh_draft_status();
-		const CurrentLabel = JSON.stringify([Session.Id, Session.Title]);
-		if(this.SessionOptionsSource !== this.Owner.State.Sessions || this.SessionOptionsCount !== this.Owner.State.Sessions.length || this.SessionOptionsCurrent !== CurrentLabel)
+		if(this.SessionOptionsSource !== this.Owner.State.Sessions || this.SessionOptionsCount !== this.Owner.State.Sessions.length || this.SessionLabels.get(Session.Id) !== Session.Title)
 		{
-			this.SessionOptionsSource = this.Owner.State.Sessions; this.SessionOptionsCount = this.Owner.State.Sessions.length; this.SessionOptionsCurrent = CurrentLabel;
-			this.SessionOptions = this.Owner.State.Sessions.map(Value => `${Value.Id}:${Value.Title}`).join("|");
+			this.SessionOptionsSource = this.Owner.State.Sessions; this.SessionOptionsCount = this.Owner.State.Sessions.length; this.SessionRevision++;
+			this.SessionLabels = new Map(this.Owner.State.Sessions.map(S=>[S.Id,S.Title]));
 		}
 		const Conflicts = [...new Map([...(this.Owner.State.Sync?.Conflicts ?? []), ...(this.Owner.State.MessageConflicts ?? [])].map(C =>
 		{
@@ -857,26 +898,23 @@ export class CodexView extends ItemView
 		})).values()];
 		// Stable evidence bodies are cached once. Frame signatures contain only references and small labels.
 		const ConflictChanged = Conflicts.length !== this.DisplayedConflicts.length || Conflicts.some((C, I) => C !== this.DisplayedConflicts[I]);
-		const ConflictKey = JSON.stringify([this.Owner.State.Sync?.Scope, this.SessionOptions, this.Owner.State.DeletedSessionIds]);
+		const ConflictKey = JSON.stringify([this.Owner.State.Sync?.Scope, this.SessionRevision, this.Owner.State.DeletedSessionIds]);
 		if(this.ConflictsElement && (ConflictChanged || ConflictKey !== this.ConflictsKey))
 		{
 			this.ConflictsKey = ConflictKey; this.DisplayedConflicts = Conflicts;
 			render_sync_conflicts(this.ConflictsElement, Conflicts, this.Owner.State, (Key, Choice) => this.Owner.resolve_message_conflict(Key, Choice));
 		}
-		this.RenderStatus = this.Owner.Status; this.RenderActivity = this.Owner.Activity;
 		this.NavigationSummary?.setText(`会话与连接 · ${Session.Title}`);
-		const Effective = [Session.EffectiveModel, Session.EffectiveEffort, tier_label(Session.EffectiveTier)].filter(Boolean).join(" / ");
-		this.StatusElement.setText(`${this.Owner.Status}${Effective ? ` | 最近请求: ${Effective}` : ""} | ${this.Owner.SkillStatus}`);
+		this.refresh_status();
 		const Notes = this.Owner.NoteSessions;
 		this.NoteSessionBind.disabled = !Notes?.Path || this.input_blocked();
 		if(this.DeleteSessionButton) { this.DeleteSessionButton.disabled = this.input_blocked(); }
-		this.refresh_activity();
 		this.refresh_controls();
 		this.refresh_connections();
 		this.refresh_completion();
 		this.refresh_quote();
 		this.refresh_pending_save_statuses();
-		const Options = this.SessionOptions;
+		const Options = String(this.SessionRevision);
 		if(this.SessionsElement.dataset.options !== Options)
 		{
 			this.SessionsElement.empty();
@@ -965,14 +1003,16 @@ export class CodexView extends ItemView
 
 		const Switched = this.RenderSession !== Session.Id;
 		this.RenderSession = Session.Id;
-		if(Switched && this.RenderTimer) { clearTimeout(this.RenderTimer); this.RenderTimer = null; }
+		const Urgent = Switched || this.WasBusy !== this.Owner.Busy;
+		this.WasBusy = this.Owner.Busy;
+		if(Urgent && this.RenderTimer) { clearTimeout(this.RenderTimer); this.RenderTimer = null; }
 		if(!this.RenderTimer)
 		{
 			this.RenderTimer = setTimeout(() =>
 			{
 				this.RenderTimer = null;
 				void this.render_messages();
-			}, Switched ? 0 : this.Owner.Busy ? 16 : 100);
+			}, Urgent ? 0 : 16);
 		}
 		void this.Owner.NoteSessions?.flush();
 	}
@@ -1000,6 +1040,7 @@ export class CodexView extends ItemView
 	{
 		const Context = JSON.stringify([this.draft_scope(), SessionId]);
 		this.HistoryStates.get(Context)?.invalidate(Ids);
+		if(this.Rendering && SessionId === this.RenderSession) { this.RedrawAfterPaint = true; }
 		if(!Ids) { this.SessionOptionsSource = undefined; this.ConflictBodies = new WeakMap(); }
 	}
 	live_delta(Message: ChatMessage): boolean
@@ -1049,15 +1090,22 @@ export class CodexView extends ItemView
 		const HistoryState = (this.Owner.State?.Sync as any)?.History?.[Session.Id]?.Status;
 		return { Session, Messages, Context, Visible, Items, HistoryState, Signature: JSON.stringify([Context, Visible.Signature, HistoryState, Items.map(Item => [Item.Id, Item.Key, Item.StreamRevision])]) };
 	}
+	private paint_messages(): void
+	{
+		if(this.RenderTimer) { clearTimeout(this.RenderTimer); this.RenderTimer = null; }
+		void this.render_messages();
+	}
+
 	private async render_messages(): Promise<void>
 	{
-		if(this.Rendering || !this.Opened) { return; }
+		if(!this.Opened) { return; }
+		if(this.Rendering) { this.RedrawAfterPaint = true; return; }
 		if(this.EditingSession !== this.Owner.Session.Id) { this.EditingId = ""; }
 		const { Session, Context, Visible, Items, HistoryState, Signature } = this.message_plan();
 		const Scope = this.draft_scope(), Window = this.HistoryWindow.snapshot(Context);
 		this.refresh_pending_save_statuses();
 		if(Signature === this.LastRendered && this.MessageList) { return; }
-		this.Rendering = true;
+		this.Rendering = true; this.RedrawAfterPaint = false;
 		let Settled!: () => void; this.RenderingDone = new Promise(Resolve => { Settled = Resolve; });
 		const Version = ++this.Version;
 		this.MessageList ??= new MessageList(this.MessagesElement, () =>
@@ -1110,7 +1158,8 @@ export class CodexView extends ItemView
 		{
 			this.Rendering = false;
 			Settled();
-			if(this.Opened && PreparedSignature !== this.message_signature()) { this.refresh(); }
+			// Only rebuild a plan if an invalidation raced asynchronous Markdown.
+			if(this.RedrawAfterPaint && !this.RenderTimer) { this.invalidate("messages"); }
 		}
 	}
 
@@ -1536,7 +1585,7 @@ export class CodexView extends ItemView
 		this.ExplanationBar?.dispose(); this.ExplanationBar = null;
 		this.ContextPanel?.hide(); this.ContextPanel = null;
 		this.ReleaseFooter?.(); this.ReleaseFooter = null;
-		this.Opened = false;
+		this.Opened = false; this.Updates.reset();
 		this.ReadingNavigation.clear(); this.ActiveNavigation = null; this.PendingSaveKeys.clear();
 		this.MountedReading = null;
 		this.Version++;
@@ -1554,8 +1603,4 @@ export class CodexView extends ItemView
 		this.Owner.refresh();
 	}
 
-	private message_signature(): string
-	{
-		return this.message_plan().Signature;
-	}
 }

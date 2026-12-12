@@ -1,3 +1,4 @@
+import { hydrate_session } from "./state-pages";
 import { canonical_json, content_digest, client_sync } from "../sync/types";
 import { validate_outbox, type SendIntent } from "./outbox";
 import type { StateFiles } from "./state-store";
@@ -147,7 +148,9 @@ export async function apply_late_receipts(Files: StateFiles, Path: string, State
 		if(Original.TurnId && R.TurnId && Original.TurnId !== R.TurnId) { Conflict(Original, R, "同一操作出现不同回合ID, 未覆盖原回合"); continue; }
 		const Merged = { ...Original, ...structuredClone(R) };
 		if(!(Terminal(Original.Status) && !Terminal(R.Status)) && canonical_json(Original) !== canonical_json(Merged)) { Object.assign(Original, Merged); Changed = true; }
-		const Session = State.Sessions.find((S: any) => S.Id === R.SessionId), Message = Session?.Messages.find((M: any) => M.Id === R.MessageId);
+		const Session = State.Sessions.find((S: any) => S.Id === R.SessionId);
+		await hydrate_session(Files,Path,Session);
+		const Message = Session?.Messages.find((M: any) => M.Id === R.MessageId);
 		if(!Session || State.DeletedSessionIds?.includes(R.SessionId)) { if(!Original.SessionDeleted) { Original.SessionDeleted = true; Changed = true; } continue; }
 		if(message_deleted(State, R.SessionId, R.MessageId)) { if(!Original.MessageDeleted) { Original.MessageDeleted = true; Changed = true; } continue; }
 		if(R.Result?.backend?.result && R.TurnId && R.ThreadId)

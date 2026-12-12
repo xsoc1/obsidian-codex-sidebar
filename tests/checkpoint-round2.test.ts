@@ -91,5 +91,7 @@ test("an unchanged committed backup is not rewritten before each small state app
 	await write_state_file(Files, "state", Loaded);
 	console.log(JSON.stringify({ fixture: "6 MB plus 16 chars", writtenBytes: Written, readBytes: Read, writes: Writes }));
 	assert.ok(Written < 18_010_000, `Redundant full backup write: ${Written}`);
-	assert.equal(JSON.parse(Values.get("state")!).Sessions[0].Messages[0].Text, Loaded.Sessions[0].Messages[0].Text);
+	assert.equal(JSON.parse(Values.get("state")!).SchemaVersion,3);
+	const Restored = await load_state_file(Files, "state", "legacy");
+	assert.equal(Restored.Sessions[0].Messages[0].Text, Loaded.Sessions[0].Messages[0].Text);
 });

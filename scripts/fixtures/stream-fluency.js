@@ -47,6 +47,23 @@ window.measure_stream = async () =>
 			times.push(performance.now()-t);await wait(150);
 		}
 		const steady={controls,plans,firstChangeMedianMs:median(times),typingMedianMs:median(typing),readingTop:list.scrollTop,exact:body.textContent===answer.Text};
+		owner.State.ActiveId=session.Id; owner.State.Settings.ShowUsage=true;
+		owner.thread_session=()=>session;owner.state_target=()=>({});owner.persist_background=()=>{};
+		const t0=performance.now();
+		for(let i=1;i<=100;i++)
+		{
+			Sidebar.default.prototype.handle_message.call(owner,{method:"thread/tokenUsage/updated",params:{
+				threadId:"thread",tokenUsage:{last:{totalTokens:i},total:{totalTokens:i},modelContextWindow:200}
+			}});
+		}
+		const burst=performance.now()-t0;
+		await wait(200);
+		if(!view.UsageElement.textContent.includes("50.0%"))throw Error("usage not updated");
+		steady.usage={burstMs:burst,controls:controls-steady.controls,plans:plans-steady.plans};
+		owner.Status="新状态";owner.Activity="回答中";feed("状态更新");
+		await wait(200);
+		if(!view.StatusElement.textContent.includes("新状态")||body.textContent!==answer.Text)throw Error("status or live card stale");
+		steady.statusControls=controls-steady.controls-steady.usage.controls;
 		const oldPaint=window.RenderCalls; feed("设 $x=1$，由此得");
 		await wait(250);
 		const mathBlock=body.lastElementChild;
@@ -57,7 +74,7 @@ window.measure_stream = async () =>
 		feed("最后一个增量");owner.Busy=false;owner.TurnId=null;answer.CompletionStatus="completed";answer.Text="终态已校正。";
 		view.history_changed(session.Id,[answer.Id]);view.refresh();await wait(325);
 		const terminal=root.querySelector('[data-message-id="answer"] .codex-message-body')?.textContent.trim()===answer.Text;
-		return {...steady,paints,stableInline,terminal};
+		return {...steady,paints,stableInline,terminal,idleTimer:!!view.ActivityTimer};
 	}
 	finally
 	{

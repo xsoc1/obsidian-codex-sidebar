@@ -5,10 +5,12 @@ import { message_deleted } from "../sessions";
 export function preserve_terminal_messages(Data: SessionState, Durable: SessionState): void
 {
 	if(Data.Sync?.Scope !== Durable.Sync?.Scope) { return; }
+	const ById = new Map(Durable.Sessions.map(S=>[S.Id,S]));
 	for(const S of Data.Sessions)
 	{
 		if(Data.DeletedSessionIds?.includes(S.Id) || Durable.DeletedSessionIds?.includes(S.Id)) { continue; }
-		const Saved = Durable.Sessions.find(V => V.Id === S.Id);
+		if(S.StoredPages) { continue; }
+		const Saved = ById.get(S.Id);
 		const Positions = new Map(S.Messages.map((M, Index) => [M.Id, Index]));
 		for(const M of Saved?.Messages ?? [])
 		{

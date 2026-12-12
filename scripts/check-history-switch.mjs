@@ -10,10 +10,14 @@ import assert from "node:assert/strict";
 const Browser = process.env.CODEX_LAYOUT_BROWSER, AppCss = process.env.CODEX_LAYOUT_APP_CSS;
 if(!Browser || !AppCss) { throw new Error("Set CODEX_LAYOUT_BROWSER and CODEX_LAYOUT_APP_CSS"); }
 const Directory = mkdtempSync(join(tmpdir(), "codex-history-switch-"));
-const Old = Path => execFileSync("git", ["show", "1.0.1:" + Path], { encoding: "utf8" });
+
+// Resolve all baseline imports from the same tag, including retired modules.
+const Tar = join(Directory, "original.tar");
+execFileSync("git", ["archive", "-o", Tar, "1.0.1", "src"]);
+execFileSync("tar", ["-xf", Tar, "-C", Directory]);
 for(const Baseline of [false, true])
 {
-	await build({ stdin: { contents: (Baseline ? Old("src/main.ts") : readFileSync("src/main.ts", "utf8")) + "\nexport { CodexView };", resolveDir: join(process.cwd(), "src"), loader: "ts" }, plugins: Baseline ? [{ name: "immutable-message-list-baseline", setup(Build) { Build.onLoad({ filter: /[\\/]src[\\/]message-list\.ts$/ }, () => ({ contents: Old("src/message-list.ts"), loader: "ts" })); } }] : [], external: ["obsidian", "@codemirror/state", "@codemirror/view", "node:*"], bundle: true, platform: "browser", format: "iife", globalName: Baseline ? "BaselineSidebar" : "Sidebar", outfile: join(Directory, Baseline ? "baseline.js" : "sidebar.js") });
+	await build({ stdin: { contents: (Baseline ? readFileSync(join(Directory, "src/main.ts"), "utf8") : readFileSync("src/main.ts", "utf8")) + "\nexport { CodexView };", resolveDir: join(Baseline ? Directory : process.cwd(), "src"), loader: "ts" }, external: ["obsidian", "@codemirror/state", "@codemirror/view", "node:*"], bundle: true, platform: "browser", format: "iife", globalName: Baseline ? "BaselineSidebar" : "Sidebar", outfile: join(Directory, Baseline ? "baseline.js" : "sidebar.js") });
 }
 writeFileSync(join(Directory, "fixture.html"), '<!doctype html><meta charset="utf-8"><style>' + readFileSync(AppCss, "utf8") + readFileSync("styles.css", "utf8") + '</style><script>' + readFileSync("scripts/fixtures/stream-render.js", "utf8") + '</script><script src="sidebar.js"></script><script>window.CandidateSidebar=Sidebar;</script><script src="baseline.js"></script>');
 const Child = spawn(Browser, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${join(Directory, "profile")}`, "--no-first-run", "--disable-extensions", "about:blank"], { windowsHide: true, stdio: "ignore" });

@@ -153,7 +153,25 @@ export class CodexSettings extends PluginSettingTab
 				{
 					const Url = URL.createObjectURL(new Blob([Text], { type: "application/json;charset=utf-8" }));
 					const Link = Dialog.contentEl.createEl("a", { attr: { href: Url, download: "codex-conversations.json" } }); Link.click(); Link.remove(); setTimeout(() => URL.revokeObjectURL(Url), 1000);
-				}); Dialog.open();
+				});
+				const Scope = this.Owner.draft_scope();
+				Dialog.contentEl.createEl("p", {text:"回退到 3.0.0 时使用单文件副本。额外包含此连接的设置、提示词和本机路径，请勿分享。"});
+				const Compat = Dialog.contentEl.createEl("button", {text:"下载 3.0.0 兼容副本", attr:{type:"button"}});
+				Compat.addEventListener("click", async () =>
+				{
+					Compat.disabled = true;
+					try
+					{
+						if(Scope!==this.Owner.draft_scope()) { throw Error("连接已切换，请重新导出"); }
+						const Backup = await this.Owner.export_conversations(true);
+						const Url = URL.createObjectURL(new Blob([Backup],{type:"application/json;charset=utf-8"}));
+						const Link = Dialog.contentEl.createEl("a",{attr:{href:Url,download:"codex-compat-state-v2.json"}});
+						Link.click(); Link.remove(); setTimeout(()=>URL.revokeObjectURL(Url),1000);
+					}
+					catch(E) { new Notice(error_text(E)); }
+					finally { Compat.disabled=false; }
+				});
+				Dialog.open();
 			}
 			catch(E) { new Notice(error_text(E)); }
 			finally { Button.setDisabled(false); }

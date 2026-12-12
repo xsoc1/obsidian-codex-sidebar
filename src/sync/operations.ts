@@ -52,11 +52,13 @@ export function ensure_sync(State: { Sync?: ClientSync }, Scope: string): Client
 }
 export function merge_operations(Local: SendOperation[] = [], Remote: SendOperation[] = [], Conflicts?: SyncConflict[]): SendOperation[]
 {
-	const Result = structuredClone(Local);
+	const Result = structuredClone(Local), ById = new Map<string, SendOperation>();
+	for(const L of Result) { if(!ById.has(L.Id)) { ById.set(L.Id,L); } }
 	for(const R of Remote)
 	{
-		const L = Result.find(O => O.Id === R.Id);
-		if(!L) { Result.push(structuredClone(R)); continue; }
+		const L = ById.get(R.Id);
+		if(!L) { const Added=structuredClone(R); Result.push(Added); ById.set(R.Id,Added); continue; }
+		if(!L.Conflicts && !L.Evidence && !L.EvidenceDigests && JSON.stringify(L)===JSON.stringify(R)) { continue; }
 		if(L.Scope !== R.Scope || L.Digest !== R.Digest || L.Input !== undefined && R.Input !== undefined && canonical_json(L.Input) !== canonical_json(R.Input) || L.SessionId !== R.SessionId || L.MessageId !== R.MessageId || L.RequestDigest && R.RequestDigest && L.RequestDigest !== R.RequestDigest || L.Request !== undefined && R.Request !== undefined && canonical_json(L.Request) !== canonical_json(R.Request)) { conflict(L, R, "相同操作 ID 的不可变输入或作用域不同, 未合并或重发", Conflicts); continue; }
 		if(terminal(L.Status) && terminal(R.Status) && L.Status !== R.Status) { conflict(L, R, "同一发送操作出现不同终态, 保留双方供核对", Conflicts); continue; }
 		if(L.TurnId && R.TurnId && L.TurnId !== R.TurnId) { conflict(L, R, "同一发送操作出现不同回合身份, 不自动替换", Conflicts); continue; }

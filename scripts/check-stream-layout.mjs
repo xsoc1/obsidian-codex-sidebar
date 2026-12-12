@@ -10,7 +10,8 @@ import { build } from "esbuild";
 const Browser = process.env.CODEX_LAYOUT_BROWSER, AppCss = process.env.CODEX_LAYOUT_APP_CSS;
 if(!Browser || !AppCss) { throw new Error("Set CODEX_LAYOUT_BROWSER and CODEX_LAYOUT_APP_CSS"); }
 const Directory = mkdtempSync(join(tmpdir(), "codex-stream-layout-"));
-await build({ stdin: { contents: readFileSync("src/main.ts", "utf8") + "\nexport { CodexView };", resolveDir: join(process.cwd(), "src"), loader: "ts" }, external: ["obsidian", "@codemirror/state", "@codemirror/view", "node:*"], bundle: true, platform: "browser", format: "iife", globalName: "Sidebar", outfile: join(Directory, "sidebar.js") });
+const Source = process.env.CODEX_LAYOUT_SRC || join(process.cwd(),"src");
+await build({ stdin: { contents: readFileSync(join(Source, "main.ts"), "utf8") + "\nexport { CodexView };", resolveDir: Source, loader: "ts" }, external: ["obsidian", "@codemirror/state", "@codemirror/view", "node:*"], bundle: true, platform: "browser", format: "iife", globalName: "Sidebar", outfile: join(Directory, "sidebar.js") });
 writeFileSync(join(Directory, "fixture.html"), '<!doctype html><meta charset="utf-8"><style>' + readFileSync(AppCss, "utf8") + readFileSync("styles.css", "utf8") + '</style><body class="theme-dark"><script>' + readFileSync("scripts/fixtures/stream-render.js", "utf8") + '</script><script src="sidebar.js"></script>');
 const Child = spawn(Browser, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${join(Directory, "profile")}`, "--no-first-run", "--disable-extensions", "about:blank"], { windowsHide: true, stdio: "ignore" });
 let Socket;
@@ -37,6 +38,11 @@ try
 		assert.ok(!Result.exceptionDetails, JSON.stringify(Result.exceptionDetails));
 		const R = Result.result.value;
 		console.log(JSON.stringify(R));
+		if(!process.env.CODEX_LAYOUT_SRC)
+		{
+			assert.equal(R.usage.controls,0); assert.equal(R.usage.plans,0);
+			assert.equal(R.statusControls,0); assert.equal(R.idleTimer,false);
+		}
 		assert.ok(R.exact && R.terminal && Math.abs(R.readingTop-60)<1 && R.stableInline && R.paints===1 && !R.controls && !R.plans);
 	}
 	else { await check_surfaces(call); }

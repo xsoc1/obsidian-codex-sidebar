@@ -9,10 +9,14 @@ import { build } from "esbuild";
 
 const Browser = process.env.CODEX_LAYOUT_BROWSER, AppCss = process.env.CODEX_LAYOUT_APP_CSS;
 if(!Browser || !AppCss) { throw Error("Set CODEX_LAYOUT_BROWSER and CODEX_LAYOUT_APP_CSS"); }
-const Directory = mkdtempSync(join(tmpdir(), "codex-cold-history-")), Old = P => execFileSync("git", ["show", "1.1.0:" + P], { encoding: "utf8" });
+const Directory = mkdtempSync(join(tmpdir(), "codex-cold-history-"));
+// Resolve all baseline imports from the same tag, including retired modules.
+const Tar = join(Directory, "original.tar");
+execFileSync("git", ["archive", "-o", Tar, "1.1.0", "src"]);
+execFileSync("tar", ["-xf", Tar, "-C", Directory]);
 for(const Baseline of [false, true])
 {
-	await build({ stdin: { contents: (Baseline ? Old("src/main.ts") : readFileSync("src/main.ts", "utf8")) + "\nexport { CodexView };", resolveDir: join(process.cwd(), "src"), loader: "ts" }, plugins: Baseline ? [{ name: "immutable-list-baseline", setup(B) { B.onLoad({ filter: /[\\/]src[\\/]message-list\.ts$/ }, () => ({ contents: Old("src/message-list.ts"), loader: "ts" })); } }] : [], external: ["obsidian", "@codemirror/state", "@codemirror/view", "node:*"], bundle: true, platform: "browser", format: "iife", globalName: Baseline ? "BaselineSidebar" : "CandidateSidebar", outfile: join(Directory, Baseline ? "baseline.js" : "candidate.js") });
+	await build({ stdin: { contents: (Baseline ? readFileSync(join(Directory, "src/main.ts"), "utf8") : readFileSync("src/main.ts", "utf8")) + "\nexport { CodexView };", resolveDir: join(Baseline ? Directory : process.cwd(), "src"), loader: "ts" }, external: ["obsidian", "@codemirror/state", "@codemirror/view", "node:*"], bundle: true, platform: "browser", format: "iife", globalName: Baseline ? "BaselineSidebar" : "CandidateSidebar", outfile: join(Directory, Baseline ? "baseline.js" : "candidate.js") });
 }
 writeFileSync(join(Directory, "fixture.html"), '<!doctype html><meta charset="utf-8"><style>' + readFileSync(AppCss, "utf8") + readFileSync("styles.css", "utf8") + '</style><script>' + readFileSync("scripts/fixtures/stream-render.js", "utf8") + '</script><script src="candidate.js"></script><script src="baseline.js"></script>');
 const Child = spawn(Browser, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${join(Directory, "profile")}`, "--no-first-run", "--disable-extensions", "about:blank"], { windowsHide: true, stdio: "ignore" });
@@ -30,7 +34,7 @@ try
 	assert.ok(!Value.exceptionDetails, JSON.stringify(Value.exceptionDetails)); const Rows = Value.result.value;
 	for(const R of Rows)
 	{
-		assert.equal(R.baseline.first.cardRenders, 240); assert.equal(R.candidate.first.cardRenders, 40); assert.equal(R.candidate.first.cards, 40);
+		assert.equal(R.baseline.first.cardRenders, 240); assert.equal(R.candidate.first.cardRenders, 12); assert.equal(R.candidate.first.cards, 12);
 		assert.ok(R.candidate.focusStable && R.candidate.stableSourcePath && R.candidate.loadEarlierAvailable && R.candidate.earlierAdded && R.candidate.olderCardsRetained && R.candidate.savedMessagesEqual);
 	}
 	const Report = { tier: "original 240-message SDK fixture, first complete visible batch; not native MathJax, real model or iPad", cases: Rows };

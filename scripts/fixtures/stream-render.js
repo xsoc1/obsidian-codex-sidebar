@@ -288,7 +288,7 @@ window.run_cold_history_case = async () =>
 		if(HasEarlier)
 		{
 			List.querySelector('.codex-history-load button').click();await new Promise(R=>setTimeout(R,0));await View.render_messages();
-			EarlierAdded=List.querySelectorAll('.codex-message').length===80;OlderAnchorRetained=List.querySelector('[data-message-id="r-119"]')===Last&&Last.querySelector('.codex-message-body')===MathBody;
+			EarlierAdded=List.querySelectorAll('.codex-message').length===24;OlderAnchorRetained=List.querySelector('[data-message-id="r-119"]')===Last&&Last.querySelector('.codex-message-body')===MathBody;
 		}
 		return {totalMessages:Count,first:First,focusStable:FocusStable,stableSourcePath:SourcePathCorrect,loadEarlierAvailable:HasEarlier,earlierAdded:EarlierAdded,olderCardsRetained:OlderAnchorRetained,savedMessagesEqual:Session.Messages.length===Count};
 	}
