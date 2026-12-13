@@ -64,17 +64,26 @@ window.measure_stream = async () =>
 		await wait(200);
 		if(!view.StatusElement.textContent.includes("新状态")||body.textContent!==answer.Text)throw Error("status or live card stale");
 		steady.statusControls=controls-steady.controls-steady.usage.controls;
-		const oldPaint=window.RenderCalls; feed("设 $x=1$，由此得");
+		const oldPaint=window.RenderCalls;
+		feed("设 $x");await wait(145);feed("^2");await wait(55);
+		const held=!body.textContent.includes("$x") && window.RenderCalls===oldPaint;
+		feed("=1$，由此得");
 		await wait(250);
 		const mathBlock=body.lastElementChild;
 		for(let i=0;i<8;i++){feed("进一步推导");await wait(92);}
 		await wait(200);
 		paints=window.RenderCalls-oldPaint;
 		const stableInline=mathBlock===body.lastElementChild && body.textContent===answer.Text;
+		const priorDisplay=window.RenderCalls;
+		feed("\n\n$$\ny");await wait(70);const placeholder=body.lastElementChild;
+		feed("=x^2");await wait(70);
+		const pendingDisplay=placeholder===body.lastElementChild && window.RenderCalls===priorDisplay;
+		feed("\n$$");await wait(180);
+		const atomic=held && pendingDisplay && window.RenderCalls===priorDisplay+1 && body.lastElementChild.textContent.includes("y=x^2");
 		feed("最后一个增量");owner.Busy=false;owner.TurnId=null;answer.CompletionStatus="completed";answer.Text="终态已校正。";
 		view.history_changed(session.Id,[answer.Id]);view.refresh();await wait(325);
 		const terminal=root.querySelector('[data-message-id="answer"] .codex-message-body')?.textContent.trim()===answer.Text;
-		return {...steady,paints,stableInline,terminal,idleTimer:!!view.ActivityTimer};
+		return {...steady,paints,stableInline,atomic,terminal,idleTimer:!!view.ActivityTimer};
 	}
 	finally
 	{

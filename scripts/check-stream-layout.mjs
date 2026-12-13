@@ -41,7 +41,7 @@ try
 		if(!process.env.CODEX_LAYOUT_SRC)
 		{
 			assert.equal(R.usage.controls,0); assert.equal(R.usage.plans,0);
-			assert.equal(R.statusControls,0); assert.equal(R.idleTimer,false);
+			assert.equal(R.statusControls,0); assert.equal(R.idleTimer,false); assert.equal(R.atomic,true);
 		}
 		assert.ok(R.exact && R.terminal && Math.abs(R.readingTop-60)<1 && R.stableInline && R.paints===1 && !R.controls && !R.plans);
 	}

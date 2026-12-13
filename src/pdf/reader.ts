@@ -1,6 +1,7 @@
 import { loadPdfJs, type App, type FileView, type TFile, type View } from "obsidian";
 import { bound_text, type ContextSnapshot } from "../prompt";
-import { pdf_hash, validate_region, validate_pdf, type PdfCaptureRequest, type PdfRegion } from "./types";
+import type { PdfReadDocument } from "./lookup";
+import { jpeg_info, PdfImageLimit, pdf_hash, validate_region, validate_pdf, type PdfCaptureRequest, type PdfRegion } from "./types";
 import type { PdfImages } from "./image-store";
 import { pdf_region, pdf_selected_text, validated_pdf_target, type PdfTarget } from "./target";
 import { combine_pdf_image } from "../composer-material";
@@ -76,6 +77,61 @@ export class PdfReader
 			}
 		}
 		return Pending;
+	}
+
+	// Unlike capture(), a lookup never changes the selected area, the last
+	// reading position, or the user's image cache.
+	async open_lookup(Path:string, Signal:AbortSignal):Promise<PdfReadDocument>
+	{
+		const File=this.App.vault.getFileByPath(Path);
+		if(!File || File.path!==Path) { throw Error("当前笔记库找不到原 PDF，请重新定位"); }
+		const Stamp=File.stat.mtime, Size=File.stat.size;
+		const check=()=>
+		{
+			if(this.Closed || Signal.aborted || this.App.vault.getFileByPath(Path)!==File || File.path!==Path || File.stat.mtime!==Stamp || File.stat.size!==Size)
+			{ throw Error("原 PDF 已变化或补读已取消，未返回内容"); }
+		};
+		check();
+		const Loaded=await this.document(File);
+		check();
+		const Doc=Loaded.Document;
+		return {
+			check, Version:Loaded.Version, Pages:Doc.numPages,
+			text:async N=>
+			{
+				check();
+				const Page=await Doc.getPage(N); check();
+				const Content=await Page.getTextContent(); check();
+				return Content.items.map((Item:any)=>typeof Item.str==="string"?Item.str+(Item.hasEOL?"\n":" "):"").join("").trim();
+			},
+			image:async N=>
+			{
+				check();
+				const Page=await Doc.getPage(N); check();
+				const Base=Page.getViewport({scale:1}), Scale=1599/Math.max(Base.width,Base.height);
+				if(!Number.isFinite(Scale) || Scale<=0) { throw Error("PDF 页尺寸无效"); }
+				const Viewport=Page.getViewport({scale:Scale});
+				const Canvas=document.createElement("canvas");
+				Canvas.width=Math.ceil(Viewport.width); Canvas.height=Math.ceil(Viewport.height);
+				try
+				{
+					const Context=Canvas.getContext("2d");
+					if(!Context) { throw Error("无法绘制 PDF 页图"); }
+					const Task=Page.render({canvasContext:Context,viewport:Viewport,background:"white",intent:"print"});
+					const Cancel=()=>Task.cancel();
+					Signal.addEventListener("abort",Cancel,{once:true});
+					const Timer=setTimeout(Cancel,15000);
+					try { await Task.promise; }
+					finally { clearTimeout(Timer); Signal.removeEventListener("abort",Cancel); }
+					check();
+					let Data=Canvas.toDataURL("image/jpeg",0.87);
+					if(Data.length>PdfImageLimit) { Data=Canvas.toDataURL("image/jpeg",0.64); }
+					jpeg_info(Data);
+					return Data;
+				}
+				finally { Canvas.width=Canvas.height=0; }
+			}
+		};
 	}
 
 	async page_count(File: TFile): Promise<number>

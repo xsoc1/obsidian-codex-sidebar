@@ -27,6 +27,7 @@ import { safe_math_markdown } from "./edit/safe-markdown";
 import { BrowserPdfImages, type PdfImages } from "./pdf/image-store";
 import { image_inputs, message_pdf_refs, history_pdf_refs } from "./pdf/inputs";
 import { jpeg_info, pdf_reference, type PdfImageRef } from "./pdf/types";
+import { PdfLookup, PdfReadTool, PdfReadPolicy, pdf_focus } from "./pdf/lookup";
 import { PdfPageModal, pdf_preview, PdfInstructions } from "./pdf/panel";
 import { is_pdf_view } from "./pdf/reader";
 import { select_pdf_box, type PdfBox } from "./pdf/box";
@@ -419,6 +420,7 @@ export default class CodexSidebarPlugin extends Plugin
 
 	private close_connection(): void
 	{
+		this.close_pdf_lookup();
 		this.Connection?.close();
 		this.Connection = null;
 		this.LoadedThread = null;
@@ -771,7 +773,7 @@ export default class CodexSidebarPlugin extends Plugin
 		return client_instructions(this.State.Settings.Instructions, {
 			Vault: this.app.vault.getName(), Root: this.host_cwd(),
 			Cli: this.obsidian_cli()
-		}, PdfInstructions);
+		}, PdfInstructions + "\n" + PdfReadPolicy);
 	}
 
 	private host_cwd(): string
@@ -1304,6 +1306,7 @@ export default class CodexSidebarPlugin extends Plugin
 				{
 					if(Generation === this.Generation && !this.Unloaded)
 					{
+						this.close_pdf_lookup();
 						this.Connection = null;
 						this.MathWritingSkill = null;
 						this.LoadingSkill = null;
@@ -1454,7 +1457,7 @@ export default class CodexSidebarPlugin extends Plugin
 			cwd: this.host_cwd(),
 			...(Alternate ? { clientSessionId: Session.Id } : {}),
 			ephemeral: true,
-			dynamicTools: Alternate ? [] : [ObsidianTool, history_read_tool(true)],
+			dynamicTools: Alternate ? [] : [ObsidianTool, history_read_tool(true), PdfReadTool],
 			approvalPolicy: Alternate ? "never" : "on-request",
 			approvalsReviewer: "user",
 			sandbox: "read-only",
@@ -1754,6 +1757,7 @@ export default class CodexSidebarPlugin extends Plugin
 
 	async stop_turn(): Promise<void>
 	{
+		this.close_pdf_lookup();
 		const Pending = this.State.Sync?.Operations.find(O => O.Id === this.Runtime.Active?.OperationId) ?? this.State.Sync?.Operations.find(O => O.SessionId === this.State.ActiveId && ["running", "submission-unknown"].includes(O.Status));
 		if(["preparing", "connecting", "recovering"].includes(this.Runtime.Stage) && !this.Runtime.Active?.Submitted && !Pending?.Attempted)
 		{
@@ -2153,7 +2157,19 @@ export default class CodexSidebarPlugin extends Plugin
 
 	private add_read_source(Session: ChatSession, TurnId: string, Ref: SourceReference): void
 	{
-		for(const M of Session.Messages.filter(M => M.TurnId === TurnId)) { M.Sources ??= []; if(!M.Sources.some(S => S.Id === Ref.Id)) { M.Sources.push(structuredClone(Ref)); } }
+		for(const M of Session.Messages.filter(M => M.TurnId === TurnId))
+		{
+			M.Sources ??= [];
+			// A full page supersedes its search snippet, but never a user selection or an image.
+			const Previous = Ref.Kind === "pdf" && Ref.Purpose === "read" && M.Sources.find(S =>
+				S.Kind === "pdf" && S.Purpose === "read" && S.Path === Ref.Path && S.Version === Ref.Version &&
+				S.Page === Ref.Page && S.ImageKind === Ref.ImageKind);
+			if(Previous)
+			{
+				if(Previous.Truncated && !Ref.Truncated) { Object.assign(Previous, Ref, { Id: Previous.Id }); }
+			}
+			else if(!M.Sources.some(S => S.Id === Ref.Id)) { M.Sources.push(structuredClone(Ref)); }
+		}
 	}
 
 	private restore_runtime(): void
@@ -2376,6 +2392,7 @@ export default class CodexSidebarPlugin extends Plugin
 			case "turn/completed":
 			{
 				this.ReadPages.forget(Params.threadId, Params.turn.id);
+				if(this.PdfLookupTurn?.Turn === Params.turn.id) { this.close_pdf_lookup(); }
 				if(Params.backend?.result) { return; }
 				for(const M of Session.Messages.filter(M => M.TurnId === Params.turn.id)) { this.Checkpoints.forget(JSON.stringify([Target.Scope, Session.Id, M.TurnId ?? "", M.Id])); }
 				for(const Reply of Session.Messages.filter(M => M.Role !== "reasoning" && M.TurnId === Params.turn.id)) { Reply.CompletionStatus = Params.turn.status === "completed" ? "completed" : Params.turn.status === "interrupted" ? "interrupted" : "failed"; }
@@ -2410,6 +2427,40 @@ export default class CodexSidebarPlugin extends Plugin
 		else { this.refresh(); }
 	}
 
+	private PdfLookupTurn?: { Key:string; Turn:string; Reader:PdfLookup };
+	private close_pdf_lookup(): void
+	{
+		this.PdfLookupTurn?.Reader.close();
+		this.PdfLookupTurn=undefined;
+	}
+	private async read_pdf_tool(Session:ChatSession, Params:{threadId:string;turnId:string;arguments:unknown})
+	{
+		const Connection=this.Connection, Scope=this.local_scope(), Turn=Params.turnId;
+		const Match=Session.Messages.filter(M=>M.Role==="user" && M.TurnId===Turn);
+		const User=Match[0];
+		const Current=()=>!!Connection && !this.Unloaded && Connection===this.Connection && !this.Backend &&
+			!!Params.threadId && !!Turn && this.TurnId===Turn && this.Runtime.Stage==="generating" && Scope===this.local_scope() &&
+			this.Session===Session && Session.ThreadId===Params.threadId && Session.Messages.includes(User) &&
+			!message_deleted(this.State,Session.Id,User.Id) && !!User.OperationId &&
+			this.State.Sync?.Operations.some(O=>O.Id===User.OperationId && O.SessionId===Session.Id && O.MessageId===User.Id &&
+				O.ThreadId===Params.threadId && O.TurnId===Turn && O.Status==="running" && !O.SessionDeleted && !O.MessageDeleted)===true;
+		if(Match.length!==1 || !Current()) { throw Error("本轮没有有效的本机 PDF 补读请求"); }
+		const Focus=pdf_focus(User);
+		if(!Focus) { throw Error("本轮没有绑定 PDF 来源，请使用选择 PDF 页或框选，不要猜测来源"); }
+		const Key=JSON.stringify([Scope,Session.Id,User.Id,Params.threadId,Turn]);
+		if(this.PdfLookupTurn?.Key!==Key)
+		{
+			this.close_pdf_lookup();
+			this.PdfLookupTurn={Key,Turn,Reader:new PdfLookup(Focus,(Path,Signal)=>this.Capture.Pdf.open_lookup(Path,Signal))};
+		}
+		const Operation=this.State.Sync?.Operations.find(O=>O.Id===User.OperationId);
+		const Model=(Operation?.Request as {model?:string})?.model || Session.EffectiveModel || this.State.Settings.Model;
+		const Vision=this.Models.find(M=>M.model===Model)?.inputModalities?.includes("image") ?? false;
+		const Read=await this.PdfLookupTurn.Reader.run(Params.arguments,Vision,Current);
+		if(!Current() || this.PdfLookupTurn?.Key!==Key) { throw Error("PDF 补读已过期"); }
+		return Read;
+	}
+
 	private async handle_request(Message: RpcMessage): Promise<void>
 	{
 		const Connection = this.Connection, Scope = this.local_scope(), Session = this.thread_session(Message.params?.threadId);
@@ -2418,6 +2469,33 @@ export default class CodexSidebarPlugin extends Plugin
 		{
 			if(!Session || this.State.DeletedSessionIds?.includes(Session.Id)) { Connection?.send({ id: Message.id, error: { code: -32602, message: "请求不属于本作用域中仍存在的会话" } }); return; }
 			const Visible = () => Scope === this.local_scope() && this.State.ActiveId === Session.Id;
+			if(Message.method==="item/tool/call" && Message.params?.tool===PdfReadTool.name)
+			{
+				if(Visible()) { this.Activity="正在补读 PDF"; this.refresh(); }
+				try
+				{
+					const Read=await this.read_pdf_tool(Session,Message.params);
+					if(Connection!==this.Connection || this.Unloaded) { return; }
+					if(!Visible()) { throw Error("会话已切换，补读已取消"); }
+					Result=Read.Result;
+					if(Read.Refs.length)
+					{
+						for(const Ref of Read.Refs) { this.add_read_source(Session,Message.params.turnId,Ref); }
+						this.history_changed(Session.Id,Session.Messages.filter(M=>M.TurnId===Message.params.turnId).map(M=>M.Id),false);
+						this.persist_background();
+					}
+				}
+				catch(E)
+				{
+					if(Connection===this.Connection && !this.Unloaded)
+					{
+						Result={success:false,contentItems:[{type:"inputText",text:error_text(E)}]};
+					}
+				}
+				finally { if(Visible() && !this.Unloaded && this.Activity==="正在补读 PDF") { this.Activity=this.Busy?"思考中":""; this.refresh(); } }
+				if(Connection===this.Connection && !this.Unloaded) { Connection?.send({id:Message.id,result:Result}); }
+				return;
+			}
 			if(Message.method === "item/tool/call" && [ObsidianTool.name, HistoryReadTool.name].includes(Message.params?.tool))
 			{
 				if(Visible()) { this.Activity = "正在读取原始资料"; this.refresh(); }
@@ -2479,6 +2557,7 @@ export default class CodexSidebarPlugin extends Plugin
 
 	onunload(): void
 	{
+		this.close_pdf_lookup();
 		const FinalTarget=this.state_target();
 		// Obsidian does not await Plugin.onunload; only fulfilled readback is durable.
 		void this.BackendSaves.close().then(()=>this.Checkpoints.close()).then(()=>this.persist_snapshot(this.target_state(FinalTarget),FinalTarget)).catch(E=>console.warn("Codex Sidebar: unload storage unfinished",error_text(E)));

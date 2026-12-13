@@ -2324,3 +2324,54 @@ test("unrelated vault renames stay idle; a cold quoted source follows directory 
 	}
 	finally { Q.onunload(); P.onunload(); }
 });
+
+for(const crop of [false,true])test("local Codex reads the original PDF after "+(crop?"box selection":"position only")+"; evidence survives without tool payloads", async () =>
+{
+	const calls:any[]=[], replies:any[]=[];
+	const {Instance:p}=await desktop_fixture(codex_peer(async Params=>{ if(Params.body)calls.push(JSON.parse(Params.body)); }));
+	try
+	{
+		const {position_snapshot}=await import("../src/reading-position");
+		const position=position_snapshot("示例.pdf","阅读",{Page:2});
+		const data="data:image/jpeg;base64,"+readFileSync("examples/pdf/scanned-page.jpg").toString("base64");
+		const image={Id:"a".repeat(64),...jpeg_info(data)};
+		const region={X:0,Y:0,Width:.5,Height:.5,PageWidth:2*image.Width,PageHeight:2*image.Height,Rotation:0,Scale:1};
+		const box={...position,ReadingPage:undefined,Kind:"选区",Mapping:"PDF页图",Version:"a".repeat(64),
+			Pdf:{schemaVersion:2,ReadOnly:true,PageCount:3,Pages:[{Number:2,TextLayer:false,Image:image,Kind:"region",Region:region}]}};
+		p.PdfImages={get:async()=>data,clear:async()=>{}};
+		assert.equal(await p.send_message("原方程是什么？",crop?box:position),true,p.Status);
+		p.Capture.Snapshot={...position,Path:"另一本.pdf"};
+		const start=calls.find(c=>c.method==="thread/start").params;
+		assert.ok(start.dynamicTools.some((t:any)=>t.name==="obsidian_pdf_read"));
+		assert.match(start.developerInstructions,/obsidian_pdf_read/);
+		assert.deepEqual(calls.find(c=>c.method==="turn/start").params.input.map((i:any)=>i.type),crop?["text","skill","image"]:["text","skill"]);
+		p.Connection.send=(msg:any)=>replies.push(msg);
+		p.Models[0].inputModalities=["text","image"];
+		let reads=0;
+		p.Capture.Pdf.open_lookup=async(path:string)=>{
+			assert.equal(path,"示例.pdf");reads++;
+			return {Pages:3,Version:"a".repeat(64),check(){},async text(page:number){return page===1?"v_t+3v_x=2 (4.16)":"条件";},async image(){return "mock-image-only";}};
+		};
+		const run=async(args:any,turnId="fixture-turn")=>{
+			const id=replies.length;
+			await p.handle_request({id,method:"item/tool/call",params:{threadId:"fixture-thread",turnId,tool:"obsidian_pdf_read",arguments:args}});
+			assert.equal(replies.length,id+1);return replies[id].result;
+		};
+		assert.equal((await run({action:"read"},"wrong-turn")).success,false);assert.equal(reads,0);
+		const text=await run({action:"search",query:"4.16"});
+		assert.equal(text.success,true,text.contentItems[0].text);
+		assert.match(text.contentItems[0].text,/3v_x/);
+		assert.equal((await run({action:"read",page:1})).success,true);
+		assert.equal((await run({action:"image"})).contentItems[1]?.imageUrl,"mock-image-only");
+		if(crop)assert.equal((await run({action:"image",page:1})).success,false);
+		assert.equal(reads,1);
+		const user=p.Session.Messages.find((m:any)=>m.Role==="user");
+		if(crop)assert.equal(user.Sources[0].ImageKind,"region");
+		assert.deepEqual(Array.from(user.Sources.filter((s:any)=>s.Purpose==="read"),(s:any)=>s.Page),[1,2]);
+		assert.doesNotMatch(JSON.stringify(p.State),/mock-image-only|v_t\+3v_x/);
+		p.handle_message({method:"turn/completed",params:{threadId:"fixture-thread",turn:{id:"fixture-turn",status:"completed"}}});
+		assert.equal(p.PdfLookupTurn,undefined);
+		assert.equal((await run({action:"read"})).success,false);
+	}
+	finally {p.onunload();}
+});

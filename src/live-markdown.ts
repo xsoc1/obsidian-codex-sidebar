@@ -1,4 +1,4 @@
-import { TailInk } from "./stream-ink";
+import { ready_prose, TailInk } from "./stream-ink";
 import { Component } from "obsidian";
 import { markdown_blocks } from "./markdown-blocks";
 
@@ -23,7 +23,11 @@ export class LiveMarkdown {
   const blocks=markdown_blocks(text.slice(offset));
   for(const [i,b] of blocks.entries()){
    if(this.closed)return;
-   const idx=start+i, old=this.parts[idx], raw=b.Text, tail=i===blocks.length-1;
+   const idx=start+i, old=this.parts[idx], tail=i===blocks.length-1;
+   const raw=tail && b.Kind==="paragraph" ? ready_prose(b.Text) : b.Text;
+   if(old && append && b.Kind==="math" && !b.Closed && old.root.getAttribute("aria-label")==="公式生成中"){
+    old.raw=raw;continue;
+   }
    if(old?.raw===raw){old.from=offset+b.From;continue;}
    // Only extend literal prose already painted as the final direct text child of a
    // paragraph. Formatting, links, newlines, corrections and new math go through the SDK.
@@ -43,7 +47,7 @@ export class LiveMarkdown {
     const node=this.body.ownerDocument.createTextNode("");root.appendChild(this.body.ownerDocument.createElement("p")).appendChild(node);part.plain=node;
    }else if(b.Kind==="code"&&/^\s*(?:`{3,}|~{3,})codex-ui\b/.test(raw)){
     root.textContent="正在整理交互说明…";
-   }else if(b.Kind==="math"&&!b.Closed){
+   }else if(!raw || b.Kind==="math"&&!b.Closed){
     root.textContent="…";root.setAttribute("aria-label","公式生成中");
    }else{
     try{await this.paint(raw,root,component);}catch{root.textContent=raw;}
@@ -57,7 +61,11 @@ export class LiveMarkdown {
    else if(tail&&append&&b.Kind==="paragraph"){
     // Keep typeset math atomic; reveal only the trailing ordinary text node.
     const n=root.lastElementChild?.lastChild, all=root.textContent??"";
-    if(n?.nodeType===3 && n.parentElement?.tagName==="P" && n.textContent && raw.endsWith(n.textContent) &&
+    if(raw.endsWith("$") && root.lastElementChild?.tagName==="P" && root.querySelector("mjx-container,.math")){
+     const suffix=root.ownerDocument.createTextNode("");
+     root.lastElementChild.appendChild(suffix);
+     part.prose={node:suffix,target:""};
+    }else if(n?.nodeType===3 && n.parentElement?.tagName==="P" && n.textContent && raw.endsWith(n.textContent) &&
        /[\p{Script=Han}，。；、：！？）]$/u.test(raw)){
      part.prose={node:n as Text,target:n.textContent};
     }

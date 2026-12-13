@@ -1,3 +1,5 @@
+import { stream_frame } from "./stream-frame";
+
 export interface MessageNode
 {
 	Element: HTMLElement;
@@ -31,8 +33,8 @@ export class MessageList
 	private LastWritten: number | null = null;
 	private Anchor: { Element: HTMLElement; Offset: number } | null = null;
 	private Observer: ResizeObserver | null = null;
-	private Frame: number | null = null;
-	private StreamFrame: number | null = null;
+	private Frame: (() => void) | null = null;
+	private StreamFrame: (() => void) | null = null;
 	private Streams = new Map<Entry, () => boolean>();
 	private Window: (Window & typeof globalThis) | null;
 	private Pinned: { Context: string; MessageId: string; Resolve: (Card: HTMLElement) => HTMLElement | null; Offset: number } | null = null;
@@ -102,7 +104,7 @@ export class MessageList
 			const Delta = this.Anchor.Element.getBoundingClientRect().top - this.Root.getBoundingClientRect().top - this.Anchor.Offset;
 			if(Math.abs(Delta) > 0.5) { this.Root.scrollTop += Delta; this.LastWritten = this.Root.scrollTop; }
 		}
-		if(!this.Pinned) { this.remember_anchor(); }
+		if(!this.Follow && !this.Pinned) { this.remember_anchor(); }
 	}
 	/** Offset is local viewport geometry, never a Markdown character offset. */
 	reveal(MessageId: string, Resolve: (Card: HTMLElement) => HTMLElement | null, Offset: number): boolean
@@ -117,7 +119,7 @@ export class MessageList
 	{
 		if(this.Closed || this.Frame !== null) { return; }
 		if(!this.Window?.requestAnimationFrame) { this.apply_scroll(); return; }
-		this.Frame = this.Window.requestAnimationFrame(() => { this.Frame = null; this.apply_scroll(); });
+		this.Frame = stream_frame(this.Window, "scroll", () => { this.Frame = null; this.apply_scroll(); });
 	}
 	// A live entry can receive many deltas between paints. Read its latest text once,
 	// but only while the same card and message object are still mounted.
@@ -128,7 +130,7 @@ export class MessageList
 		this.Streams.set(E, Current);
 		if(this.StreamFrame === null)
 		{
-			this.StreamFrame = this.Window.requestAnimationFrame(() =>
+			this.StreamFrame = stream_frame(this.Window, "input", () =>
 			{
 				this.StreamFrame = null;
 				for(const [Entry, Valid] of this.Streams)
@@ -142,7 +144,7 @@ export class MessageList
 	}
 	private cancel_streams(): void
 	{
-		if(this.StreamFrame !== null) { this.Window?.cancelAnimationFrame(this.StreamFrame); this.StreamFrame = null; }
+		if(this.StreamFrame !== null) { this.StreamFrame(); this.StreamFrame = null; }
 		this.Streams.clear();
 	}
 	private trim_cache(): void
@@ -237,7 +239,7 @@ export class MessageList
 		if(this.BackgroundScroll !== null) { this.Root.hidden = false; this.BackgroundScroll = null; }
 		for(const Name of ["wheel", "touchstart", "pointerdown"]) { this.Root.removeEventListener(Name, this.on_user_input); }
 		this.Root.removeEventListener("keydown", this.on_key); this.Pinned = null;
-		if(this.Frame !== null) { this.Window?.cancelAnimationFrame(this.Frame); this.Frame = null; }
+		if(this.Frame !== null) { this.Frame(); this.Frame = null; }
 		for(const Entry of this.Entries.values()) { Entry.Dispose(); }
 		for(const Value of this.Cache.values()) { for(const Entry of Value.Entries.values()) { Entry.Dispose(); } }
 		this.Entries.clear();

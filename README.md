@@ -2,6 +2,8 @@
 
 在 Obsidian 中与 Codex 对话, 随时解释笔记、追问回答, 并通过差异预览审核笔记修改.
 
+**[3.2.0 正式版](docs/releases/3.2.0.md) 支持本机 Codex 自主补读 PDF 和 120 Hz 以上的流式显示。** 例如框内只出现「由式 (4.16)」，可以直接问「这一步为什么成立？」。需要原方程时，Codex 可从同一份 PDF 查找式号、核对附近原文或页图。点回答下方「来源」检查实际补读的页码。[使用范围和限制](docs/pdf-support.md)
+
 **[3.1.0 正式版](docs/releases/3.1.0.md) 优化长会话切换与保存。** 自动回到某篇笔记时只记录会话位置，流式更新只保存变化的消息。大历史首次完整保存后会分成多个文件，备份请复制整个插件目录，降级前先[导出兼容副本](docs/migration.md)。
 
 **[3.0.0 正式版](docs/releases/3.0.0.md) 移除了远程桥。** Windows 可使用本机 Codex、其他本机 Agent 或 API 直连；iPad 只用 API 直连，无需电脑在线。原来用桥的设备请先在旧版导出所需会话，或暂留 [2.2.0](https://github.com/xsoc1/obsidian-codex-sidebar/releases/tag/2.2.0)。旧桥记录不会自动转发给 API 服务商。[升级与回退](docs/migration.md)
@@ -43,7 +45,7 @@
 
 `math-writing` 目前是独立私有依赖, 本仓库不提供其下载包, 也不承诺它由 OpenAI 官方供应. 已取得技能的用户按 Codex 支持目录安装启用, 再在插件设置中运行“环境检查”. 获取边界与安装说明见 [开发与依赖](docs/development.md).
 
-**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.1.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
+**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.2.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
 
 **手动安装**:
 
