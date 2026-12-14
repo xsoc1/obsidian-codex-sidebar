@@ -1,5 +1,5 @@
 // Synthetic turn; no real notes, network, disk history or credentials.
-window.measure_stream = async () =>
+window.measure_stream = async (edit=false) =>
 {
 	const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 	const root = document.body.createDiv(); root.style.cssText = "width:400px;height:700px";
@@ -13,6 +13,13 @@ window.measure_stream = async () =>
 		Models:[], Inline:{get_suggestion:()=>null}, Status:"正在回答", Activity:"正在回答", SkillStatus:"", CatalogError:"",
 		can_capture_pdf_box:()=>false, draft_scope:()=>scope, DeltaTimer:null, refresh(){view.refresh();}
 	};
+	if(edit){
+		const before=("## 例题\n\n设 $f(x)=x^2$。\n\n".repeat(4100)).slice(0,85000);
+		const task={Id:"edit",Action:"edit",Request:"更正此处",Source:{Path:"original.md"},EditMode:"ai"};
+		session.Messages.splice(-1,0,{Id:"question",Role:"user",Text:task.Request,TurnId:"turn",Task:task});
+		owner.Edits={can_retry:()=>false,Store:{Data:{Records:[{Spec:{...task,Target:{Before:before,Path:"original.md",Range:{From:70000,To:70080}}},Status:"pending"}],Writes:[]}}};
+		answer.Text='{"schemaVersion":1,"rationale":"';
+	}
 	const view = new Sidebar.CodexView({},owner); view.contentEl=root; view.app={vault:{getName:()=>scope}};
 	owner.app={workspace:{getLeavesOfType:()=>[{view}]}};
 	const times = [], typing = [], median = v=>v.slice().sort((a,b)=>a-b)[Math.floor(v.length/2)];
@@ -24,6 +31,27 @@ window.measure_stream = async () =>
 		for(let i=0;i<100 && !view.LastRendered;i++)await wait(20);
 		await wait(200);
 		const body=root.querySelector('[data-message-id="answer"] .codex-message-body');
+		if(edit){
+			if(!body){await view.render_messages();throw Error("no pending edit");}
+			const list=view.MessagesElement;list.scrollTop=60;list.dispatchEvent(new Event("scroll"));
+			let cards=0;
+			const paint=view.render_card;
+			view.render_card=function(...a){if(a[0].Id==="answer")cards++;return paint.apply(this,a);};
+			instrument(view,"message_plan",()=>plans++);
+			for(let i=0;i<32;i++){
+				answer.Text+="请保留符号";view.history_changed(session.Id,[answer.Id]);
+				Sidebar.default.prototype.delta_refresh.call(owner,answer);
+				await wait(32);
+			}
+			await wait(100);
+			const steady={plans,cards,stable:body.isConnected,top:list.scrollTop,rawExposed:body.textContent.includes("schemaVersion")};
+			answer.Text='{"status":"no-change"}';owner.Busy=false;owner.TurnId=null;answer.CompletionStatus="completed";
+			const record=owner.Edits.Store.Data.Records[0];
+			owner.Edits.Store.Data={Records:[{...record,Status:"complete",Output:{status:"no-change",rationale:"无需改动"}}],Writes:[]};
+			view.history_changed(session.Id,[answer.Id]);view.refresh();await wait(320);
+			const final=root.querySelector('[data-message-id="answer"] .codex-message-body');
+			return {...steady,terminal:final.textContent.includes("本轮无需写入")&&final.textContent.includes(answer.Text)};
+		}
 		if(!body || body.textContent.trim()!==answer.Text) throw Error("initial live text missing");
 		const snapshot = {Path:"synthetic.md",Kind:"选区",Mode:"编辑",Mapping:"源文本",CapturedAt:"fixed",Text:"数学样本".repeat(20000),SelectedText:"取任意向量",Truncated:false};
 		view.accept_attachment(snapshot,scope,session.Id);
@@ -48,7 +76,7 @@ window.measure_stream = async () =>
 		}
 		const steady={controls,plans,firstChangeMedianMs:median(times),typingMedianMs:median(typing),readingTop:list.scrollTop,exact:body.textContent===answer.Text};
 		owner.State.ActiveId=session.Id; owner.State.Settings.ShowUsage=true;
-		owner.thread_session=()=>session;owner.state_target=()=>({});owner.persist_background=()=>{};
+		owner.UsageThread=new WeakMap();owner.thread_session=()=>session;owner.state_target=()=>({});owner.persist_background=()=>{};
 		const t0=performance.now();
 		for(let i=1;i<=100;i++)
 		{

@@ -137,22 +137,31 @@ export function plan_history_input(Messages: ChatMessage[], Options: HistoryBudg
 	const Required = new Set([...(Options.RequiredMessageIds ?? []), ...(Options.UnresolvedMessageIds ?? [])]), Groups = groups(Messages), Chosen = new Set<number>(), Deferred = new Set<string>();
 	if([...Required].some(Id => !Messages.some(M => M.Id === Id))) { throw new Error("必需历史消息不在当前会话中, 未读取其他作用域或补造材料"); }
 	const MaxMessages = Options.MaxMessages ?? 64, MaxImages = Options.MaxImages ?? 8;
+	// Many candidate groups share the same already-selected prompts. Keep
+	// byte counts scoped to this synchronous plan, never across body revisions.
+	const Sizes = new Map<string,number>();
+	const Size = (M:ChatMessage) => {
+		const Text = Saved(M), Cached = Sizes.get(Text);
+		if(Cached !== undefined) { return Cached; }
+		const N = Bytes(Text); Sizes.set(Text,N); return N;
+	};
+	let SelectedCount = 0;
 	const Evaluate = (Indices: Set<number>, DeferredIds = Deferred) =>
 	{
-		const Selected = Groups.flatMap((G, I) => Indices.has(I) ? G : []), Result = derive(Selected, Options), Materials: NonNullable<HistoryInputLedger["DeferredMaterials"]> = [];
+		const Selected = [...Indices].sort((A,B)=>A-B).flatMap(I => Groups[I]), Result = derive(Selected, Options), Materials: NonNullable<HistoryInputLedger["DeferredMaterials"]> = [];
 		const Derived = Result.Messages.map((M, I) =>
 		{
 			if(!DeferredIds.has(M.Id)) { return M; }
 			const D = deferred(Selected[I]); Materials.push(D.Material); return D.Message;
 		});
 		const Images = new Set(Derived.flatMap(M => M.Role === "user" ? message_pdf_refs(M).map(R => R.Id) : []));
-		const Cost = Derived.reduce((N, M) => N + Bytes(Saved(M)) + 192, 0) + Images.size * 4096;
+		const Cost = Derived.reduce((N, M) => N + Size(M) + 192, 0) + Images.size * 4096;
 		return { Selected, Messages: Derived, Materials, Images, Cost, Deduplicated: Result.Deduplicated };
 	};
 	const Fits = (R: ReturnType<typeof Evaluate>) => R.Cost <= Budget - NavigationReserve && R.Messages.length <= MaxMessages && R.Images.size <= MaxImages;
 	const Add = (Index: number, Mandatory: boolean) =>
 	{
-		if(Chosen.has(Index)) { return; }
+		if(Chosen.has(Index) || (!Mandatory && SelectedCount + Groups[Index].length > MaxMessages)) { return; }
 		const Candidate = new Set([...Chosen, Index]), TryDeferred = new Set(Deferred); let Result = Evaluate(Candidate, TryDeferred);
 		if(!Fits(Result) && Mandatory && Options.HistoryReadAvailable === true && Options.HistoryReadBodyVersionsAvailable === true)
 		{
@@ -167,7 +176,7 @@ export function plan_history_input(Messages: ChatMessage[], Options: HistoryBudg
 			if(Mandatory) { throw new Error("近期完整回合或当前必需原文超出恢复预算; 请明确缩小来源、分段处理或新建会话. 原消息、Prompt和PDF快照保留."); }
 			return;
 		}
-		Chosen.add(Index); for(const Id of TryDeferred) { Deferred.add(Id); }
+		Chosen.add(Index); SelectedCount += Groups[Index].length; for(const Id of TryDeferred) { Deferred.add(Id); }
 	};
 	for(let I = 0; I < Groups.length; I++) { if(Groups[I].some(M => Required.has(M.Id))) { Add(I, true); } }
 	if(Groups.length) { Add(Groups.length - 1, true); }
@@ -198,7 +207,12 @@ export function plan_history_input(Messages: ChatMessage[], Options: HistoryBudg
 }
 export function build_history_input(Messages: ChatMessage[], Options: HistoryBudgetOptions = {}, Images = new Map<string, string>())
 {
-	const Plan = plan_history_input(Messages, Options), Items: any[] = history_items(Plan.Messages, Images);
+	return history_from_plan(plan_history_input(Messages, Options), Images);
+}
+
+export function history_from_plan(Plan: HistoryPlan, Images = new Map<string,string>())
+{
+	const Items: any[] = history_items(Plan.Messages, Images);
 	if(Plan.Navigation) { Items.unshift({ type: "message", role: "developer", content: [{ type: "input_text", text: Plan.Navigation }] }); }
 	Plan.Ledger.SerializedItemsUtf8Bytes = Bytes(JSON.stringify(Items));
 	return { ...Plan, Items };

@@ -53,7 +53,7 @@ import { ensure_sync, create_send_operation, update_operation } from "./sync/ope
 import type { SendOperation, OperationStatus } from "./sync/types";
 import { content_digest, canonical_json } from "./sync/types";
 import { load_state_file, write_state_file } from "./runtime/state-store";
-import { build_history_input, plan_history_input, HistoryReadTool, history_read_tool, read_history_page, type HistoryBudgetOptions } from "./history-budget";
+import { history_from_plan, plan_history_input, HistoryReadTool, history_read_tool, read_history_page, type HistoryBudgetOptions } from "./history-budget";
 import { source_reference, tool_read_reference, type SourceReference } from "./sources";
 import { write_late_receipt, apply_late_receipts } from "./runtime/receipts";
 import { merge_sync_metadata } from "./sync/metadata";
@@ -407,6 +407,7 @@ export default class CodexSidebarPlugin extends Plugin
 	Inline!: InlineCompletions;
 	private CompletionStatus!: HTMLElement;
 	private LiveThreads = new Map<string, string>();
+	private UsageThread = new WeakMap<ChatSession, string>();
 	NoteSessions: NoteSessions | null = null;
 	NoteSessionError = "";
 
@@ -1444,7 +1445,14 @@ export default class CodexSidebarPlugin extends Plugin
 		const Visible = () => !this.Unloaded && Target.Scope === this.local_scope() && this.State.ActiveId === Session.Id && (!Ticket || this.Runtime.current(Ticket));
 		const LiveId = this.LiveThreads.get(Session.Id);
 		const Alternate = Connection instanceof BackendConnection;
-		if(LiveId && !Alternate)
+		const Current = ExcludeMessageId ? Session.Messages.find(M=>M.Id===ExcludeMessageId) : undefined;
+		// Only an observation from this live thread counts. A restored session
+		// may still display the previous thread's usage until the next response.
+		const Renew = !!LiveId && !Alternate && Current?.Task?.Action === "edit" &&
+			this.UsageThread.get(Session) === LiveId && (context_usage(Session.Usage)?.Percent ?? 0) >= 75 &&
+			!State.Sync?.Operations.some(O=>O.SessionId===Session.Id && O.ThreadId===LiveId &&
+				["running","submission-unknown"].includes(O.Status) && !O.SessionDeleted && !O.MessageDeleted);
+		if(LiveId && !Alternate && !Renew)
 		{
 			Session.ThreadId = LiveId;
 			if(Visible()) { this.LoadedThread = LiveId; }
@@ -1467,7 +1475,7 @@ export default class CodexSidebarPlugin extends Plugin
 			config: { model_reasoning_summary: "auto", ...(Options.effort ? { model_reasoning_effort: Options.effort } : {}) }
 		};
 		const PriorMessages = Session.Messages.filter(M => M.Id !== ExcludeMessageId);
-		const Current = Session.Messages.find(M => M.Id === ExcludeMessageId), Required = [Current?.Quote?.MessageId, Current?.Quote?.RootMessageId].filter((Id): Id is string => !!Id && PriorMessages.some(M => M.Id === Id));
+		const Required = [Current?.Quote?.MessageId, Current?.Quote?.RootMessageId].filter((Id): Id is string => !!Id && PriorMessages.some(M => M.Id === Id));
 		verify_quoted_body(Current?.Quote,Session.Id,Session.Messages,this.quote_ancestors(Session));
 		const Budget: HistoryBudgetOptions = { ModelContextWindow: this.BackendCatalog.find(M=>M.Id===Options.model)?.ContextWindow ?? (Session.EffectiveModel === Options.model ? Session.Usage?.modelContextWindow : undefined), ReservedUtf8Bytes: new TextEncoder().encode(Instructions).byteLength, CurrentMessage: Current, SessionId: Session.Id, MaxImages: 8, RequiredMessageIds: Required, UnresolvedMessageIds: State.Sync?.Operations.filter(O => O.SessionId === Session.Id && ["local", "received", "submission-unknown", "running"].includes(O.Status) && PriorMessages.some(M => M.Id === O.MessageId)).map(O => O.MessageId), UserConstraints: ["完整答案最小修补; 思路沿原路线; 工具只读; 只有当前客户端审核后写回. 旧消息来源与未知提交状态不补造."] };
 		Budget.HistoryReadAvailable = !Alternate || this.backend_history_tools();
@@ -1475,23 +1483,26 @@ export default class CodexSidebarPlugin extends Plugin
 		if(Alternate && Budget.HistoryReadAvailable) { Budget.ReservedUtf8Bytes=(Budget.ReservedUtf8Bytes??0)+32000; }
 		quote_input_ready(Current?.Quote,Session.Id,Session.Messages,Budget.HistoryReadBodyVersionsAvailable===true,this.quote_ancestors(Session));
 		const Plan = plan_history_input(PriorMessages, Budget);
-		const History = build_history_input(PriorMessages, Budget, await this.prepare_pdf(history_pdf_refs(Plan.Messages))).Items;
-		this.LastInputLedger.set(Session.Id, Plan.Ledger);
+		const History = history_from_plan(Plan, await this.prepare_pdf(history_pdf_refs(Plan.Messages))).Items;
 		if(Ticket) { this.Runtime.check(Ticket); }
 		const Result = await Connection.request("thread/start", Params);
 		if(Result.thread.ephemeral !== true || Result.thread.path)
 		{
 			throw new Error("本机 Codex 未返回临时会话. 已停止发送, 请升级支持 ephemeral 的 CLI.");
 		}
+		if(History.length)
+		{
+			if(Ticket) { this.Runtime.check(Ticket); }
+			await Connection.request("thread/inject_items", { threadId: Result.thread.id, items: History });
+		}
+		if(Ticket) { this.Runtime.check(Ticket); }
+		if(Target.Scope !== this.local_scope() || Connection !== this.Connection || this.Unloaded) { throw new PreparationCancelled(); }
+		this.LastInputLedger.set(Session.Id, Plan.Ledger);
 		Session.ThreadId = Result.thread.id;
 		Session.Private = true;
 		if(Visible()) { this.LoadedThread = Result.thread.id; }
 		Session.InstructionsHash = "";
-		if(History.length)
-		{
-			await Connection.request("thread/inject_items", { threadId: Result.thread.id, items: History });
-		}
-		if(Target.Scope === this.local_scope() && Connection === this.Connection) { this.LiveThreads.set(Session.Id, Result.thread.id); }
+		this.LiveThreads.set(Session.Id, Result.thread.id);
 		Session.EffectiveModel = Result.model ?? Result.thread.model ?? "";
 		Session.EffectiveEffort = Result.reasoningEffort ?? Options.effort;
 		Session.EffectiveTier = Result.serviceTier ?? "default";
@@ -1595,12 +1606,16 @@ export default class CodexSidebarPlugin extends Plugin
 			if(!this.Edits) { throw new Error("本设备修改记录不可用, 请先导出检查, 不会覆盖旧数据"); }
 			if(Quote) { throw new Error("当前引用的是助手回答, 请取消引用并捕获要修改的笔记"); }
 			if(!this.State.Settings.AttachContext) { throw new Error("修改需要附带目标原文, 请打开附带上下文并捕获笔记"); }
+			const Scope=Options.Scope ?? edit_scope(this.State.Settings.EditScope);
 			if(!Context || Context.Mapping === "仅位置")
 			{
-				this.Capture.track_view(); Context = await preparation_step(this.Capture.capture("选区", undefined, Ticket.Controller.signal), Ticket, this.Runtime) ?? await preparation_step(this.Capture.capture("当前位置", undefined, Ticket.Controller.signal), Ticket, this.Runtime);
+				this.Capture.track_view();
+				const View = this.Capture.LastView;
+				if(Context && Context.Path !== View?.file?.path) { throw Error("阅读位置已切换，请在原笔记重新定位"); }
+				Context = await preparation_step(this.Capture.capture("选区", View, Ticket.Controller.signal), Ticket, this.Runtime)
+					?? await preparation_step(this.Capture.capture("当前位置", View, Ticket.Controller.signal, Scope === "ai"), Ticket, this.Runtime);
 			}
 			if(!Context) { throw new Error("请先打开 Markdown 并捕获需要修改的选区或段落"); }
-			const Scope=Options.Scope ?? edit_scope(this.State.Settings.EditScope);
 			const Request=(S:ContextSnapshot)=>submission_step(this.Edits!.request(Question.trim(),structuredClone(S),Scope,Options.Role??"auto",Ticket.Controller.signal),Ticket,this.Runtime);
 			try { return await Request(Context); }
 			catch(E) {
@@ -2105,10 +2120,6 @@ export default class CodexSidebarPlugin extends Plugin
 		if(Signal.aborted) { return; }
 		await this.open_sidebar(false);
 		if(Signal.aborted || !this.accept_captured_material(Snapshot,Scope,SessionId)) { return; }
-		for(const { view: View } of this.app.workspace.getLeavesOfType(ViewType))
-		{
-			if(View instanceof CodexView) { View.reveal_pdf_context(); }
-		}
 	}
 
 	async clear_pdf_images(): Promise<void>
@@ -2322,11 +2333,11 @@ export default class CodexSidebarPlugin extends Plugin
 				this.stream_checkpoint(Session, Summary.Id, new TextEncoder().encode(Params.delta).byteLength);
 				if(Visible) { this.Activity = "思考中"; } break;
 			}
-			case "thread/tokenUsage/updated": Session.Usage = Params.tokenUsage; this.persist_background({Kind:"usage",Id:Session.Id,Value:{Id:Session.Id,Value:structuredClone(Session.Usage)}}); break;
+			case "thread/tokenUsage/updated": this.UsageThread.set(Session, Params.threadId); Session.Usage = Params.tokenUsage; this.persist_background({Kind:"usage",Id:Session.Id,Value:{Id:Session.Id,Value:structuredClone(Session.Usage)}}); break;
 			case "thread/settings/updated":
 				Session.EffectiveModel = Params.threadSettings.model; Session.EffectiveEffort = Params.threadSettings.effort; Session.EffectiveTier = Params.threadSettings.serviceTier ?? "default";
 				if(Visible) { this.Model = Session.EffectiveModel ?? ""; } this.persist_background(); break;
-			case "thread/compacted": Session.InstructionsHash = ""; this.LastInputLedger.delete(Session.Id); this.persist_background(); break;
+			case "thread/compacted": Session.InstructionsHash = ""; this.LastInputLedger.delete(Session.Id); this.UsageThread.delete(Session); this.persist_background(); break;
 			case "item/agentMessage/delta":
 				this.assistant_message(Params.itemId, Params.turnId, "assistant", Session).Text += Params.delta;
 				this.stream_checkpoint(Session, Params.itemId, new TextEncoder().encode(Params.delta).byteLength);
@@ -2348,7 +2359,7 @@ export default class CodexSidebarPlugin extends Plugin
 				if(Visible && this.Busy && ["commandExecution", "mcpToolCall", "webSearch"].includes(Params.item.type)) { this.Activity = "思考中"; }
 				if(Params.item.type === "contextCompaction")
 				{
-					Session.InstructionsHash = ""; this.LastInputLedger.delete(Session.Id);
+					Session.InstructionsHash = ""; this.LastInputLedger.delete(Session.Id); this.UsageThread.delete(Session);
 					this.persist_background();
 				}
 				else if(Params.item.type === "agentMessage" || (Params.item.type === "reasoning" && this.MessagesById.get(Session,Params.item.id)))

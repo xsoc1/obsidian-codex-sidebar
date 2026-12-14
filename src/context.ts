@@ -95,7 +95,7 @@ export class ContextCapture
 		catch { return position_snapshot(Path, Mode, {}); } // The reader may still be laying out this file.
 	}
 
-	async capture(Kind: "选区" | "当前位置", View = this.LastView, Signal?: AbortSignal): Promise<ContextSnapshot | null>
+	async capture(Kind: "选区" | "当前位置", View = this.LastView, Signal?: AbortSignal, NearReader = false): Promise<ContextSnapshot | null>
 	{
 		if(Signal?.aborted || this.Suspended || !View?.file || !View.containerEl.isConnected)
 		{
@@ -138,7 +138,38 @@ export class ContextCapture
 		let Explanation: ContextWindow | undefined;
 		const Mode = View.getMode() === "preview" ? "阅读" : "编辑";
 		let ContextPath = Path;
-		if(Mode === "编辑")
+		let ReadingOffset: number | undefined;
+		if(NearReader && Kind === "当前位置")
+		{
+			// Use the same on-screen anchor as position-only chat. In reading mode,
+			// a scroll estimate is not an editable source mapping.
+			const At = Mode === "编辑" ? editor_position(View) : preview_position(View, this.Blocks);
+			if(At.Line === undefined || (Mode === "阅读" && At.End === undefined)) { return null; }
+			Generation = ++this.Generation;
+			Document = this.document_for(Path, View.getViewData());
+			const Index = Document.Index;
+			if(!Number.isSafeInteger(At.Line) || At.Line < 0 || At.Line >= Index.Lines.length) { return null; }
+			const Offset = Mode === "编辑" ? At.Offset : Index.Offsets[At.Line];
+			if(Offset === undefined || Index.line_at(Offset) !== At.Line) { return null; }
+			ReadingOffset = Offset;
+			FocusLine = At.Line;
+			Mapping = Mode === "阅读" ? "源块" : "源文本";
+			const Block = Index.Blocks.find(B => B.From <= Offset && B.To >= Offset);
+			// A long list or paragraph is not by itself a request to rewrite it.
+			const Small = Block && Block.To - Block.From <= 4096;
+			Start = Small ? Block.LineStart : At.Line;
+			End = Small ? Block.LineEnd : At.Line;
+			Text = Index.excerpt(Start, End);
+			if(!Text.trim())
+			{
+				// Keep a blank insertion point between its immediate neighbours.
+				Start = Math.max(0, At.Line - 1);
+				End = Math.min(Index.Lines.length - 1, At.Line + 1);
+				Text = Index.excerpt(Start, End);
+				if(!Text.trim() || Text.length > 4096) { throw Error("当前位置附近没有可定位的短段落，请选中要修改的原文"); }
+			}
+		}
+		else if(Mode === "编辑")
 		{
 			const Editor = View.editor;
 			SelectedText = Kind === "选区" ? Editor.getSelection() : "";
@@ -258,6 +289,7 @@ export class ContextCapture
 			ContextTruncated: Bounded.Truncated,
 			Version,
 			...(Selection ? { Selection } : {}),
+			...(ReadingOffset !== undefined ? { ReadingOffset } : {}),
 			...(Explanation ? { Explanation } : {}),
 			FocusLine: FocusLine ?? Start ?? undefined
 		};

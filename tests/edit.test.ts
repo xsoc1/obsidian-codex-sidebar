@@ -196,3 +196,32 @@ test("stale selection renewal offers the unique exact text, rebinds only the app
  await assert.rejects(bind_edit(f.Host,original,"note"),e=>!(e instanceof SelectionRenewal));
  await assert.rejects(bind_edit(f.Host,original,"captured","teacher-problem"),/只读/);
 });
+
+test("auto edit begins at the selected passage; the oversized explanatory snapshot stays local", async () => {
+ const f=await fixture(), prefix=("开头不相关\n\n"+"无关段落。\n\n".repeat(9500)), text=prefix+Old+"\n\n"+"后续小节。\n\n".repeat(3100);
+ f.Files.set("original.md", text);
+ const selection={From:prefix.length,To:prefix.length+Old.length};
+ const snapshot={...f.Source,Text:text.slice(0,24000),Selection:selection,SelectedText:Old,Version:await version_of(text),
+  Explanation:{Text:"离焦说明".repeat(6000),From:0,To:24000,LineStart:0,LineEnd:5,Truncated:true,Closed:false,Blocks:[],Missing:[]}};
+ await f.Controller.request("只更正这一行",snapshot,"ai","auto");
+ const task=f.Sent[0],prompt=task_prompt(task);
+ assert.equal(task.Source!.Explanation!.Text,snapshot.Explanation.Text);
+ assert.equal(task.Target!.Before,text);
+ assert.ok(task.WriteUnit!.Text.includes(Old) && task.WriteUnit!.Text.length<=4096);
+ assert.doesNotMatch(prompt,/开头不相关|离焦说明/);
+ assert.ok(prompt.length<10000);
+ assert.match(prompt,/当前阅读位置/);
+ await f.Controller.accept_result(task.Id, JSON.stringify({...Output,original:Old}),true);
+ assert.deepEqual(f.Store.Data.Writes[0].Target.Range,selection);
+ assert.equal(f.Writes.length,0);
+});
+
+test("auto edit never clips a deliberate selection or splits a supplementary character at a window boundary",()=>{
+ const text="𝔣".repeat(25000);
+ for(const size of [2,4096,13000,24000]){
+  const focus={From:12500,To:12500+size}, r=search_window(text,focus);
+  assert.ok(r.From<=focus.From && r.To>=focus.To);
+  assert.ok(r.To-r.From<=Math.max(size,4096));
+  assert.equal(r.From%2,0);assert.equal(r.To%2,0);
+ }
+});

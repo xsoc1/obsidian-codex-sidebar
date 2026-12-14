@@ -569,6 +569,7 @@ export class CodexView extends ItemView
 		}
 		this.sync_draft();
 		if(this.DraftRestore) { this.restore_material(this.DraftMaterial); this.DraftRestore = false; }
+		if(Snapshot.Pdf || Snapshot.PdfTarget) { this.ContextPanel?.hide(); }
 		this.Attachment = { Scope, SessionId, Snapshot: structuredClone(Snapshot) };
 		if(!Snapshot.Pair) { this.Owner.Capture.Snapshot = this.Attachment.Snapshot; }
 		this.Owner.State.Settings.AttachContext = true;
@@ -643,7 +644,6 @@ export class CodexView extends ItemView
 			if(Scope !== this.draft_scope() || SessionId !== this.Owner.Session.Id) { throw Error("会话已切换, 补图未附到其他问题"); }
 			if(JSON.stringify(this.material_snapshot()) !== Original) { throw Error("待发送材料已替换, 原补图未覆盖新选择"); }
 			if(!this.accept_attachment(Value, Scope, SessionId)) { throw Error("会话已切换, 补图未附到其他问题"); }
-			this.reveal_pdf_context();
 		}, structuredClone(Snapshot)).open();
 	}
 	private sync_draft(): void
@@ -988,7 +988,6 @@ export class CodexView extends ItemView
 				if(Snapshot.SelectedText && Snapshot.SelectedText !== Snapshot.Text) { Details.createEl("pre", { text: Snapshot.SelectedText }); }
 				explanation_preview(this.ContextElement, Snapshot);
 				pdf_preview(Details, Snapshot, this.Owner.PdfImages);
-				if(Snapshot.PdfTarget?.Kind === "rect") { Details.open = true; }
 				const Completeness = context_completeness(Snapshot); Details.createDiv({ text: `${Completeness.Selection} · ${Completeness.Background}` });
 			}
 			else
@@ -1075,7 +1074,7 @@ export class CodexView extends ItemView
 			const OperationKey = Operation ? [Operation.Status, Operation.Error, Operation.TurnId, Operation.Attempted] : null;
 			let LedgerKey: number | undefined;
 			if(Message.InputLedger) { LedgerKey = this.LedgerKeys.get(Message.InputLedger); if(LedgerKey === undefined) { LedgerKey = ++this.NextLedgerKey; this.LedgerKeys.set(Message.InputLedger, LedgerKey); } }
-			const Live = this.Owner.Busy && !!Message.TurnId && Message.TurnId===this.Owner.TurnId && !Message.ArchivedOnly && !User?.Task && !Task && !Message.BackendResult && !Message.CompletionStatus && (Message.Role==="assistant" || Message.Role==="reasoning");
+			const Live = this.Owner.Busy && !!Message.TurnId && Message.TurnId===this.Owner.TurnId && !Message.ArchivedOnly && (!User?.Task || User.Task.Action === "edit") && !Message.BackendResult && !Message.CompletionStatus && (Message.Role==="assistant" || Message.Role==="reasoning");
 			return { Id: Message.Id, ...(Live?{ StreamRevision: State!.version(Message.Id), StreamSource:Current }:{}), Key: JSON.stringify([this.draft_scope(), Live?["live",Message.Role,Message.TurnId,Message.Phase,Message.OperationId]:State!.version(Message.Id), Source.Key, Followups.get(Message.Id), OperationKey, Message.Role === "user" ? [this.input_blocked(), this.EditingId === Message.Id, LedgerKey] : null, EditState]), Render: () => this.render_card(Message, Bound, Followups, Source, Context + ":" + Message.Id, Live) };
 		});
 		const Pending = this.Owner.PendingBackendSaves ?? [], Keep = new Set(Pending.map(P => P.Key));
@@ -1295,6 +1294,13 @@ export class CodexView extends ItemView
 				this.button(Actions, "取消", () => { this.EditingId = ""; this.refresh(); });
 				Body.createDiv({ cls: "codex-message-context", text: "将使用原消息上下文创建分支, 原会话保留." });
 			}
+			else if(Live && Structured?.Action === "edit")
+			{
+				// A partial proposal is neither Markdown nor a validated diff. Retain
+				// the card while the host collects deltas; the terminal key replaces it.
+				Body.dataset.editStructured = "true";
+				Body.createDiv({ text: "正在生成修改稿…", cls: "codex-message-context", attr: { role: "status" } });
+			}
 			else if(Structured?.Action === "edit" && (Message.BackendResult ? Message.BackendResult.Status !== "completed" : Message.CompletionStatus && Message.CompletionStatus !== "completed"))
 			{
 				Body.dataset.editStructured = "true";
@@ -1408,7 +1414,7 @@ export class CodexView extends ItemView
 					if(Related.LatestId && Related.LatestId !== Message.Id) { this.button(Chain, (Related.LatestUnknown ? "最近历史说明 (完成状态未知)" : "最新整合说明") + Label(Related.LatestId), () => Navigate(Related.LatestId!)); }
 				}
 			}
-			return { Element: Card, Dispose: () => RenderComponent.unload(), ...(Stream?{SetText:(Text:string)=>{Message.Text=Text;Stream!.set(Text);}}:{}) };
+			return { Element: Card, Dispose: () => RenderComponent.unload(), ...(Live?{SetText:(Text:string)=>{Message.Text=Text;Stream?.set(Text);}}:{}) };
 		}
 		catch(ErrorValue) { RenderComponent.unload(); throw ErrorValue; }
 	}

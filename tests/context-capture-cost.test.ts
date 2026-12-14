@@ -60,3 +60,40 @@ test("focus loss during version lookup does not cancel the last non-empty select
  const selected=f.run(); f.select(2,true); assert.equal(await f.run(),null);
  const s=await selected; assert.equal(s?.SelectedText,"选择这句");assert.equal(f.Capture.Snapshot,s);
 });
+
+test("auto edit follows the visible live-preview block instead of an offscreen caret in a long paragraph",async()=>{
+ const f=capture_fixture(),view=f.View as any, lines=Array.from({length:4100},(_,i)=>"第"+i+"行：原文");
+ f.set(lines.join("\n"));f.select(0,true);
+ const line=3271, offset=lines.slice(0,line).join("\n").length+1;
+ view.editor.cm={scrollDOM:{getBoundingClientRect:()=>({top:0,bottom:360,height:360})},documentTop:-9000,
+  coordsAtPos:()=>null,lineBlockAtHeight:()=>({from:offset})};
+ view.editor.offsetToPos=()=>({line,ch:0});
+ const found=await f.Capture.capture("当前位置",view,undefined,true);
+ assert.equal(found.LineStart,line);assert.equal(found.Text,lines[line]);assert.equal(found.ReadingOffset,offset);
+ assert.equal(found.Truncated,false);
+});
+test("reading-mode edit starts from a mapped central block, not the whole viewport or a scroll estimate",async()=>{
+ const f=capture_fixture(),view=f.View as any;
+ f.set("第一处\n\n中间\n\n下面");
+ view.getMode=()=>"preview";view.previewMode={getScroll:()=>2};view.editor=undefined;
+ const sections=[0,2,4].map((line,i)=>{
+  const element={dataset:{},getBoundingClientRect:()=>({height:100,top:i*100,bottom:i*100+100})};
+  f.Capture.register_block(element,{sourcePath:f.File.path,getSectionInfo:()=>({lineStart:line,lineEnd:line})});
+  return element;
+ });
+ view.containerEl={isConnected:true,querySelector:()=>null,querySelectorAll:()=>sections,getBoundingClientRect:()=>({top:0,bottom:300})};
+ const found=await f.Capture.capture("当前位置",view,undefined,true);
+ assert.equal(found.LineStart,2);assert.equal(found.Text,"中间");assert.equal(found.Mapping,"源块");
+ sections.length=0;
+ assert.equal(await f.Capture.capture("当前位置",view,undefined,true),null);
+});
+
+test("an empty caret line preserves the insertion point between its neighbours", async () =>
+{
+	const F = capture_fixture();
+	F.set("无关\n\n上文\n\n下文\n\n其他"); F.select(3, true);
+	const Found = await F.Capture.capture("当前位置", F.View, undefined, true);
+	assert.equal(Found.Text, "上文\n\n下文");
+	assert.equal(Found.FocusLine, 3);
+	assert.equal(Found.ReadingOffset, "无关\n\n上文\n".length);
+});

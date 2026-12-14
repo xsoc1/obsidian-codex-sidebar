@@ -31,7 +31,17 @@ try
 	function call(Method, Params = {}) { return new Promise((Resolve, Reject) => { const Id = ++Sequence; Pending.set(Id, { resolve: Resolve, reject: Reject }); Socket.send(JSON.stringify({ id: Id, method: Method, params: Params })); }); }
 	await call("Page.navigate", { url: pathToFileURL(join(Directory, "fixture.html")).href });
 	await new Promise(Resolve => setTimeout(Resolve, 300));
-	if(process.argv.includes("--fluency"))
+	if(process.argv.includes("--edit"))
+	{
+		const Probe = readFileSync("scripts/fixtures/stream-fluency.js", "utf8");
+		const Result = await call("Runtime.evaluate", { expression: Probe + "\nmeasure_stream(true)", awaitPromise:true, returnByValue:true });
+		assert.ok(!Result.exceptionDetails, JSON.stringify(Result.exceptionDetails));
+		const R = Result.result.value;
+		console.log(JSON.stringify(R));
+		assert.ok(R.terminal && Math.abs(R.top-60)<1);
+		if(!process.env.CODEX_LAYOUT_SRC) { assert.ok(R.stable && !R.cards && !R.plans && !R.rawExposed); }
+	}
+	else if(process.argv.includes("--fluency"))
 	{
 		const Probe = readFileSync("scripts/fixtures/stream-fluency.js", "utf8");
 		const Result = await call("Runtime.evaluate", { expression: Probe + "\nmeasure_stream()", awaitPromise:true, returnByValue:true });

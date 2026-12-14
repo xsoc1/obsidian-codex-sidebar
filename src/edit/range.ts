@@ -7,8 +7,11 @@ export function validate_edit_mode(Task: TaskSpec, Output: EditOutput): void
 	if(Task.EditMode === "ai" ? !("original" in Output) : "original" in Output) { throw new Error("修改输出的范围模式与原任务不一致"); }
 }
 
-export function search_window(Text: string, Focus: { From: number; To: number }, Limit = 24000): { From: number; To: number }
+// Start at the bound source, not the file head. Prefer a small local group of
+// paragraphs. A larger explicit focus is indivisible (validated by bind_edit).
+export function search_window(Text: string, Focus: { From: number; To: number }, Limit = 4096): { From: number; To: number }
 {
+	Limit = Math.max(Limit, Focus.To - Focus.From);
 	let From = Math.max(0, Focus.From - Math.floor((Limit - (Focus.To - Focus.From)) / 2));
 	let To = Math.min(Text.length, From + Limit); From = Math.max(0, To - Limit);
 	if(From)
@@ -21,6 +24,14 @@ export function search_window(Text: string, Focus: { From: number; To: number },
 		const Boundary = Text.lastIndexOf("\n", To);
 		if(Boundary >= Focus.To) { To = Boundary; }
 	}
+	// A paragraph break after a little context is a better boundary than
+	// filling the remaining budget with unrelated exercises.
+	const Left = Text.lastIndexOf("\n\n", Focus.From - 514);
+	const Right = Text.indexOf("\n\n", Focus.To + 512);
+	if(Left >= 0 && Left + 2 <= Focus.From) { From = Math.max(From, Left + 2); }
+	if(Right >= Focus.To) { To = Math.min(To, Right); }
+	if(From < Focus.From && /[\uDC00-\uDFFF]/.test(Text[From])) { From++; }
+	if(To > Focus.To && /[\uD800-\uDBFF]/.test(Text[To - 1])) { To--; }
 	return { From, To };
 }
 

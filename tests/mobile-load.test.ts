@@ -2375,3 +2375,34 @@ for(const crop of [false,true])test("local Codex reads the original PDF after "+
 	}
 	finally {p.onunload();}
 });
+
+test("an edit on a crowded live thread restores bounded history once in the same conversation, without resubmitting", async () => {
+ const calls:any[]=[];
+ const {Instance:p}=await desktop_fixture(codex_peer(async a=>{ if(a.body)calls.push(JSON.parse(a.body)); }));
+ const original="前文\n\n甲乙丙\n\n下文";
+ p.Edits.Host.read_current=async()=>original;
+ const src={Path:"scratch.md",Mode:"编辑",Kind:"选区",Text:"甲乙丙",SelectedText:"甲乙丙",Selection:{From:4,To:7},Mapping:"源文本",
+  Heading:"",LineStart:2,LineEnd:2,Truncated:false,CapturedAt:"original-time",Version:await version_of(original)};
+ const start=()=>calls.filter(c=>c.method==="thread/start"),turns=()=>calls.filter(c=>c.method==="turn/start");
+ const finish=(threadId:string,id:string)=>p.handle_message({method:"turn/completed",params:{threadId,turn:{id,status:"completed"}}});
+ try{
+  const sid=p.Session.Id;
+  assert.equal(await p.send_chat("先解释一下",null,null),true);
+  const first=p.Session.Messages[0].Id;
+  const threadId="fixture-thread";
+  p.handle_message({method:"thread/tokenUsage/updated",params:{threadId,tokenUsage:{last:{totalTokens:80000},total:{totalTokens:120000},modelContextWindow:100000}}});
+  finish(threadId,"fixture-turn");
+  assert.equal(await p.send_chat("只修正笔误",src,null,{Mode:"edit",Scope:"ai"}),true,p.Status);
+  assert.equal(start().length,2);
+  assert.equal(turns().length,2);
+  assert.equal(turns()[1].params.threadId,"fixture-thread-2");
+  assert.equal(turns()[1].params.input[1].name,"math-writing");
+  assert.equal(p.Session.Id,sid);assert.equal(p.Session.Messages[0].Id,first);
+  assert.ok(p.Session.Messages.at(-1).InputLedger.IncludedMessageIds.includes(first));
+  assert.ok(calls.some(c=>c.method==="thread/inject_items"&&c.params.threadId==="fixture-thread-2"&&JSON.stringify(c.params.items).includes("先解释一下")));
+  finish("fixture-thread-2","fixture-turn-2");
+  assert.equal(await p.send_chat("再检查一遍",src,null,{Mode:"edit",Scope:"ai"}),true,p.Status);
+  assert.equal(start().length,2);assert.equal(turns().length,3);
+  assert.equal(p.Edits.Store.Data.Writes.length,0);
+ }finally{p.onunload();}
+});

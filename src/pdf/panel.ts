@@ -143,7 +143,6 @@ export function pdf_preview(Root: HTMLElement, Snapshot: ContextSnapshot, Images
 				if(Details.isConnected) { Details.createEl("img", { cls: "codex-pdf-preview", attr: { src: Data, alt: `捕获时的 PDF 第 ${Page.Number} 页` } }); }
 			}).catch(ErrorValue => { if(Details.isConnected) { Details.createDiv({ text: String(ErrorValue) }); } });
 		});
-		if(Snapshot.PdfTarget?.Kind === "rect" && Page.Kind === "region") { Details.open = true; }
 	}
 }
 
