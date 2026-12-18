@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { resolve_codex_executable } from "./launch";
+import { app_runtime, resolve_codex_executable } from "./launch";
 import { ApiKeyEndpoint, openai_api_key } from "./api-auth";
 
 export interface RpcMessage
@@ -149,6 +149,8 @@ export class JsonRpcPeer
 export class CodexConnection
 {
 	private Process: ChildProcessWithoutNullStreams;
+	readonly Executable: string;
+	private RuntimeTimer?: ReturnType<typeof setInterval>;
 	private Peer: JsonRpcPeer;
 	private Closed = false;
 
@@ -163,7 +165,8 @@ export class CodexConnection
 			Env = Object.fromEntries(Object.entries(process.env).filter(([Name]) =>
 				!/^(OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|CODEX_SIDEBAR_API_KEY|OPENAI_BASE_URL)$/i.test(Name)));
 		}
-		this.Process = spawn(resolve_codex_executable(CliPath), Args,
+		this.Executable = resolve_codex_executable(CliPath);
+		this.Process = spawn(this.Executable, Args,
 		{
 			cwd: Cwd,
 			env: Env,
@@ -183,6 +186,20 @@ export class CodexConnection
 		this.Process.stdin.on("error", ErrorValue => this.fail(ErrorValue, OnClosed));
 		this.Process.on("error", ErrorValue => this.fail(ErrorValue, OnClosed));
 		this.Process.on("exit", Code => this.fail(new Error(`Codex 进程退出 (${Code ?? "signal"})`), OnClosed));
+	}
+
+	// The launcher may already have fallen back to a sibling. Monitor the
+	// actual spawned package, never the stale path in settings or a custom CLI.
+	runtime_replacement(): string | undefined
+	{
+		const Resolved = resolve_codex_executable(this.Executable);
+		return Resolved === this.Executable ? undefined : Resolved;
+	}
+
+	watch_runtime(Check: () => void): void
+	{
+		if(this.Closed || this.RuntimeTimer !== undefined || !app_runtime(this.Executable)) { return; }
+		this.RuntimeTimer = setInterval(Check, 30000);
 	}
 
 	private fail(ErrorValue: Error, OnClosed: (Error: Error) => void): void
@@ -212,6 +229,7 @@ export class CodexConnection
 			return;
 		}
 		this.Closed = true;
+		clearInterval(this.RuntimeTimer);
 		this.Peer.close();
 		this.Process.stdin.end();
 		this.Process.kill();

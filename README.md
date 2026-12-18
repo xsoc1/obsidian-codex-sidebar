@@ -2,6 +2,8 @@
 
 在 Obsidian 中与 Codex 对话, 随时解释笔记、追问回答, 并通过差异预览审核笔记修改.
 
+**[3.2.2 正式版](docs/releases/3.2.2.md)** Windows 上，Codex 更新后如果旧进程找不到工具宿主，侧栏会自动重连到最近更新的完整运行包。正在生成时不打断，也不自动重发问题。
+
 **[3.2.1 正式版](docs/releases/3.2.1.md)** 生成修改预览时，AI 自选从选区或眼前的段落开始找，不再为每个流式片段重画修改卡片。PDF 框选、选页和补图后默认收起上下文；要核对图片，点「上下文 → 文件名 → 页图」。
 
 **[3.2.0 正式版](docs/releases/3.2.0.md) 支持本机 Codex 自主补读 PDF 和 120 Hz 以上的流式显示。** 例如框内只出现「由式 (4.16)」，可以直接问「这一步为什么成立？」。需要原方程时，Codex 可从同一份 PDF 查找式号、核对附近原文或页图。点回答下方「来源」检查实际补读的页码。[使用范围和限制](docs/pdf-support.md)
@@ -43,11 +45,13 @@
 
 若选择 **启动本机 Codex**，电脑需安装完整的 Codex CLI 运行包, 并在 Codex 中启用 `math-writing` 技能. 插件每轮会显式加载该技能. CLI 路径留空时会查找 PATH 和 Windows 上的 Codex 应用缓存.
 
+**能聊天，工具却突然不可用？** 对来自 Codex 应用缓存的进程，侧栏每 30 秒空闲检查一次，也在发送前和本轮结束保存后检查。检查的是实际进程所在的目录，不是设置里可能已经失效的路径。缺少配套文件时自动重连，不改路径设置。若更新还没完成，等完整运行包出现后再继续发送保留的问题。可用「环境检查」核对当前进程版本。自定义独立 CLI 和 API 直连不自动换包。
+
 在插件设置中点击 **启动本机 Codex** 即可连接电脑已有的登录. 本机 Codex 也可以用临时 OpenAI API Key 登录. 若要使用其他本机 Agent, 在 **Windows 本机 Agent** 中选择 Claude Code、Antigravity 或 DeepSeek Harness.
 
 `math-writing` 目前是独立私有依赖, 本仓库不提供其下载包, 也不承诺它由 OpenAI 官方供应. 已取得技能的用户按 Codex 支持目录安装启用, 再在插件设置中运行“环境检查”. 获取边界与安装说明见 [开发与依赖](docs/development.md).
 
-**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.2.1**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
+**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.2.2**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
 
 **手动安装**:
 

@@ -25,3 +25,14 @@ test("one-click discovery can use the newest complete application cache without 
 	assert.equal(discover_app_codex(undefined, Host), undefined);
 	assert.equal(discover_app_codex(Local, { ...Host, exists: () => false }), undefined);
 });
+
+test("a package removed during discovery cannot hide another complete sibling", () =>
+{
+	const Old = "C:/example/OpenAI/Codex/bin/1111111111111111/codex.exe";
+	const Host = {
+		folders: () => ["1111111111111111", "2222222222222222", "3333333333333333"],
+		exists: (P:string) => !P.includes("1111111111111111") || !P.endsWith("codex-code-mode-host.exe"),
+		modified: (P:string) => { if(P.includes("2222222222222222")) { throw Error("removed"); } return 1; }
+	};
+	assert.equal(resolve_codex_executable(Old, Host).replace(/\\/g, "/"),Old.replace(/1{16}/,"3333333333333333"));
+});

@@ -75,7 +75,7 @@ async function wait_for_edit(Instance: any): Promise<void>
 	for(let Index = 0; Index < 400 && !Instance.Edits.Store.Data.Writes.length; Index++) { await new Promise(Resolve => setTimeout(Resolve, 5)); }
 }
 
-async function mobile_fixture(Http?: (Params: any) => Promise<any>, Saved?: { Files?: Map<string, string>; Local?: Map<string, string>; Secrets?: Map<string, string>; Clone?: typeof structuredClone; Fetch?: typeof fetch; Vault?: string }, Desktop?: { spawn(Cli: string, Args: string[], Options: any): unknown })
+async function mobile_fixture(Http?: (Params: any) => Promise<any>, Saved?: { Files?: Map<string, string>; Local?: Map<string, string>; Secrets?: Map<string, string>; Clone?: typeof structuredClone; Fetch?: typeof fetch; Vault?: string; Cache?: ReturnType<typeof runtime_cache> }, Desktop?: { spawn(Cli: string, Args: string[], Options: any): unknown })
 {
 	const Required: string[] = []; const Files = Saved?.Files ?? new Map<string, string>(); const Local = Saved?.Local ?? new Map<string, string>();
 	if(!Databases.has(Local)) { Databases.set(Local, new IDBFactory()); }
@@ -186,7 +186,7 @@ async function mobile_fixture(Http?: (Params: any) => Promise<any>, Saved?: { Fi
 	const Define = () => ({});
 	let BrowserRequests = 0;
 	runInNewContext(readFileSync(process.env.CODEX_SIDEBAR_TEST_BUNDLE ?? "main.js", "utf8"), {
-		module: Export, exports: Export.exports, crypto: { subtle: webcrypto.subtle, randomUUID }, indexedDB: Databases.get(Local), DOMException, structuredClone: Saved?.Clone ?? structuredClone, URL, Error, AbortController, TextEncoder, TextDecoder, atob, btoa, setTimeout, clearTimeout, setInterval, clearInterval,
+		module: Export, exports: Export.exports, crypto: { subtle: webcrypto.subtle, randomUUID }, indexedDB: Databases.get(Local), DOMException, structuredClone: Saved?.Clone ?? structuredClone, URL, Error, AbortController, TextEncoder, TextDecoder, atob, btoa, setTimeout, clearTimeout, setInterval: Saved?.Cache?.interval ?? setInterval, clearInterval: Saved?.Cache?.clear ?? clearInterval,
 		...(Desktop ? { process: { execPath: "C:/fixture/Obsidian.exe", env: { OPENAI_API_KEY: "inherited-fixture", CODEX_ACCESS_TOKEN: "inherited-fixture", SystemRoot: "C:/Windows" } } } : {}),
 		fetch: Saved?.Fetch ?? (async (Url: string, Params: any) =>
 		{
@@ -214,7 +214,7 @@ async function mobile_fixture(Http?: (Params: any) => Promise<any>, Saved?: { Fi
 			{
 				if(Name === "node:path") { return PathApi; }
 				if(Name === "node:string_decoder") { return DecoderApi; }
-				if(Name === "node:fs") { return { existsSync: () => true, readFileSync: () => "---\nversion: 0.3.0\n---" }; }
+				if(Name === "node:fs") { return { ...Saved?.Cache?.fs, existsSync: () => true, readFileSync: () => "---\nversion: 0.3.0\n---" }; }
 				if(Name === "node:child_process") { return { spawn: Desktop.spawn, execFile: (_Cli: string, _Args: string[], _Options: unknown, Callback: Function) => Callback(null, "C:/fixture/codex.exe") }; }
 			}
 			throw new Error("mobile loaded forbidden module: " + Name);
@@ -234,6 +234,7 @@ async function desktop_fixture(Respond: (Request: any) => Promise<any>, Saved?: 
 	return mobile_fixture(undefined, Saved, { spawn(_Cli, _Args, Options)
 	{
 		assert.equal(Options.windowsHide,true);
+		Saved?.Cache?.launched.push(_Cli.replace(/\\/g,"/"));
 		const stdout = new EventEmitter();
 		const stdin = Object.assign(new EventEmitter(), { end() {}, write(Text:string)
 		{
@@ -2405,4 +2406,129 @@ test("an edit on a crowded live thread restores bounded history once in the same
   assert.equal(start().length,2);assert.equal(turns().length,3);
   assert.equal(p.Edits.Store.Data.Writes.length,0);
  }finally{p.onunload();}
+});
+
+function runtime_cache()
+{
+	const root = "C:/fixture/OpenAI/Codex/bin/";
+	const dirs = ["1","2","3","4"].map(n => n.repeat(16));
+	const path = (n:number) => root + dirs[n-1] + "/codex.exe";
+	const complete = new Set([1]);
+	const timers = new Set<() => void>();
+	const fs = {
+		readdirSync: () => dirs.map(name => ({ name, isDirectory: () => true })),
+		statSync: (file:string) => {
+			const n = dirs.findIndex(name => file.includes(name)) + 1;
+			if(!n || !complete.has(n) && file.endsWith("codex-code-mode-host.exe")) { throw Error("missing"); }
+			return { size:1, isFile:()=>true, mtimeMs:n };
+		}
+	};
+	return {
+		fs, complete, path, timers, launched: [] as string[],
+		interval(fn:()=>void, ms:number) {
+			if(ms !== 30000) { return setInterval(fn, ms); }
+			timers.add(fn); return fn;
+		},
+		clear(id:any) { if(!timers.delete(id)) { clearInterval(id); } },
+		tick() { for(const fn of [...timers]) { fn(); } }
+	};
+}
+
+async function local_runtime()
+{
+	const Cache = runtime_cache(), calls:any[] = [];
+	const {Instance:p, Notices} = await desktop_fixture(codex_peer(async a=>{ if(a.body) { calls.push(JSON.parse(a.body)); } }), {Cache});
+	// The configured cache entry has already been removed at initial launch.
+	p.State.Settings.CliPath = Cache.path(4);
+	await p.ensure_connection();
+	assert.deepEqual(Cache.launched,[Cache.path(1)]);
+	assert.equal(Cache.timers.size,1);
+	const turns = () => calls.filter(c=>c.method==="turn/start");
+	const finish = () => p.handle_message({method:"turn/completed",params:{threadId:p.Session.ThreadId,turn:{id:p.TurnId,status:"completed"}}});
+	return {p, Cache, calls, turns, finish, Notices};
+}
+
+test("idle health check uses the running cache, skips healthy pins, replaces once and cleans up its monitor",async()=>{
+	const {p,Cache,turns,Notices} = await local_runtime();
+	try {
+		Cache.complete.add(2); Cache.complete.add(3);
+		Cache.tick(); assert.equal(Cache.launched.length,1);
+		const old = p.Connection, late = [...Cache.timers][0];
+		Cache.complete.delete(1);
+		Cache.tick(); Cache.tick();
+		await wait_until(()=>p.Connection!==old&&!p.Connecting,"automatic reconnect");
+		assert.deepEqual(Cache.launched,[Cache.path(1),Cache.path(3)]);
+		assert.equal(Cache.timers.size,1);
+		late(); Cache.tick();
+		assert.equal(Cache.launched.length,2);
+		assert.equal(turns().length,0);
+		assert.equal(p.State.Settings.CliPath,Cache.path(4));
+		assert.ok(Notices.some(n=>String(n).includes("自动重连")));
+	} finally {p.onunload();}
+	assert.equal(Cache.timers.size,0);
+});
+
+test("preflight reconnect restores the same session and sends one turn with original settings and PDF position",async()=>{
+	const {p,Cache,turns,finish,calls}=await local_runtime();
+	try {
+		const sid=p.Session.Id;
+		assert.equal(await p.send_chat("历史第一问",null,null),true);
+		const id=p.Session.Messages[0].Id;
+		finish(); await p.SaveQueue;
+		const before=JSON.stringify(p.State.Settings);
+		Cache.complete.delete(1); Cache.complete.add(2);
+		const {position_snapshot}=await import("../src/reading-position");
+		const source=position_snapshot("示例.pdf","阅读",{Page:2});
+		assert.equal(await p.send_chat("核对这页",source,null),true,p.Status);
+		assert.deepEqual(Cache.launched,[Cache.path(1),Cache.path(2)]);
+		assert.equal(turns().length,2);
+		assert.equal(turns()[1].params.threadId,"fixture-thread-2");
+		assert.equal(turns()[1].params.input[1].name,"math-writing");
+		assert.ok(calls.some(c=>c.method==="thread/inject_items"&&c.params.threadId==="fixture-thread-2"&&JSON.stringify(c.params.items).includes("历史第一问")));
+		assert.ok(calls.filter(c=>c.method==="thread/start").at(-1).params.dynamicTools.some((t:any)=>t.name==="obsidian_pdf_read"));
+		assert.equal(p.Session.Id,sid); assert.equal(p.Session.Messages[0].Id,id);
+		assert.equal(p.Session.Messages.at(-1).Context.ReadingPage,2);
+		assert.equal(JSON.stringify(p.State.Settings),before);
+		finish();
+	} finally {p.onunload();}
+});
+
+test("a running or unresolved turn keeps its app-server until completion, never replaying inference",async()=>{
+	const {p,Cache,turns,finish}=await local_runtime();
+	try {
+		await p.send_chat("当前问题",null,null);
+		const old=p.Connection;
+		Cache.complete.delete(1);Cache.complete.add(2);
+		Cache.tick();await p.ensure_connection();
+		assert.equal(p.Connection,old);
+		assert.ok(p.Busy);
+		finish();
+		await wait_until(()=>p.Connection!==old&&!p.Connecting,"deferred replacement after terminal save");
+		assert.equal(turns().length,1); assert.equal(p.Session.Messages[0].CompletionStatus,"completed");
+		await p.send_chat("待核对",null,null);
+		const live=p.Connection;
+		p.handle_message({method:"backend/result-unknown",params:{threadId:p.Session.ThreadId,turn:{id:p.TurnId}}});
+		assert.equal(p.Runtime.Stage,"submission-unknown");
+		Cache.complete.clear();Cache.complete.add(3);
+		Cache.tick();await p.ensure_connection();
+		assert.equal(p.Connection,live);assert.equal(turns().length,2);
+	} finally {p.onunload();}
+});
+
+test("no complete sibling keeps the old connection and local intent; later recovery never submits it",async()=>{
+	const {p,Cache,turns,Notices}=await local_runtime();
+	try {
+		const old=p.Connection;
+		Cache.complete.clear();Cache.tick();await Promise.resolve();Cache.tick();await Promise.resolve();
+		assert.equal(Notices.filter(n=>String(n).includes("运行包不完整")).length,1);
+		assert.equal(await p.send_chat("请保留",null,null),false);
+		assert.equal(p.Connection,old);
+		assert.equal(p.Session.Messages.at(-1).Text,"请保留");
+		assert.equal(turns().length,0);
+		await p.SaveQueue;
+		Cache.complete.add(2);Cache.tick();
+		await wait_until(()=>p.Connection!==old&&!p.Connecting,"retry on complete package");
+		assert.equal(turns().length,0);
+		assert.equal(p.Session.Messages.at(-1).Text,"请保留");
+	} finally {p.onunload();}
 });

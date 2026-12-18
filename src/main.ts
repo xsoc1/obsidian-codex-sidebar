@@ -328,7 +328,10 @@ export default class CodexSidebarPlugin extends Plugin
 			{ Name: "完整 Codex 运行包", Run: async () =>
 			{
 				if(this.Backend) { return { Status: "unavailable", Detail: "当前连接使用 " + backend_name(this.Backend) }; }
-				this.Desktop ??= await import("./desktop"); const Cli = this.State.Settings.CliPath || await this.Desktop.discover_cli(), Info = await this.Desktop.runtime_info(Cli);
+				await Ready.catch(() => {}); // Runtime diagnostics remain useful even if login failed.
+				this.Desktop ??= await import("./desktop");
+				const Running = this.Connection instanceof this.Desktop.CodexConnection ? this.Connection.Executable : undefined;
+				const Cli = Running || this.State.Settings.CliPath || await this.Desktop.discover_cli(), Info = await this.Desktop.runtime_info(Cli, !!Running);
 				return { Status: Info.Complete ? "ok" : "warning", Detail: `${Info.Version}; ${Info.Complete ? "配套工具程序齐全" : "当前目录未找到全部配套程序"}${Info.Resolved ? "; 已为插件进程定位完整应用运行包" : ""}`, Action: Info.Complete ? undefined : "在设置中选择完整 CLI 安装目录, 不仅复制单个 exe" };
 			} },
 			{ Name: "登录", Run: async () => { await Ready; if(this.Backend) { return { Status: "warning", Detail: "已配置连接, 模型权限由实际问答验证" }; } const Account = await this.Connection!.request("account/read", { refreshToken: false }); return { Status: Account.account ? "ok" : "error", Detail: Account.account ? "Codex 已登录" : "尚未登录", Action: Account.account ? undefined : "在 Codex 应用或 CLI 完成登录, 不向插件粘贴认证文件" }; } },
@@ -1262,26 +1265,72 @@ export default class CodexSidebarPlugin extends Plugin
 		new Notice(`Codex: ${this.Status}`, 7000);
 	}
 
-	async ensure_connection(Catalog?: ApiCatalogModel[]): Promise<void>
+	private RuntimeWarning = "";
+
+	private async check_idle_runtime(Owner: RpcConnection): Promise<void>
+	{
+		if(Owner !== this.Connection || this.Unloaded || this.Backend || this.Connecting || this.Runtime.Stage !== "idle" ||
+			this.Runtime.Active || this.Busy || this.ChatPreparing || this.SessionDeleting || this.NoteSessions?.Switching ||
+			this.Writes.pending || this.BackendSaveBlocked || this.Edits?.Writer.is_busy()) { return; }
+		const Generation = this.Generation;
+		try { await this.ensure_connection(); }
+		catch(ErrorValue)
+		{
+			// A partially installed update may have no complete sibling yet.
+			// Leave the monitor attached, but avoid a notice on every tick.
+			if(this.Unloaded || (Owner !== this.Connection && (this.Connection || this.Generation !== Generation + 1))) { return; }
+			const Warning = error_text(ErrorValue);
+			if(Warning !== this.RuntimeWarning) { this.RuntimeWarning = Warning; this.show_error(ErrorValue); }
+		}
+	}
+
+	private can_replace_runtime(Ticket?: PreparationTicket): boolean
+	{
+		if(this.TurnId || this.Unloaded || this.SessionDeleting || this.NoteSessions?.Switching || this.BackendSaveBlocked) { return false; }
+		if(Ticket)
+		{
+			if(!this.Runtime.current(Ticket) || Ticket.Submitted || this.Runtime.Stage !== "preparing") { return false; }
+		}
+		else if(this.Busy || this.ChatPreparing || this.Runtime.Active || this.Runtime.Stage !== "idle") { return false; }
+		// A background turn may still own the same app-server after a note switch.
+		return !this.State.Sync?.Operations.some(O => O.ThreadId && this.LiveThreads.get(O.SessionId) === O.ThreadId &&
+			!O.SessionDeleted && !O.MessageDeleted && ["received", "running", "submission-unknown"].includes(O.Status));
+	}
+
+	async ensure_connection(Catalog?: ApiCatalogModel[], Ticket?: PreparationTicket): Promise<void>
 	{
 		if(this.needs_api_setup) { throw new Error("请先配置 API 直连，选择模型后再提问"); }
 		if(this.Connecting)
 		{
 			return this.Connecting;
 		}
+		let Replacement: string | undefined;
 		if(this.Connection)
 		{
-			return;
+			if(this.Backend || !this.Desktop || !(this.Connection instanceof this.Desktop.CodexConnection)) { return; }
+			Replacement = this.Connection.runtime_replacement();
+			if(!Replacement)
+			{
+				if(this.RuntimeWarning && this.Status === this.RuntimeWarning) { this.Status = "本机 Codex 运行包已恢复"; this.refresh(); }
+				this.RuntimeWarning = "";
+				return;
+			}
+			if(!this.can_replace_runtime(Ticket))
+			{
+				if(Ticket) { throw new Error("Codex 运行包不完整，仍有请求待核对；本次未提交"); }
+				return;
+			}
+			this.close_connection();
 		}
 		const Generation = ++this.Generation;
 		this.Runtime.stage("connecting");
-		this.Status = this.Backend ? `准备 ${backend_name(this.Backend)}...` : "连接本机 Codex...";
+		this.Status = Replacement ? "工具运行包已变化，正在重连本机 Codex…" : this.Backend ? `准备 ${backend_name(this.Backend)}...` : "连接本机 Codex...";
 		this.refresh();
 		const Work = (async () =>
 		{
 			let Backend = this.Backend;
 			const ApiKey = Backend ? undefined : this.LocalApiKey;
-			const CliPath = Backend ? "" : this.State.Settings.CliPath.trim() || await this.Desktop!.discover_cli();
+			const CliPath = Backend ? "" : Replacement || this.State.Settings.CliPath.trim() || await this.Desktop!.discover_cli();
 			let Reasoning: ApiCatalogModel["Reasoning"], ReasoningError = "";
 			const Prepared = Backend ? await this.prepare_backend(Backend, this.BackendKey || this.backend_secret(Backend), Catalog, true) : null;
 			if(Prepared) { this.BackendCatalog=Prepared.Catalog; this.BackendReasoning=Prepared.Reasoning; Reasoning=Prepared.Reasoning.get(Backend!.Model); ReasoningError=Prepared.Error; }
@@ -1399,6 +1448,13 @@ export default class CodexSidebarPlugin extends Plugin
 			this.Status = Backend ? `${backend_name(Backend)} 已配置, 首轮验证推理` : `本机 Codex 已连接 (${Auth})`;
 			if(Backend) { this.SkillStatus = "使用插件内置数学规则"; }
 			else { await this.ensure_math_skill().catch(() => {}); }
+			if(Generation !== this.Generation || this.Unloaded || Connection !== this.Connection) { throw new PreparationCancelled(); }
+			if(this.Desktop && Connection instanceof this.Desktop.CodexConnection)
+			{
+				this.RuntimeWarning = "";
+				Connection.watch_runtime(() => void this.check_idle_runtime(Connection));
+				if(Replacement) { new Notice("Codex 已自动重连到完整运行包，原会话已保留"); }
+			}
 			this.refresh();
 		})();
 		this.Connecting = Work;
@@ -1433,7 +1489,7 @@ export default class CodexSidebarPlugin extends Plugin
 
 	private async ensure_thread(Ticket?: PreparationTicket, ExcludeMessageId?: string, Target = this.state_target(), Frozen?: ReturnType<typeof run_options>): Promise<void>
 	{
-		await this.ensure_connection();
+		await this.ensure_connection(undefined, Ticket);
 		if(!this.Backend) { await this.ensure_math_skill(); }
 		if(Ticket) { this.Runtime.check(Ticket); }
 		await this.ensure_session_history(Ticket?.SessionId ?? this.State.ActiveId);
@@ -1672,7 +1728,7 @@ export default class CodexSidebarPlugin extends Plugin
 			Target.OperationId = Ticket.OperationId;
 			await this.save_target(Target); this.Runtime.check(Ticket);
 			this.Activity = "准备会话"; this.refresh();
-			await preparation_step(this.ensure_connection(), Ticket, this.Runtime); Target.Connection = this.Connection;
+			await preparation_step(this.ensure_connection(undefined, Ticket), Ticket, this.Runtime); Target.Connection = this.Connection;
 			const State = this.target_state(Target); let CurrentSession = State.Sessions.find(S => S.Id === Ticket.SessionId)!;
 			Message = CurrentSession.Messages.find(M => M.Id === Message!.Id)!;
 			const Scope = Target.Scope;
@@ -1729,6 +1785,12 @@ export default class CodexSidebarPlugin extends Plugin
 			// Keep the bytes in the device PDF cache, not in every durable operation record.
 			Operation.Request = Refs.length ? { ...Params, input: [...Params.input.slice(0, -Refs.length), ...Refs.map(Ref => ({ type: "image", url: pdf_reference(Ref.Id) }))] } : structuredClone(Params);
 			Operation.RequestDigest = await content_digest(Operation.Request);
+			// A package can also disappear while history and images are being
+			// prepared. Never submit to a stale thread or retry an attempted turn.
+			if(!this.Backend && this.Desktop && Target.Connection instanceof this.Desktop.CodexConnection && Target.Connection.runtime_replacement())
+			{
+				throw new Error("准备期间 Codex 运行包已变化，问题保留在本机；自动重连后请继续发送");
+			}
 			Operation.Attempted = true; Operation.Status = "submission-unknown"; Operation.ThreadId = CurrentSession.ThreadId ?? undefined;
 			await BeforePost(); Result = await submission_step(Target.Connection!.request("turn/start", Params).then(R => this.commit_send_receipt(Target, Operation!, R)), Ticket, this.Runtime);
 			if(!Result?.turn?.id) { throw new Error("提交已有凭证但尚无可确认的回合ID, 请核对操作状态, 不自动重发"); }
@@ -2416,7 +2478,10 @@ export default class CodexSidebarPlugin extends Plugin
 					if(!this.Runtime.Active || this.Runtime.Active.SessionId === Session.Id) { this.Runtime.finish(); }
 					this.Status = Params.turn.status === "completed" ? "回复完成" : Params.turn.status === "interrupted" ? this.Backend ? "已停止等待; 已提交的请求可能仍在服务端处理" : "已停止" : `回复失败: ${Params.turn.error?.message ?? Params.turn.status}`;
 				}
-				this.persist_background(); break;
+				this.persist_background();
+				const Owner = this.Connection;
+				if(Owner && !this.Backend) { void this.SaveQueue.then(() => this.check_idle_runtime(Owner), () => {}); }
+				break;
 			}
 			case "error": if(Visible) { this.Status = Params.error?.message ?? "Codex 错误"; } break;
 			case "model/rerouted": Session.EffectiveModel = Params.toModel; if(Visible) { this.Model = Params.toModel; this.Status = `后端已切换模型: ${Params.toModel}`; } break;
