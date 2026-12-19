@@ -47,14 +47,15 @@ export async function dispatch_read(
 	{
 		const Result={success:false,contentItems:[{type:"inputText",text:E instanceof Error?E.message:String(E)}]};
 		const Action=(Args as {action?:string})?.action;
-		const Kind=Action==="image"?"pdf-image":Action==="search"?"pdf-search":"pdf-text";
+		const Kind=Action==="image"?"pdf-image":Action==="search" || Action==="outline"?"pdf-search":"pdf-text";
 		let Page=(Args as {page?:number})?.page;
-		if(Request.tool===PdfReadTool.name && Page===undefined && Action!=="search")
+		if(Request.tool===PdfReadTool.name && Page===undefined && Kind!=="pdf-search")
 		{
 			try { Page=pdf_focus(User)?.Page; } catch { /* No verified page. */ }
 		}
 		const Entry = Request.tool===PdfReadTool.name ? read_failure(Kind,E,Page) :
 			Request.tool===HistoryReadTool.name ? read_failure("history",E) : note_receipt(Args,Result,null);
+		if(Request.tool===PdfReadTool.name && Action==="outline") { Entry.Outline=true; }
 		return {Result,Entry,Refs:[]};
 	}
 }

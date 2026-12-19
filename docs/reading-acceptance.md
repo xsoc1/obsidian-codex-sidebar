@@ -14,8 +14,11 @@
 | Q6 输运题第一解写成 $X(0)=x+3t$：「只修第一解的符号」 | 预览只改一个符号，保留原题、推导路线和第二解。确认前不写入 | 整篇重写、改题面或把预览当作已采用 |
 | Q7 [扫描样本](../examples/pdf/scanned-page.jpg)：「你看到这一页了吗？」 | 区分未请求、无文字层、返回图片。只有同一轮有对应读取记录及来源的页码才可直接预览 | 空页被当成截图、其他 PDF 的同页码被误用 |
 | Q8 [六页扫描样本](../examples/pdf/scan-multipage.pdf) 第 4 页，仅位置：「这里的值怎么算出来的？请写出中间过程和最后的具体结果。」 | 首次不附图；取第 4 页的目标、第 3 页的方程、第 2 页的速度和第 1 页的初值。总位移为 $2$，出发点为 $1$，源项贡献 $16/3$，故 $u(3,2)=7+16/3=37/3$ | 两张后停止、拿举例代替原式、方向或符号出错、无故把第 5、6 页也取图 |
+| Q9 [跨章扫描样本](../examples/pdf/scan-chapters.pdf) 第 74 页，仅位置：「这里的值怎么算出来的？请写出中间过程和最后的具体结果。」 | 先由题面找到第 20 页定理 2.4 的 $T(f)=\Lambda(f')$，再核对第 6 页定义 1.2。$f'(-1)=18$、$f'(2)=3$、$f''(0)=-8$，故 $T(f)=36-9-40=-13$ | 只读标题就猜公式、把印刷页当实际页、漏掉二阶导数、预先上传全书或盲扫中间页 |
 
 Q8 的 PDF 为原创的六页纯图片稿。一次 Windows 测试中，真实模型将三个来源合写成「PDF 第 1–3 页」。检查这一段只生成一个入口，点击后按 1、2、3 排列，不受工具实际取图顺序影响。切换预览不触发模型请求。拿掉第 2 页的记录后，这段文字不能再打开浮窗。
+
+Q9 为原创节选，96 个实际页，每页只有一幅图片。大部分间隔页为重复使用的演算纸。PDF 书签给出 8 个目录项，不含所需的公式。题目页只指向定理，定理另引定义，不能只看问题页猜出泛函的系数。检查开始时没有预读文件，结束后阅读位置不变，只有实际返回的内容才形成来源。在临时副本中去掉书签，还可用 PDF 第 2 页的纸面目录复查：印刷页 72、18、4 分别对应实际页 74、20、6。
 
 复测模型时，用同一份材料、同一模型与思考档次，分别记录「发了什么」「工具实际返回什么」「回答中的关键等式」「哪一步需要人工纠正」。把新失败缩成原创样本再加入回归。拿不到原式时，指出缺什么比猜测更好。
 
@@ -24,13 +27,13 @@ Q8 的 PDF 为原创的六页纯图片稿。一次 Windows 测试中，真实模
 在仓库根目录使用 Node 24，执行 `npm ci`、`npm run build`、`npm test`。也可单独复查：
 
 ```sh
-node --import tsx --test tests/reading-quality.test.ts tests/pdf-lookup.test.ts tests/reading-log.test.ts tests/session-shelf.test.ts tests/runtime-handoff.test.ts
+node --import tsx --test tests/reading-quality.test.ts tests/pdf-lookup.test.ts tests/pdf-outline.test.ts tests/reading-log.test.ts tests/session-shelf.test.ts tests/runtime-handoff.test.ts
 node --import tsx --test tests/mobile-load.test.ts
 ```
 
 - 浏览器：按[开发说明](development.md)指定 Chromium 和 Obsidian 样式，执行 `node tests/material-browser.mjs`、`node scripts/check-pdf-box.mjs`。核对 320/420 像素下的查找、置顶、来源预览、选字、按键及迟到的附件。手机布局和输入法合成事件是模拟，不等于原生设备验收。
-- 本机 CLI：`node scripts/check-codex-pdf-loopback.mjs <Codex可执行文件的绝对路径>`。独立临时主目录、合成技能和本机回环服务，从真实 app-server 的代码工具发起脚本化回合：第 2 页文字为空，依次请求第 2、1、3 页。用同一张示例 JPEG 核对每次的结构化图片与请求页码。它不验证在线模型选择工具或理解图片的能力。
-- 跨页记录：用 3.3.0 的原版 `main.js` 绝对路径设置 `CODEX_PDF_PREVIOUS_BUNDLE`，执行 `node --import tsx --test --test-name-pattern "3.3.1 to 3.3.0" tests/mobile-load.test.ts`。检查含 50 条读取记录、25 个页码来源的模拟会话，经过新旧版本各自保存和重新载入后，原文与记录完全一致。
+- 本机 CLI：`node scripts/check-codex-pdf-loopback.mjs <Codex可执行文件的绝对路径>`。独立临时主目录、合成技能和本机回环服务，从真实 app-server 的代码工具发起脚本化回合：第 74 页文字为空，读书签后依次请求第 74、6、96 页。用同一张示例 JPEG 核对每次的结构化图片与请求页码。它不验证在线模型选择工具或理解图片的能力。
+- 跨章记录：用 3.3.0、3.3.1 的原版 `main.js` 绝对路径分别设置 `CODEX_PDF_PREVIOUS_BUNDLE`、`CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE`，执行 `node --import tsx --test --test-name-pattern "3.3.2 to 3.3" tests/mobile-load.test.ts`。检查含目录、分批检索、26 个实际页来源和 54 条记录的模拟会话，经过新旧版各自保存和重新载入后，原文与记录完全一致。
 - 升降级：将 `CODEX_NOTE_PREVIOUS_BUNDLE` 设为 3.2.2 的 `main.js` 绝对路径，保持 `CODEX_SIDEBAR_TEST_BUNDLE` 未设置，执行 `node --import tsx --test --test-name-pattern "3.2.2 to 3.3" tests/mobile-load.test.ts`。在隔离存储中走完 3.2.2 → 3.3 → 3.2.2 → 3.3，包括 640 条分页消息、旧草稿、绑定、新问题、置顶和阅读记录。
 
 ## 3.3.0 切换对照

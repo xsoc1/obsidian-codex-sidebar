@@ -14,6 +14,9 @@ export interface ReadEntry
 	Hits?: number[];
 	Empty?: number[];
 	Partial?: boolean;
+	// Directory lookups are a form of PDF search, but never return text hits.
+	Outline?: boolean;
+	More?: boolean;
 	Ref?: string;
 }
 export interface ReadingLog
@@ -24,8 +27,7 @@ export interface ReadingLog
 	PdfVersion?: string;
 	Omitted?: number;
 }
-// A bound PDF can have a text and image receipt for each of 25 pages,
-// plus ten searches, continuations or retries. Keep ordinary logs unchanged.
+// Bound the visible receipt history, not the set of pages a turn may request.
 const max_entries=(Log:ReadingLog)=>Log.PdfVersion ? 64 : 24;
 export function valid_log(Log: ReadingLog | undefined): Log is ReadingLog
 {
@@ -51,7 +53,7 @@ export function record_read(User: ChatMessage, Entry: ReadEntry, Version?: strin
 export function read_failure(Kind: ReadKind, ErrorValue: unknown, Page?: number): ReadEntry
 {
 	const Reason=ErrorValue instanceof Error ? ErrorValue.message : String(ErrorValue);
-	const Outcome = /不支持图像/.test(Reason) ? "no-vision" : /额度|上限|预算|只能补读焦点/.test(Reason) ? "limit" :
+	const Outcome = /不支持图像/.test(Reason) ? "no-vision" : /额度|上限|预算/.test(Reason) ? "limit" :
 		/已变化|有变化|版本不|已过期/.test(Reason) ? "stale" : /取消|已结束/.test(Reason) ? "cancelled" : "failed";
 	return {Kind,Outcome,...(Page && Number.isSafeInteger(Page) && Page>0 && Page<=10000 ? {Page} : {})};
 }
@@ -79,18 +81,19 @@ export function note_receipt(Args:unknown, Result:{success:boolean;contentItems:
 const Labels = {"pdf-text":"文字层","pdf-image":"页图","pdf-search":"PDF 检索",note:"笔记正文",search:"笔记检索",lookup:"笔记信息",history:"历史材料"};
 const Failures = {limit:"超出本轮限制", "no-vision":"模型不支持图像或能力未确认", stale:"版本已变化",cancelled:"已取消",failed:"读取失败"};
 const page = (N?:number) => !!N && Number.isSafeInteger(N) && N>0 && N<=10000;
-const pages = (A?:number[]) => Array.isArray(A) ? A.filter(page).slice(0,25) : [];
+const pages = (A?:number[]) => Array.isArray(A) ? A.slice(0,32).filter(page) : [];
 export function entry_text(E: ReadEntry, Refs: readonly SourceReference[]): string
 {
 	if(!E || !Object.hasOwn(Labels,E.Kind)) { return "无法核对的读取记录"; }
 	const Prefix=page(E.Page) ? `第 ${E.Page} 页 · ` : "";
-	const Title=Labels[E.Kind];
+	const Title=E.Kind==="pdf-search" && E.Outline ? "PDF 目录" : Labels[E.Kind];
 	if(Object.hasOwn(Failures,E.Outcome)) { return Prefix+Title+"："+Failures[E.Outcome as keyof typeof Failures]; }
 	if(E.Kind==="pdf-search")
 	{
+		if(E.Outline) { return E.Outcome==="returned" ? "已返回 PDF 目录（仅定位）" : "未找到匹配的 PDF 书签"; }
 		const Hits=pages(E.Hits), Empty=pages(E.Empty);
-		return (Hits.length ? "检索命中第 "+Hits.join("、")+" 页"+(E.Partial?"（含片段）":"") : "检索未命中")+
-			(Empty.length ? "；第 "+Empty.join("、")+" 页无文字层" : "");
+		return (Hits.length ? "检索命中第 "+Hits.join("、")+" 页"+(E.Partial?"（含片段）":"") : E.More?"本批检索未命中":"检索未命中")+
+			(Empty.length>6 ? "；"+Empty.length+" 页无文字层" : Empty.length ? "；第 "+Empty.join("、")+" 页无文字层" : "");
 	}
 	if(E.Outcome==="empty") { return Prefix+(E.Kind==="pdf-text"?"无文字层":Title+"为空"); }
 	if(E.Outcome==="miss") { return Prefix+Title+"未命中"; }
@@ -108,7 +111,7 @@ export function reading_summary(Log:ReadingLog, IsPdf:boolean):string
 	if(IsPdf && !Pdf.length) { return Log.Omitted ? "早期记录已省略" : "未请求补读 PDF"; }
 	const Last=(IsPdf?Pdf:Log.Entries).at(-1);
 	if(!Last) { return "未请求补读"; }
-	if(Last.Outcome!=="returned") { return entry_text(Last,[]).split("；")[0]; }
+	if(Last.Outcome!=="returned" || Last.Outline) { return entry_text(Last,[]).split("；")[0]; }
 	if(IsPdf && Last.Kind==="pdf-image")
 	{
 		const Count=new Set(Pdf.filter(E=>E.Kind==="pdf-image" && E.Outcome==="returned" && page(E.Page)).map(E=>E.Page)).size;

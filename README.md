@@ -2,7 +2,7 @@
 
 在 Obsidian 中与 Codex 对话, 随时解释笔记、追问回答, 并通过差异预览审核笔记修改.
 
-**[3.3.1 正式版](docs/releases/3.3.1.md) · 读扫描版 PDF，跨页推导不用自己拼图。** Windows 本机 Codex 选用支持图像的模型，停在要问的那一页，直接问「这一步怎么算的？」模型可顺着式号和上一步继续取图，不再读到第二张就停。
+**[3.3.2 正式版](docs/releases/3.3.2.md) · 在第七章提问，回到第一章查定义。** 在 Windows 用本机 Codex，停在 PDF 的问题页，直接问「这里为什么能用这个定理？」Codex 可以自己查书签、跳到同一本书的任意页核对条件。扫描版请选支持图像的模型。[试读跨章样本的第 74 页](examples/pdf/scan-chapters.pdf)
 
 - **找回旧会话**：首次提问或手动绑定时才建会话。点左上角的标题，按标题或笔记路径搜索，也可以置顶。勾选「含空会话」能看到旧版保留的空记录。[会话与草稿](docs/formula-comparison-and-note-sessions.md)
 - **看清读了哪一页**：展开回答下的「本轮阅读」，能分清没补读、没有文字层、没搜到和已返回页图。点回答里带虚线的 PDF 页码可核对来源。需要补图时，把对应页附到草稿，再自行决定是否发送。[PDF 伴读](docs/pdf-support.md)
@@ -25,7 +25,7 @@ Windows 可用本机 Codex、其他本机 Agent 或 API 直连；iPad 使用 API
 ## 主要功能
 
 - **笔记伴读**: 捕获编辑选区或当前阅读位置, 解释概念、说明符号、展开推导、检查证明. Agent 可按需搜索整个当前笔记库并补读相关内容, 长文支持分页与版本检查. 上下文保留原 Markdown 和公式.
-- **数学与 PDF**: 渲染 Markdown、LaTeX 公式、列表和表格; 支持 PDF 选段、选页和阅读器工具栏的 **Codex 框选**, 松手即附局部图. 手动附图最多两张。本机 Codex 可另行按需读取同一 PDF 焦点页及前后各 12 页，不预发这些页。
+- **数学与 PDF**: 渲染 Markdown、LaTeX 公式、列表和表格; 支持 PDF 选段、选页和阅读器工具栏的 **Codex 框选**, 松手即附局部图. 手动附图最多两张。本机 Codex 可另行按需读取同一 PDF 的任意页，不预发整本书。
 - **交互解释**: 完整回答可附本地参数图、符号、关系图与推导步骤; 引用逐字核对原快照后定位来源. 参数及节点/步骤选择按设备保存, 分层解释和追问先填入草稿, 不自动发送或写笔记.
 - **审核后修改笔记**: 点击“生成修改预览”, 查看目标、原文和拟采用稿, 确认后写入. 支持 AI 自选、严格选区和整篇范围, 并提供冲突检查与安全撤销.
 - **回答追问**: 选中回答中的一段继续提问, 可将补充解释融入完整原说明, 方便连接上下文.
@@ -49,7 +49,7 @@ Windows 可用本机 Codex、其他本机 Agent 或 API 直连；iPad 使用 API
 
 `math-writing` 目前是独立私有依赖, 本仓库不提供其下载包, 也不承诺它由 OpenAI 官方供应. 已取得技能的用户按 Codex 支持目录安装启用, 再在插件设置中运行“环境检查”. 获取边界与安装说明见 [开发与依赖](docs/development.md).
 
-**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.3.1**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
+**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.3.2**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
 
 **手动安装**:
 

@@ -42,12 +42,13 @@ test("literal equation search finds the preceding actual page, not a similar num
  const result=await f.call({action:"search",query:"4.16"});
  assert.deepEqual(data(result).excerpts.map((p:any)=>p.page),[20,19]);
  assert.deepEqual(data(result).empty_text_pages,[18]);
- assert.deepEqual(f.pages.slice(0,3),[20,19,21]);assert.equal(f.pages.length,25);
- assert.equal(Math.min(...f.pages),8);assert.equal(Math.max(...f.pages),32);
+ assert.deepEqual(f.pages.slice(0,3),[20,19,21]);assert.equal(f.pages.length,32);
+ assert.equal(Math.min(...f.pages),4);assert.equal(Math.max(...f.pages),35);
+ assert.equal(data(result).next_offset,32);
  const page=await f.call({action:"read",page:19});
  assert.match(data(page).excerpts[0].text,/3v_x/);
  assert.match(source_label(validate_source_reference(page.Refs[0])),/PDF 第 19 页.*实际补读/);
- assert.deepEqual(f.opened,[focus.Path]);assert.equal(f.pages.length,25);
+ assert.deepEqual(f.opened,[focus.Path]);assert.equal(f.pages.length,32);
  assert.deepEqual((await f.call({action:"read",page:18})).Refs,[]);
 });
 
@@ -64,21 +65,22 @@ test("two manual attachments do not consume autonomous reads; concurrent request
  const call=(page:number,vision=true)=>lookup.run({action:"image",page},vision,active);
  await assert.rejects(call(19,false),/不支持/);
  assert.deepEqual(rendered,[]);
- const requests=[19,18,17,16], results=await Promise.all(requests.map(p=>call(p)));
+ const requests=[19,1,30,6], results=await Promise.all(requests.map(p=>call(p)));
  assert.deepEqual(rendered,requests);
  for(const [i,r] of results.entries()){
   assert.deepEqual(r.Result.contentItems[1],{type:"inputImage",imageUrl:"scan"+requests[i]});
   assert.equal(r.Refs[0].ImageKind,"page");assert.equal(r.Refs[0].Page,requests[i]);
   assert.doesNotMatch(JSON.stringify(r.Refs),/scan/);
   assert.equal(data(r).images_remaining,undefined);assert.equal(data(r).image_supported,true);
-  assert.deepEqual(data(r).page_window,[8,30]);
+  assert.deepEqual(data(r).page_window,[1,30]);
  }
- assert.doesNotMatch(PdfReadPolicy+PdfReadTool.description,/最多两张|at most two images/i);
+ assert.doesNotMatch(PdfReadPolicy+PdfReadTool.description,/最多两张|at most two images|前后各|±12/i);
+ assert.match(PdfReadPolicy,/任意实际页/);
  await assert.rejects(call(31),/超出/);
  assert.throws(()=>pdf_focus({...user,Context:{...user.Context!,Pdf:{...user.Context!.Pdf!,Pages:[...Pages,Pages[0]]}}}),/快照/);
 });
 
-test("text probes and search or retry limits cannot strand unread scans in the bound window; receipts survive all pages",async()=>{
+test("text probes and retries cannot strand unread scans even at opposite ends of the book",async()=>{
  const f=setup(()=>"");
  const user:ChatMessage={Id:"scan",Role:"user",Text:"怎么算的？",Sources:[],Reading:{schemaVersion:1,Mode:"local",Entries:[]}};
  const read=async(args:unknown)=>{
@@ -94,13 +96,19 @@ test("text probes and search or retry limits cannot strand unread scans in the b
   assert.equal(r.Entry.Page,page);assert.equal(r.Result.contentItems.length,2);
  }
  await assert.rejects(f.call({action:"image",page:32}),/上限/);
- await assert.rejects(f.call({action:"image",page:33}),/前后各 12 页/);
+ await assert.rejects(f.call({action:"image",page:91}),/超出/);
  assert.equal(user.Reading!.Omitted,undefined);
  assert.equal(user.Sources!.length,25);
  assert.doesNotMatch(JSON.stringify(user),/scan\d+|data:image/);
  const restored=JSON.parse(JSON.stringify(user));
  assert.deepEqual([...returned_pages(restored,restored.Sources).keys()],Array.from({length:25},(_,i)=>i+8));
  assert.match(reading_summary(restored.Reading,true),/25 页/);
+ for(const page of [1,90,3,80,70,49]){
+  assert.equal((await read({action:"image",page})).Entry.Page,page);
+ }
+ assert.equal(user.Reading!.Entries.length,64);assert.equal(user.Reading!.Omitted,2);
+ assert.equal(user.Sources!.length,31);
+ assert.equal((await read({action:"read",page:90})).Entry.Outcome,"empty");
 });
 
 test("image rendering retries are bounded; an in-flight version change cannot yield another page",async()=>{
@@ -135,11 +143,16 @@ test("closing during image rendering discards the result and cancels queued page
  assert.deepEqual(results.map(r=>r.status),["fulfilled","fulfilled","rejected","rejected"]);
 });
 
-test("lookup forbids path arguments, distant pages, stale data, late completions and over-budget requests",async()=>{
+test("lookup forbids path arguments, invalid indices, stale data, late completions and over-budget requests",async()=>{
  const f=setup(()=>"字".repeat(36000));
- for(const args of [{action:"read",path:"other.pdf"},{action:"read",page:7},{action:"read",offset:-1},{action:"search",query:" "},{action:"write"}])
+ for(const args of [{action:"read",path:"other.pdf"},{action:"read",page:0},{action:"read",page:1.2},{action:"read",offset:-1},
+  {action:"search",query:" "},{action:"write"},{action:"outline",page:1},{action:"outline",query:99},{action:"outline",path:"another.pdf"},
+  {action:"search",query:"q",path:"x.pdf"},{action:"image",page:3,offset:1}])
   await assert.rejects(f.call(args));
  assert.deepEqual(f.opened,[]);
+ await assert.rejects(f.call({action:"search",query:"x",page:91}),/超出/);
+ await assert.rejects(f.call({action:"search",query:"x",offset:90}),/超出/);
+ assert.deepEqual(f.pages,[]);
  for(let i=0;i<4;i++){
   const result=await f.call({action:"read",offset:i*8000});
   assert.equal(data(result).excerpts[0].next_offset,(i+1)*8000);assert.equal(result.Refs[0].Truncated,true);
@@ -154,4 +167,65 @@ test("lookup forbids path arguments, distant pages, stale data, late completions
  await assert.rejects(stale.run({action:"read"},true,active),/版本/);
  const late=setup(()=>{late.lookup.close();return "sensitive";});
  await assert.rejects(late.call({action:"read"}),/取消/);
+});
+
+test("a text search can jump directly to another chapter; four hits resume without gaps or rereading pages",async()=>{
+ const f=setup(n=>n>=85?"定义 2.1":"普通段落");
+ const request={action:"search",page:90,query:"2.1"};
+ const first=await f.call(request);
+ assert.deepEqual(first.Entry.Hits,[90,89,88,87]);
+ assert.deepEqual(f.pages,first.Entry.Hits);assert.equal(data(first).next_offset,4);
+ const second=await f.call({...request,offset:4});
+ assert.deepEqual(second.Entry.Hits,[86,85]);
+ assert.deepEqual(data(second).scanned.slice(0,3),[86,85,84]);
+ assert.equal(data(second).next_offset,36);
+ assert.deepEqual(f.pages,Array.from({length:36},(_,i)=>90-i));
+ assert.equal((await f.call({action:"read",page:90})).Entry.Page,90);
+ assert.equal(f.pages.length,37,"text cache does not retain the entire book");
+});
+
+test("long search cursors cover both sides once; even the last supported page is independently readable",async()=>{
+ const pages:number[]=[];
+ const lookup=new PdfLookup({...focus,Page:501},async()=>({
+  Version:focus.Version,Pages:10000,check(){},
+  async text(n){pages.push(n);return n===1?"定理 1.2":"无";},async image(n){return "img"+n;}
+ }));
+ const call=(a:object)=>lookup.run(a,true,active);
+ const image=await call({action:"image",page:10000});
+ assert.equal(image.Refs[0].Page,10000);assert.deepEqual(pages,[]);
+ assert.equal((await call({action:"read",page:1})).Refs[0].Page,1);
+ await assert.rejects(call({action:"read",page:10001}),/超出/);
+ pages.length=0;
+ let offset=0,found=false;
+ while(offset<1100){
+  const result=await call({action:"search",query:"定理 1.2",offset});
+  const batch=data(result);
+  assert.equal(batch.next_offset,offset+32);
+  assert.equal(batch.scanned.length,32);
+  if(result.Refs.length){
+   assert.equal(found,false);assert.equal(result.Refs[0].Page,1);
+   found=true;
+  }
+  offset=batch.next_offset;
+ }
+ assert.equal(found,true);
+ assert.deepEqual(pages.slice(0,5),[501,500,502,499,503]);
+ assert.deepEqual(pages.slice(999,1002),[1,1001,1002]);
+ assert.equal(new Set(pages).size,offset);
+ assert.equal((await call({action:"image",page:1})).Refs[0].Page,1);
+});
+
+test("a partial batch is not a negative result for the book; a scan without bookmarks suggests the printed contents",async()=>{
+ const f=setup(()=>"");
+ const q={action:"search",query:"2.4"};
+ const r=await f.call(q);
+ assert.equal(r.Entry.More,true);assert.equal(r.Entry.Outcome,"miss");
+ assert.equal(data(r).scanned.length,32);
+ assert.equal((await f.call({...q,offset:32})).Entry.More,true);
+ const last=await f.call({...q,offset:64});
+ assert.equal(last.Entry.More,false);assert.equal(data(last).next_offset,undefined);
+ assert.equal(f.pages.length,90);assert.equal(new Set(f.pages).size,90);
+ const outline=await f.call({action:"outline"});
+ assert.equal(data(outline).has_bookmarks,false);assert.match(data(outline).next_if_needed,/卷首目录/);
+ assert.deepEqual(outline.Refs,[]);assert.equal(outline.Entry.Outline,true);
 });

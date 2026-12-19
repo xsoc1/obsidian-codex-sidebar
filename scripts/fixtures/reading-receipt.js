@@ -118,7 +118,10 @@ window.reading_case=async function(Width)
 			const Opened=[];View.LinkPreview.source=Ref=>Opened.push(Ref.Page);
 			User.Sources=Pages.map(Page=>({Id:"scan-"+Page,Kind:"pdf",Purpose:"read",Host:"desktop-read",Path,PathExact:true,Page,
 				Version,VersionKind:"pdf-bytes",Mapping:"PDF页图",ImageKind:"page",Truncated:false,CapturedAt:"2026-01-01T00:00:00Z"}));
-			User.Reading={...User.Reading,Entries:[User.Reading.Entries[0],...Pages.map(Page=>({Kind:"pdf-image",Outcome:"returned",Page}))]};
+			User.Reading={...User.Reading,Entries:[User.Reading.Entries[0],
+				{Kind:"pdf-search",Outcome:"returned",Outline:true},
+				{Kind:"pdf-search",Outcome:"miss",Empty:Array.from({length:32},(_,I)=>I+1),More:true},
+				...Pages.map(Page=>({Kind:"pdf-image",Outcome:"returned",Page}))]};
 			Answer.Text="从 PDF 第 4 页的终点沿特征线回到初始线。方程见 PDF 第 3 页，速度见 PDF 第 2 页，初值见 PDF 第 1 页。没有用到 PDF 第 5 页。";
 			View.refresh();await View.render_messages();
 			Log().open=false;await wait();
@@ -129,7 +132,16 @@ window.reading_case=async function(Width)
 				MultiSummary:Summary.textContent.includes("4 页")&&
 				Summary.scrollWidth<=Summary.clientWidth+1&&Root.scrollWidth<=Width+1,NoRepeat:!find(".codex-reading-log button")};
 		},
+		directory:async()=>{
+			Log().open=true;await wait();
+			View.MessagesElement.scrollTop=View.MessagesElement.scrollHeight;
+			const Panel=find(".codex-reading-log");
+			return {DirectoryOnly:Panel.textContent.includes("PDF 目录（仅定位）"),
+				PartialBatch:Panel.textContent.includes("本批检索未命中")&&Panel.textContent.includes("32 页无文字层"),
+				DirectoryFit:Panel.scrollWidth<=Panel.clientWidth+1 && Root.scrollWidth<=Width+1};
+		},
 		range:async()=>{
+			Log().open=false;
 			const bytes=new TextEncoder().encode("original six-page scan");
 			const digest=await crypto.subtle.digest("SHA-256",bytes);
 			const Version=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");

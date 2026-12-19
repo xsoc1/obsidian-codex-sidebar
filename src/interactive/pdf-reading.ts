@@ -14,7 +14,7 @@ export function returned_pages(User:ChatMessage, Refs:readonly SourceReference[]
 	for(const E of Log.Entries)
 	{
 		if(E.Outcome!=="returned") { continue; }
-		if(E.Kind==="pdf-search" && Array.isArray(E.Hits)) { E.Hits.slice(0,4).forEach(P=>Texts.add(P)); }
+		if(E.Kind==="pdf-search" && !E.Outline && Array.isArray(E.Hits)) { E.Hits.slice(0,4).forEach(P=>Texts.add(P)); }
 		if(E.Kind==="pdf-text" && E.Page) { Texts.add(E.Page); }
 		if(E.Kind==="pdf-image" && E.Page) { Images.add(E.Page); }
 	}

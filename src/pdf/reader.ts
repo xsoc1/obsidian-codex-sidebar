@@ -1,6 +1,7 @@
 import { loadPdfJs, type App, type FileView, type TFile, type View } from "obsidian";
 import { bound_text, type ContextSnapshot } from "../prompt";
 import type { PdfReadDocument } from "./lookup";
+import { pdf_outline } from "./outline";
 import { jpeg_info, PdfImageLimit, pdf_hash, validate_region, validate_pdf, type PdfCaptureRequest, type PdfRegion } from "./types";
 import type { PdfImages } from "./image-store";
 import { pdf_region, pdf_selected_text, validated_pdf_target, type PdfTarget } from "./target";
@@ -96,7 +97,7 @@ export class PdfReader
 		check();
 		const Doc=Loaded.Document;
 		return {
-			check, Version:Loaded.Version, Pages:Doc.numPages,
+			check, Version:Loaded.Version, Pages:Doc.numPages, outline:pdf_outline(Doc),
 			text:async N=>
 			{
 				check();
@@ -129,7 +130,7 @@ export class PdfReader
 					jpeg_info(Data);
 					return Data;
 				}
-				finally { Canvas.width=Canvas.height=0; }
+				finally { Canvas.width=Canvas.height=0; Page.cleanup?.(); }
 			}
 		};
 	}
