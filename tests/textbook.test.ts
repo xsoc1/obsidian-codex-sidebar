@@ -49,6 +49,24 @@ test("ordinary prose forms a linear preview or a branching graph with prerequisi
  assert.equal(message_index(U,{...Reply,CompletionStatus:"interrupted"},Identity).Links,undefined);
 });
 
+test("a validated dependency map can join cited pages, but arbitrary diagrams, unseen endpoints and contradictory page labels cannot",()=>{
+ const nodes=[["a","定义 1.3",4],["b","引理 2.1",9],["c","引理 2.2",10],["d","定理 3.4",17],["e","式 (5.5)",45]].map(([id,symbol,page])=>
+  ({id,symbol,meaning:"PDF 第 "+page+" 页：具体说明。"}));
+ const edges=[["a","b"],["b","d"],["c","d"],["d","e"],["a","e"]].map(([from,to])=>({from,to,label:"提供计算条件"}));
+ const U=question();
+ const head="由**定义 1.3（加权配对）**（[[教材/投影.pdf#page=4|PDF 第 4 页]]），引理 2.1、引理 2.2、定理 3.4 及式 (5.5) 见下图。";
+ const raw=(title:string,N=nodes,E=edges)=>head+"\n\n~~~codex-ui\n"+JSON.stringify({schemaVersion:1,plots:[],symbols:[],relations:[{id:"pr",title,nodes:N,edges:E}]})+"\n~~~";
+ const nav=(s:string)=>math_navigation(s,U,U.Sources!);
+ const title="定理 3.4 的证明依赖关系";
+ assert.equal(nav(raw(title)).Edges.length,5);
+ assert.equal(nav(raw("线性空间与映射")).Edges.length,0);
+ assert.equal(nav(raw(title).slice(0,-4)).Edges.length,0);
+ assert.equal(nav(raw(title,nodes,[{from:"missing",to:"d",label:"未定位"}])).Edges.length,0);
+ assert.equal(nav(raw(title,nodes.map(n=>n.id==="d"?{...n,meaning:"PDF 第 44 页"}:n))).Edges.length,2);
+ assert.equal(nav(raw(title,nodes.map(n=>n.id==="a"?{...n,meaning:"PDF 第 17 页"}:n))).Links.has("定义 1.3"),false);
+ assert.equal(nav("### 1. 引理 2.1（正定性）\n\n出处：[[教材/投影.pdf#page=9|PDF 第 9 页]]。").Links.get("引理 2.1")?.Ref.Page,9);
+});
+
 test("textbook index survives restart and >128 turns, matches versions, and contains references not chat bodies or auto-approved dependencies",async()=>{
  const Factory=new IDBFactory(), DB=new BookStore(Factory), U=question(), warnings:string[]=[];
  const B=new BookTurn(DB,Identity.Scope,Identity.Path,S=>warnings.push(S));

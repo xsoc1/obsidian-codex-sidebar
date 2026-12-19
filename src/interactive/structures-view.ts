@@ -5,6 +5,7 @@ import { validate_relation, validate_walkthrough, type RelationSpec, type Walkth
 import { render_symbol_detail, symbol_reading, ui_element as element } from "./symbol-view";
 import { ExplanationActions, explanation_question } from "../explanation-actions";
 import { proof_source } from "./proof-basis";
+import { relation_source } from "./dependencies";
 
 type ViewOptions = InteractivePanelOptions & { Status: (Text: string) => void; Changed: (Id: string) => void; ShowBasis?: (Id: string) => void };
 interface StructureView { dispose: () => void; }
@@ -51,6 +52,13 @@ async function render_structure(Parent: HTMLElement, Spec: RelationSpec | Walkth
 			await render_symbol_detail(Content, S, { ...Options, Active: CurrentSelection });
 			if(!CurrentSelection()) { return; }
 			const Actions = element(Content, "div", "codex-structure-actions"); Actions.setAttribute("role", "group"); Actions.setAttribute("aria-label", Relation ? "解释当前节点" : "解释当前步骤");
+			const Entry=Relation && relation_source(S,Options.MathLinks);
+			if(Entry && !S.quote)
+			{
+				const Button=element(Actions,"button","codex-structure-action",Entry.Ref.Page?"看第 "+Entry.Ref.Page+" 页":"看原文");
+				Button.type="button";
+				Button.addEventListener("click",()=>{ if(CurrentSelection()) { void Options.OpenSource(Entry.Ref,Button); } });
+			}
 			if(!Relation && Spec.basis?.some(B => B.step === Id) && Options.ShowBasis)
 			{
 				const B = element(Actions, "button", "codex-proof-action", "查看这一步的依据"); B.type = "button";

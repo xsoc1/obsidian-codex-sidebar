@@ -1,8 +1,19 @@
 import type { MathLink } from "./math-references";
 import { math_label, math_tokens } from "./math-labels";
+import type { RelationSpec } from "./structures";
+import type { SymbolSpec } from "./symbols";
 
 export interface Dependency { From:string; To:string; Evidence?:string; }
 export interface DependencyGraph { Links:Map<string,MathLink>; Edges:Dependency[]; }
+
+export function relation_source(Node:SymbolSpec,Links?:ReadonlyMap<string,MathLink>):MathLink|undefined
+{
+	if(!Links || /\.pdf#|\[\[|https?:/i.test(Node.meaning)) { return; }
+	const Item=Links.get(math_label(Node.symbol)??"");
+	if(!Item) { return; }
+	const Pages=Array.from(Node.meaning.matchAll(/PDF\s*第\s*(\d+)\s*页/gi),M=>Number(M[1]));
+	return Pages.every(P=>P===Item.Ref.Page) ? Item : undefined;
+}
 
 // Match an entire affirmative clause. Co-occurrence, page order, hypotheses
 // about a possible proof, and a failed attempt never imply a directed edge.
@@ -60,7 +71,8 @@ function assertion(Clause:string,Links:ReadonlyMap<string,MathLink>):[string[],s
 	return ForwardMatch ? [Names.slice(0,At),Names.slice(At)] : [Names.slice(At),Names.slice(0,At)];
 }
 
-export function dependencies(Text:string, Links:ReadonlyMap<string,MathLink>, Chains:readonly MathLink[][]):Dependency[]
+export function dependencies(Text:string, Links:ReadonlyMap<string,MathLink>, Chains:readonly MathLink[][],
+	Relations:readonly RelationSpec[]=[]):Dependency[]
 {
 	const Edges=new Map<string,Dependency>();
 	const Add=(From:string,To:string,Evidence?:string)=>{
@@ -80,6 +92,26 @@ export function dependencies(Text:string, Links:ReadonlyMap<string,MathLink>, Ch
 		}
 	}
 	if(Links.size<2) { return [...Edges.values()]; }
+	// Existing codex-ui maps can express a fork more clearly than prose.
+	// Require a statement about dependencies and grounded endpoints. In
+	// particular an arbitrary map of spaces and operators is not a proof DAG.
+	for(const R of Relations)
+	{
+		if(!/依赖|依据|前提|推导/.test(R.title) || /逆向|反向|非依赖|不依赖|[?？]/.test(R.title)) { continue; }
+		const Nodes=new Map<string,string>();
+		for(const N of R.nodes)
+		{
+			const Item=relation_source(N,Links);
+			if(!Item) { continue; }
+			Nodes.set(N.id,Item.Label);
+		}
+		for(const E of R.edges)
+		{
+			const From=Nodes.get(E.from),To=Nodes.get(E.to);
+			if(!From || !To || /[?？]|不依赖|无需|反例|不能|未用|依赖于|用到|可能|假如/.test(E.label)) { continue; }
+			Add(From,To,From+" → "+To+"："+E.label);
+		}
+	}
 	let Fence="";
 	for(const Raw of Text.split("\n"))
 	{

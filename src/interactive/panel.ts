@@ -14,6 +14,7 @@ export interface InteractivePanelOptions
 {
 	Scope: string; SessionId: string; MessageId: string;
 	Contexts: readonly ContextSnapshot[]; Sources: readonly SourceReference[];
+	MathLinks?:ReadonlyMap<string,import("./math-references").MathLink>;
 	Storage: { getItem(Key: string): string | null; setItem(Key: string, Value: string): void };
 	Active: () => boolean;
 	Markdown: (Text: string, Root: HTMLElement) => Promise<void>;

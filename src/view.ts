@@ -32,7 +32,7 @@ import { recheck_read } from "./interactive/reading-link";
 import { answer_sources, open_source, source_path, render_sources } from "./sources";
 import { reading_details, type PageDraft } from "./reading-log-view";
 import { bind_pdf_pages } from "./interactive/pdf-reading";
-import { bind_math_navigation } from "./interactive/math-navigation";
+import { bind_math_navigation, math_navigation } from "./interactive/math-navigation";
 import { bind_sidebar_links, SidebarLinkPreview } from "./sidebar-link-preview";
 import { interactive_output } from "./interactive/protocol";
 import { render_interactive } from "./interactive/panel";
@@ -1428,6 +1428,10 @@ export class CodexView extends ItemView
 						bind_answer_blocks(Body, Message.Text, MessageKey);
 						const OriginalText = Message.Text;
 						const Output = interactive_output(OriginalText, Message.Phase !== "commentary" && Message.CompletionStatus === "completed" && (!Message.BackendResult || Message.BackendResult.Status === "completed"));
+						const AnswerRefs=Source?.Sources ?? answer_sources(Messages,Message);
+						const Navigation=WorkUser && !WorkTask && Message.CompletionStatus==="completed" && Message.Phase!=="commentary" &&
+							(!Message.BackendResult || Message.BackendResult.Status==="completed") ?
+							math_navigation(OriginalText,WorkUser,AnswerRefs,Output) : undefined;
 						const Active = () => RenderScope === this.draft_scope() && RenderSessionId === this.Owner.Session.Id && this.Owner.Session.Messages.some(M => M.Id === Message.Id && M.Text === OriginalText);
 						const Correct = WorkUser && !WorkUser.Task && !WorkUser.Quote ? () =>
 						{
@@ -1446,10 +1450,10 @@ export class CodexView extends ItemView
 						}
 						if(Output.Status !== "none")
 						{
-							const Refs = structuredClone(Source?.Sources ?? answer_sources(Messages, Message));
+							const Refs = structuredClone(AnswerRefs);
 							const Contexts = interactive_contexts(Messages, Message);
 							const Dispose = await render_interactive(Card, Body, OriginalText, Output, {
-									Scope: RenderScope, SessionId: RenderSessionId, MessageId: Message.Id, Contexts, Sources: Refs, Storage: localStorage, Active,
+								Scope: RenderScope, SessionId: RenderSessionId, MessageId: Message.Id, Contexts, Sources: Refs, Storage: localStorage, Active, MathLinks:Navigation?.Links,
 								Markdown: async (Text, Root) => { await MarkdownRenderer.render(this.app, Text, Root, Path, RenderComponent); bind_sidebar_links(Root, RenderComponent, this.LinkPreview, Path, Moved || Missing); },
 								OpenSource: async (Ref, Button) => { this.LinkPreview.source(Ref, Button); return ""; },
 								Locate: Ref =>
@@ -1481,13 +1485,12 @@ export class CodexView extends ItemView
 							});
 							RenderComponent.register(Dispose);
 						}
-						if(WorkUser && !WorkTask && Message.CompletionStatus==="completed" && Message.Phase!=="commentary" &&
-							(!Message.BackendResult || Message.BackendResult.Status==="completed"))
+						if(WorkUser && Navigation)
 						{
-							const Refs=Source?.Sources ?? answer_sources(Messages,Message);
+							const Refs=AnswerRefs;
 							bind_math_navigation(Body,OriginalText,WorkUser,Refs,(Route,Index,Trigger)=>{
 								if(Active()) { this.LinkPreview.trail(Route,Index,Trigger); }
-							},VerifiedLinks);
+							},VerifiedLinks,Navigation);
 							if(WorkUser.Reading)
 							{
 								bind_pdf_pages(Body,WorkUser,Refs,(Ref,Trigger,Range)=>{

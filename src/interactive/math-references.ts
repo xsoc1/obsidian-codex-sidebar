@@ -20,9 +20,18 @@ export function pdf_citations(Text:string, Pages:ReadonlyMap<number,SourceRefere
 	};
 	const Lines=Text.includes("`") || Text.includes("~~~") ?
 		markdown_blocks(Text).filter(B=>B.Kind!=="code").map(B=>B.Text).join("\n") : Text;
+	let Heading:string|undefined;
 	for(const Line of Lines.split("\n"))
 	{
 		if(Links.length>=32) { break; }
+		if(!Line.trim()) { continue; }
+		const Previous=Heading;
+		Heading=undefined;
+		if(/^\s*#{1,6}\s/.test(Line))
+		{
+			const Terms=Array.from(math_tokens(Line));
+			if(Terms.length===1) { Heading=Terms[0].Label; }
+		}
 		if(!/pdf/i.test(Line)) { continue; }
 		const Clean=Line.replace(/`+[^`]*`+/g," ").replace(/\*\*/g,"").replace(/\[\[([^\]\n]*)\]\]/g,(_,Body:string)=>
 		{
@@ -36,13 +45,15 @@ export function pdf_citations(Text:string, Pages:ReadonlyMap<number,SourceRefere
 			Add(Name,Number(N),Path);
 			return " ";
 		});
+		const Citation=/^\s*(?:出处|来源)\s*[:：]\s*PDF\s*第\s*([1-9]\d{0,4})\s*页[。.]?\s*$/i.exec(Clean);
+		if(Previous && Citation) { Add(Previous,Number(Citation[1])); }
 		for(const Page of Clean.matchAll(/PDF\s*第\s*([1-9]\d{0,4})\s*页/gi))
 		{
 			const Before=Clean.slice(Math.max(0,Page.index!-88),Page.index).trimEnd();
 			const After=Clean.slice(Page.index!+Page[0].length,Page.index!+Page[0].length+88).trimStart();
 			if(/[（(]$/.test(Before) && /^[）)]/.test(After))
 			{
-				const Left=Before.slice(0,-1).trimEnd();
+				const Left=Before.slice(0,-1).trimEnd().replace(/[（(][\p{L} ]{1,40}[）)]$/u,"").trimEnd();
 				const Last=Array.from(math_tokens(Left)).at(-1);
 				if(Last && Left.endsWith(Last.Raw)) { Add(Last.Raw,Number(Page[1])); }
 				else

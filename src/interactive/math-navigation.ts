@@ -1,6 +1,7 @@
 import type { ChatMessage } from "../history";
 import type { SourceReference } from "../sources";
-import { answer_labels, declarations, joint_proof, math_chain, math_tokens } from "./math-labels";
+import { answer_labels, declarations, joint_proof, math_chain, math_label, math_tokens } from "./math-labels";
+import { interactive_markdown, interactive_output, type InteractiveOutput } from "./protocol";
 import { pdf_citations, type MathLink } from "./math-references";
 import { returned_pages } from "./pdf-reading";
 import { locate_symbol } from "./symbols";
@@ -60,16 +61,31 @@ function markdown_links(User:ChatMessage, Refs:readonly SourceReference[], Wante
 
 // Keep explicit chains intact. Prose may also supply independently grounded
 // branches, without requiring the model to write a special footer.
-export function math_navigation(Text:string, User:ChatMessage, Refs:readonly SourceReference[])
+export function math_navigation(Text:string, User:ChatMessage, Refs:readonly SourceReference[], Output?:InteractiveOutput)
 {
 	const Links=new Map<string,MathLink>(), Ambiguous=new Set<string>();
 	const Chains:MathLink[][]=[];
 	const Edges:Dependency[]=[];
 	if(!Refs.length || User.Task || Text.length>96000) { return {Links,Chains,Edges}; }
+	const Control=Output??interactive_output(Text,true);
+	Text=interactive_markdown(Text,Control);
+	const Relations=Control.Status==="ready"?Control.Spec?.relations??[]:[];
 	const Wanted=answer_labels(Text);
 	if(!Wanted.size) { return {Links,Chains,Edges}; }
 	const Pages=returned_pages(User,Refs);
-	for(const Item of [...pdf_citations(Text,Pages),...markdown_links(User,Refs,Wanted)])
+	const Candidates=[...pdf_citations(Text,Pages),...markdown_links(User,Refs,Wanted)];
+	for(const R of Relations)
+	{
+		for(const N of R.nodes)
+		{
+			const Label=math_label(N.symbol);
+			if(!Label || !Wanted.has(Label) || /\.pdf#|\[\[|https?:/i.test(N.meaning)) { continue; }
+			const Numbers=[...N.meaning.matchAll(/PDF\s*第\s*(\d+)\s*页/gi)];
+			const Ref=Numbers.length===1 && Pages.get(Number(Numbers[0][1]));
+			if(Ref) { Candidates.push({Label,Ref}); }
+		}
+	}
+	for(const Item of Candidates)
 	{
 		const {Label,Ref}=Item, Old=Links.get(Label)?.Ref;
 		if(Ambiguous.has(Label)) { continue; }
@@ -110,7 +126,7 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 			if(Chains.length===4) { break; }
 		}
 	}
-	Edges.push(...dependencies(Text,Links,Chains));
+	Edges.push(...dependencies(Text,Links,Chains,Relations));
 	for(const Path of prose_paths(Links,Edges))
 	{
 		if(!Chains.some(C=>C.some(I=>Path.includes(I)))) { Chains.push(Path); }
@@ -120,9 +136,9 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 
 type Open=(Route:readonly MathLink[], Index:number, Trigger:HTMLElement)=>void;
 export function bind_math_navigation(Root:HTMLElement, Answer:string, User:ChatMessage, Refs:readonly SourceReference[], Open:Open,
-	VerifiedLinks:Map<HTMLAnchorElement,()=>void>):void
+	VerifiedLinks:Map<HTMLAnchorElement,()=>void>, Navigation?:ReturnType<typeof math_navigation>):void
 {
-	const {Links,Chains,Edges}=math_navigation(Answer,User,Refs);
+	const {Links,Chains,Edges}=Navigation??math_navigation(Answer,User,Refs);
 	if(!Links.size) { return; }
 	if(Edges.length && Root.parentElement)
 	{
