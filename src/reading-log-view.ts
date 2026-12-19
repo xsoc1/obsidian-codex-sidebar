@@ -45,6 +45,7 @@ export function reading_details(User:ChatMessage | undefined, Refs:readonly Sour
 		{
 			const Root=Details.createDiv({cls:"codex-reading-log"});
 			if(From) { Root.createDiv({text:"提问时："+From}); }
+			if(Log.Via==="api") { Root.createDiv({text:"API 直连 · 本设备按请求提供材料"}); }
 			if(Log.Omitted) { Root.createDiv({text:"省略较早的 "+Log.Omitted+" 次工具调用"}); }
 			for(const Entry of Log.Entries)
 			{

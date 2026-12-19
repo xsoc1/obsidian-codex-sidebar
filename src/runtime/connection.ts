@@ -66,7 +66,7 @@ export async function connection_models(Connection: RpcConnection, Current:()=>b
 export interface ConnectionFacts
 {
 	Stage: RuntimeStage;
-	Setup: boolean; Snapshot: boolean; Connected: boolean; Connecting: boolean;
+	Setup: boolean; Snapshot: boolean; Connected: boolean; Connecting: boolean; FileReading?:boolean;
 	ToolWarning: boolean; MissingSkill: boolean; SkillReady: boolean;
 	CatalogError: boolean; HasModels: boolean; Retrying: boolean; Submitting: boolean;
 }
@@ -80,7 +80,7 @@ export function connection_state(F:ConnectionFacts)
 	if(!F.Snapshot && F.ToolWarning) { return {Tone:"error",Label:"工具缺失",Tools:"本机运行包不完整",Request}; }
 	if(!F.Connected) { return {Tone:"muted",Label:"未连接",Tools:"未检查",Request}; }
 	if(!F.Snapshot && F.MissingSkill) { return {Tone:"error",Label:"缺少技能",Tools:"math-writing 未就绪",Request}; }
-	const Tools = F.Snapshot ? "按所附材料回答" : F.SkillReady ? "可按需补读" : "发送时复核技能";
+	const Tools = F.Snapshot ? F.FileReading?"可补读本轮文件":"按所附材料回答" : F.SkillReady ? "可按需补读" : "发送时复核技能";
 	if(F.CatalogError || !F.HasModels) { return {Tone:"pending",Label:"目录待查",Tools,Request}; }
 	// Backend drivers are ready to send, not authenticated by a successful model/list.
 	return {Tone:F.Retrying ? "pending" : "ready",Label:F.Snapshot?"已配置":"已连接",Tools,Request};

@@ -94,6 +94,7 @@ export class CodexView extends ItemView
 	private ComposePanel: SidebarPanel | null = null;
 	private ContextPanel: SidebarContextPanel | null = null;
 	private PdfBoxButton!: HTMLButtonElement;
+	private BookButton!: HTMLButtonElement;
 	private OptionsSummary: HTMLElement | null = null;
 	private StatusElement!: HTMLElement;
 	private ContextElement!: HTMLElement;
@@ -227,6 +228,7 @@ export class CodexView extends ItemView
 		const Leave = (Action: () => void) => () => { ContextPanel.hide(true); Action(); };
 		this.button(ContextBar, "选择 PDF 页", Leave(() => this.Owner.open_pdf()));
 		this.PdfBoxButton = this.button(ContextBar, "框选到 Codex", Leave(() => this.Owner.open_pdf_box()));
+		this.BookButton = this.button(ContextBar, "教材索引", Leave(() => this.Owner.open_textbook()));
 		this.PdfBoxButton.hidden = !this.Owner.can_capture_pdf_box();
 		const Questions = ContextPanel.Body.createDiv({ cls: "codex-context-actions codex-context-questions" });
 		this.button(Questions, "解释选区", Leave(() => void this.Owner.ask_selection(ExplainPrompt)));
@@ -982,10 +984,11 @@ export class CodexView extends ItemView
 		const Snapshot = this.material_snapshot(), Material = this.current_material();
 		this.PdfBoxButton.hidden = !this.Owner.can_capture_pdf_box();
 		this.SelectionPreview.update(Snapshot, !!Material.Context);
+		this.BookButton.hidden = !this.Owner.Capture.reading_path?.()?.toLowerCase().endsWith(".pdf");
 		this.refresh_compose_summary();
 		const Reading = !Snapshot && !Material.Quote && this.Owner.State.Settings.AutoCapture ? this.Owner.Capture.reading_path() : null;
 		this.describe_context(Reading);
-		const PointPage = Reading && !this.Owner.Backend ? this.Owner.Capture.Spot?.selected : undefined;
+		const PointPage = Reading && (!this.Owner.Backend || this.Owner.api_reading?.()) ? this.Owner.Capture.Spot?.selected : undefined;
 		const ControlOwner = JSON.stringify([this.draft_scope(), Session.Id, Reading, PointPage]);
 		const ContextKey = this.ContextOwner === ControlOwner && this.ContextValue === Snapshot && this.ContextQuoteValue === Material.Quote ? this.ContextKey : JSON.stringify([ControlOwner, Snapshot, Material.Quote]);
 		this.ContextOwner=ControlOwner;
@@ -1022,7 +1025,7 @@ export class CodexView extends ItemView
 				this.ContextElement.createDiv({ text: Reading, cls: "codex-message-context" });
 				if(this.Owner.State.Settings.AttachContext)
 				{
-					if(!this.Owner.Backend && Reading.toLowerCase().endsWith(".pdf"))
+					if((!this.Owner.Backend || this.Owner.api_reading?.()) && Reading.toLowerCase().endsWith(".pdf"))
 					{
 						const Locator=this.ContextElement.createDiv({cls:"codex-spot-line"});
 						Locator.createDiv({cls:"codex-spot"});
@@ -1034,7 +1037,7 @@ export class CodexView extends ItemView
 						}
 						if(this.ContextPanel?.Trigger.getAttribute("aria-expanded")==="true") { display_spot(this.ContextElement,this.Owner.Capture); }
 					}
-					this.ContextElement.createDiv({cls:"codex-reading-hint",text:this.Owner.Backend ?
+					this.ContextElement.createDiv({cls:"codex-reading-hint",text:this.Owner.api_reading?.() ? "已允许当前 API 在本轮按需补读这份文件。" : this.Owner.Backend ?
 						"此连接不会自行读取正文。要问原文，请选段或附图。" : Reading.toLowerCase().endsWith(".pdf") ?
 						"轻点公式定位，滚动后跟随视野。" : "不预发正文。Codex 可从这里按需补读。"});
 				}
@@ -1098,7 +1101,7 @@ export class CodexView extends ItemView
 				Pages.some(P=>P.Kind==="region") ? "框选 "+Pages.length+" 图" :
 				Pages.length===1 ? "第"+Pages[0].Number+"页图" : "2 张页图" :
 			Snapshot?.PdfTarget?.Kind==="text" ? "PDF 选文" : Snapshot?.Kind;
-		const Point = !this.Owner.Backend && this.Owner.Capture.Spot?.selected;
+		const Point = (!this.Owner.Backend || this.Owner.api_reading?.()) && this.Owner.Capture.Spot?.selected;
 		this.ContextPanel?.describe([Material.Quote ? "引用" : "",Attachment].filter(Boolean).join(" + ") ||
 			(Reading && this.Owner.State.Settings.AttachContext ? (Point ? "已点选" : "仅位置") : "未附带"));
 	}

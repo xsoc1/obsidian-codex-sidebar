@@ -1,0 +1,70 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { page_layout, reading_object } from "../src/pdf/object-layout";
+import { focus_region } from "../src/pdf/reading-spot";
+import { PdfLookup } from "../src/pdf/lookup";
+import { entry_text } from "../src/reading-log";
+
+const Whole={Left:0,Top:0,Right:1,Bottom:1,Rotation:0};
+const tap=(X:number,Y=.5)=>({...Whole,Point:{X,Y}});
+function sample(){
+	const width=640,height=800,data=new Uint8ClampedArray(width*height*4).fill(255);
+	function line(X:number,Y:number,W:number,H=13){
+		for(let x=X;x<X+W;x++)for(let y=Y;y<Y+H;y++){
+			if(x%5 && (y%4 || x%3))data.fill(12,4*(x+width*y),4*(x+width*y)+3);
+		}
+	}
+	return {image:{width,height,data},line};
+}
+function spread(){
+	const s=sample();
+	s.line(75,40,518);
+	for(const y of [235,275,320,357,393,427,461,500]){
+		s.line(40,y,227);
+		s.line(355,y,245);
+	}
+	return page_layout(s.image,[{text:"定义 1.7",x:65,y:242},{text:"证明。",x:362,y:242},
+		{text:"x=3",x:150,y:398},{text:"y=5",x:390,y:398}]);
+}
+test("equal-height taps choose disjoint columns and object rows, while nearby includes preceding and following steps",()=>{
+	const L=spread(), left=reading_object(L,tap(.2))!,right=reading_object(L,tap(.8))!;
+	assert.equal(left.kind,"formula");assert.equal(right.kind,"formula");
+	assert.equal(left.column,"left");assert.equal(right.column,"right");
+	assert.ok(left.area.X+left.area.Width<=right.area.X);
+	assert.ok(left.area.Y*800>369 && (left.area.Y+left.area.Height)*800<427);
+	assert.ok(left.context.Y*800<=357 && (left.context.Y+left.context.Height)*800>440);
+	assert.equal(right.context.X,right.area.X);
+	assert.equal(reading_object(L,tap(.12,.30))?.label,"定义 1.7");
+	assert.equal(reading_object(L,tap(.78,.30))?.kind,"proof");
+	assert.equal(reading_object(L,{...Whole,Left:.6,Top:.45,Bottom:.55})?.column,"right");
+	const ambiguous={...Whole,Top:.36,Bottom:.65};
+	assert.deepEqual(reading_object(L,ambiguous)?.area,focus_region(ambiguous));
+});
+
+test("sparse scans and a single right-aligned equation number do not invent a second column",()=>{
+	const {image,line}=sample();
+	assert.equal(reading_object(page_layout(image),tap(.4))?.kind,"area");
+	for(const y of [200,300,400,500]){line(180,y,175);line(544,y,30);}
+	const L=page_layout(image);
+	assert.equal(L.gutter,undefined);
+	assert.equal(reading_object(L,tap(.4))?.area.Width,1);
+	assert.equal(reading_object(L,Whole),undefined);
+});
+
+test("focus and nearby use the frozen layout, not client rectangles; a changed version discards late detection",async()=>{
+	const Seen:any[]=[],Layout=spread();let stale=false;
+	const R=new PdfLookup({Path:"两栏.pdf",Page:8,View:tap(.8)},async()=>({
+		Version:"3".repeat(64),Pages:10,check(){if(stale)throw Error("原 PDF 已变化");},
+		async image(){return "full";},async text(){return "";},
+		async object(page,V){assert.equal(page,8);return reading_object(Layout,V);},
+		async focus(page,Rotation,Area){Seen.push(Area);return {Url:"synthetic",Region:{...Area,Rotation,PageWidth:640,PageHeight:800,Scale:1}};}
+	}));
+	const call=(Args:object)=>R.run(Args,true,()=>true);
+	await assert.rejects(call({action:"nearby",x:.1}),/参数/);
+	const A=await call({action:"focus"}),B=await call({action:"nearby"});
+	assert.match(entry_text(A.Entry,[]),/右栏 · 算式/);assert.match(entry_text(B.Entry,[]),/右栏 · 含上下文/);
+	assert.ok(Seen[1].Height>Seen[0].Height);
+	assert.deepEqual(B.Refs[0].Region?.Width,A.Refs[0].Region?.Width);
+	stale=true;await assert.rejects(call({action:"focus"}),/已变化/);
+	assert.equal(Seen.length,2);
+});

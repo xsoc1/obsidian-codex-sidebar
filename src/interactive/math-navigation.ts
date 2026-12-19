@@ -5,6 +5,8 @@ import { pdf_citations, type MathLink } from "./math-references";
 import { returned_pages } from "./pdf-reading";
 import { locate_symbol } from "./symbols";
 import { valid_log } from "../reading-log";
+import { dependencies, prose_paths, type Dependency } from "./dependencies";
+import { answer_network } from "./network-view";
 
 function markdown_links(User:ChatMessage, Refs:readonly SourceReference[], Wanted:Set<string>):MathLink[]
 {
@@ -23,6 +25,23 @@ function markdown_links(User:ChatMessage, Refs:readonly SourceReference[], Wante
 		}
 	}
 	if(!valid_log(User.Reading) || User.Reading.Mode!=="local") { return Links; }
+	if(User.Reading.Via==="api")
+	{
+		for(const Entry of User.Reading.Entries)
+		{
+			if(Entry.Kind!=="note" || Entry.Outcome!=="returned" || !Array.isArray(Entry.Marks)) { continue; }
+			const R=Refs.find(V=>V.Id===Entry.Ref && V.Kind==="markdown" && V.Purpose==="read" && V.Path===C?.Path &&
+				V.Host==="client-snapshot" && V.PathExact && V.VersionKind==="file-text" && V.Version);
+			if(!R || R.LineStart==null || R.LineEnd==null || !User.Sources?.some(S=>S.Id===R.Id && S.Version===R.Version && S.Path===R.Path)) { continue; }
+			for(const Mark of Entry.Marks.slice(0,32))
+			{
+				if(!Mark || !Wanted.has(Mark.Label) || !Number.isSafeInteger(Mark.Line) || Mark.Line<R.LineStart || Mark.Line>R.LineEnd) { continue; }
+				const Next=Entry.Marks.find(N=>N?.Line>Mark.Line && Number.isSafeInteger(N.Line));
+				Links.push({Label:Mark.Label,Ref:{...R,LineStart:Mark.Line,LineEnd:Math.min(R.LineEnd,(Next?.Line??Mark.Line+8)-1)}});
+			}
+		}
+		return Links;
+	}
 	const Read=new Set(User.Reading.Entries.filter(E=>E.Kind==="note" && E.Outcome==="returned").map(E=>E.Ref));
 	for(const Ref of Refs)
 	{
@@ -39,22 +58,24 @@ function markdown_links(User:ChatMessage, Refs:readonly SourceReference[], Wante
 	return Links;
 }
 
-// A solitary matching term is a lookup. Only an explicit basis line is a
-// directed chain. Do not stitch together partial chains or homonymous items.
+// Keep explicit chains intact. Prose may also supply independently grounded
+// branches, without requiring the model to write a special footer.
 export function math_navigation(Text:string, User:ChatMessage, Refs:readonly SourceReference[])
 {
 	const Links=new Map<string,MathLink>(), Ambiguous=new Set<string>();
 	const Chains:MathLink[][]=[];
-	if(!Refs.length || User.Task || Text.length>96000) { return {Links,Chains}; }
+	const Edges:Dependency[]=[];
+	if(!Refs.length || User.Task || Text.length>96000) { return {Links,Chains,Edges}; }
 	const Wanted=answer_labels(Text);
-	if(!Wanted.size) { return {Links,Chains}; }
+	if(!Wanted.size) { return {Links,Chains,Edges}; }
 	const Pages=returned_pages(User,Refs);
 	for(const Item of [...pdf_citations(Text,Pages),...markdown_links(User,Refs,Wanted)])
 	{
 		const {Label,Ref}=Item, Old=Links.get(Label)?.Ref;
 		if(Ambiguous.has(Label)) { continue; }
+		const SameLine=Old?.Kind==="markdown" && Ref.Kind==="markdown" && Old.LineStart!=null && Old.LineStart===Ref.LineStart;
 		if(Old && (Old.Path!==Ref.Path || Old.Version!==Ref.Version || Old.Page!==Ref.Page ||
-			Old.Range?.From!==Ref.Range?.From || Old.LineStart!==Ref.LineStart))
+			!SameLine && (Old.Range?.From!==Ref.Range?.From || Old.LineStart!==Ref.LineStart)))
 		{
 			Links.delete(Label); Ambiguous.add(Label); continue;
 		}
@@ -89,15 +110,24 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 			if(Chains.length===4) { break; }
 		}
 	}
-	return {Links,Chains};
+	Edges.push(...dependencies(Text,Links,Chains));
+	for(const Path of prose_paths(Links,Edges))
+	{
+		if(!Chains.some(C=>C.some(I=>Path.includes(I)))) { Chains.push(Path); }
+	}
+	return {Links,Chains,Edges};
 }
 
 type Open=(Route:readonly MathLink[], Index:number, Trigger:HTMLElement)=>void;
 export function bind_math_navigation(Root:HTMLElement, Answer:string, User:ChatMessage, Refs:readonly SourceReference[], Open:Open,
 	VerifiedLinks:Map<HTMLAnchorElement,()=>void>):void
 {
-	const {Links,Chains}=math_navigation(Answer,User,Refs);
+	const {Links,Chains,Edges}=math_navigation(Answer,User,Refs);
 	if(!Links.size) { return; }
+	if(Edges.length && Root.parentElement)
+	{
+		answer_network(Root.parentElement,{Links,Edges},(Link,Trigger)=>Open([Link],0,Trigger));
+	}
 	// Keep existing wiki markup and modified-click behavior. Only an exact
 	// path + matching page + label can opt into the versioned trail viewer.
 	if(Answer.includes("[["))

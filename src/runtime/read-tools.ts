@@ -47,8 +47,8 @@ export async function dispatch_read(
 	{
 		const Result={success:false,contentItems:[{type:"inputText",text:E instanceof Error?E.message:String(E)}]};
 		const Action=(Args as {action?:string})?.action;
-		const Kind=Action==="image" || Action==="focus"?"pdf-image":
-			Action==="search" || Action==="outline" || Action==="locate"?"pdf-search":"pdf-text";
+		const Kind=Action==="image" || Action==="focus" || Action==="nearby"?"pdf-image":
+			Action==="search" || Action==="outline" || Action==="locate" || Action==="index"?"pdf-search":"pdf-text";
 		let Page=(Args as {page?:number})?.page;
 		if(Request.tool===PdfReadTool.name && Page===undefined && Kind!=="pdf-search")
 		{
@@ -58,7 +58,7 @@ export async function dispatch_read(
 			Request.tool===HistoryReadTool.name ? read_failure("history",E) : note_receipt(Args,Result,null);
 		if(Request.tool===PdfReadTool.name && Action==="outline") { Entry.Outline=true; }
 		if(Request.tool===PdfReadTool.name && Action==="locate") { Entry.Locator=true; }
-		if(Request.tool===PdfReadTool.name && Action==="focus") { Entry.Partial=true; }
+		if(Request.tool===PdfReadTool.name && (Action==="focus" || Action==="nearby")) { Entry.Partial=true; }
 		return {Result,Entry,Refs:[]};
 	}
 }

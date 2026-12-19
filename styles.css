@@ -224,6 +224,51 @@
 .codex-context-popover-body > * { flex: 0 0 auto; }
 .codex-context-popover .codex-context-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
 .codex-context-popover .codex-context-actions > button { min-width: 0; overflow-wrap: anywhere; }
+.codex-context-popover .codex-context-actions > button[hidden] { display: none; }
+.modal.codex-textbook { width: min(610px, calc(100vw - 22px)); max-height: 88dvh; }
+.codex-textbook .modal-content { font-size: var(--font-ui-small, 13px); min-width: 0; overflow: auto; }
+.codex-book-path, .codex-book-empty, .codex-book-status { color: var(--text-muted); overflow-wrap: anywhere; }
+.codex-book-toolbar, .codex-book-tools, .codex-book-review {
+	display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+}
+.codex-book-toolbar { margin-block: 6px 10px; justify-content: space-between; }
+.codex-book-toolbar > span { color: var(--text-muted); }
+.codex-book-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 3px; background: var(--background-secondary); border-radius: 10px; gap: 3px; margin-bottom: 12px; }
+.codex-textbook .codex-book-tabs button { box-shadow: none; background: transparent; color: var(--text-muted); border-radius: 7px; min-height: 30px; padding: 2px; }
+.codex-textbook .codex-book-tabs button[aria-pressed=true] { background: var(--background-primary); color: var(--text-normal); font-weight: 600; box-shadow: 0 1px 3px #0001; }
+.codex-book-management { margin-top: 12px; color: var(--text-muted); }
+.codex-book-status:not(:empty) { margin-top: 6px; }
+.codex-book-row > button:first-child { min-width: 0; }
+.codex-textbook .codex-book-row > button:only-child { flex: 1 1 auto; }
+.codex-book-review { justify-content: center; }
+.codex-book-tools { margin-block: 12px 5px; border-top: 1px solid var(--background-modifier-border); padding-top: 10px; }
+.codex-textbook button[hidden] { display: none; }
+.codex-textbook button { font-size: inherit; white-space: normal; height: auto; min-height: 30px; padding: 5px 9px; }
+.codex-textbook summary { line-height: 1.75; font-weight: 550; }
+.codex-book-list { display: grid; gap: 4px; margin-block: 10px; }
+.codex-book-list > input { width: 100%; min-width: 0; }
+.codex-book-list > div { overflow-y: auto; max-height: min(34dvh, 340px); }
+.codex-book-empty { padding: 8px 0; }
+.codex-book-row { display: flex; gap: 6px; align-items: center; padding-block: 4px; border-bottom: 1px solid var(--background-modifier-border); }
+.codex-book-row > button:first-child {
+	flex: 1; display: grid; gap: 1px; justify-content: start; text-align: start;
+	color: var(--text-accent); overflow-wrap: anywhere; box-shadow: none; background: transparent;
+}
+.codex-book-row > button:first-child:hover { background: var(--background-modifier-hover); }
+.codex-book-row > button:first-child span { color: var(--text-muted); }
+.codex-book-edit { display: flex; flex-wrap: wrap; gap: 7px; margin-block-start: 8px; }
+.codex-book-edit > label { display: grid; gap: 4px; flex: 1 1 116px; }
+.codex-book-edit input { min-width: 0; width: 100%; }
+.codex-book-edit > div { flex-basis: 100%; }
+.is-mobile .codex-textbook button { min-height: 40px; }
+.is-mobile .modal.codex-textbook { width: min(610px,calc(100vw - 22px)); max-width: calc(100vw - 22px); max-height: 94dvh; border-radius: 16px; }
+.is-mobile .codex-textbook .modal-content { font-size: max(13px,var(--font-ui-small,13px)); padding-inline: 4px; }
+.is-mobile .codex-textbook .codex-network-bar select { padding-inline: 9px 20px; }
+.is-mobile .codex-textbook .codex-network-bar button { padding-inline: 7px; }
+.codex-textbook .codex-book-row > button:last-child:not(:only-child), .codex-textbook .codex-book-review button {
+	padding-inline: 6px; background: transparent; color: var(--text-muted); box-shadow: none; min-height: 30px; border-radius: 5px;
+}
+.codex-textbook .codex-book-review button:first-child { color: var(--text-accent); }
 .codex-context-questions { border-top: 1px solid var(--background-modifier-border); padding-top: 8px; }
 .codex-welcome { color: var(--text-muted); padding: 16px 4px; font-size: var(--codex-reading-size); line-height: 1.7; }
 .codex-message { padding: 10px 8px; margin-bottom: 12px; border-radius: 8px; border: 1px solid var(--background-modifier-border); }
@@ -329,6 +374,24 @@
 .codex-math-path .codex-math-page { display: block; color: var(--text-muted); font-weight: 400; text-wrap: balance; }
 .codex-math-path .has-proof > span:first-of-type { display: inline-block; }
 .codex-math-direction { color: var(--text-muted); }
+.codex-answer-network { margin-block-start: 8px; font-size: var(--font-ui-small, 13px); }
+.codex-network { padding-block: 9px 4px; font-size: var(--font-ui-small, 13px); }
+.codex-network-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 6px; }
+.codex-network-bar select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.codex-network-flow { margin-block: 10px; }
+.codex-network-label, .codex-network-place { color: var(--text-muted); }
+.codex-network-label { margin-block: 4px; }
+.codex-network-items { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(104px,100%),1fr)); gap: 6px; }
+.codex-network-item { display: grid; gap: 4px; min-width: 0; }
+.codex-network .codex-network-item > button {
+	display: flex; flex-direction: column; align-items: center; justify-content: center;
+	font-size: inherit; white-space: normal; line-height: 1.45; gap: 2px;
+	padding: 6px; height: auto; min-height: 34px; overflow-wrap: anywhere;
+}
+.codex-network-node { display: grid; justify-items: center; color: var(--text-muted); line-height: 1.55; }
+.codex-network-node strong { color: var(--text-accent); font-size: 1.08em; padding-block: 2px; }
+.codex-network-basis { margin-block: 10px 0; color: var(--text-muted); }
+.codex-network-basis div { padding-top: 5px; color: var(--text-normal); overflow-wrap: anywhere; }
 .codex-math-path.is-long { flex-wrap: wrap; justify-content: start; }
 .codex-math-path.is-long .codex-math-anchor { flex: 0 1 auto; }
 .codex-math-trail {

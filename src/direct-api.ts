@@ -7,11 +7,13 @@ import { SseDecoder, stream_step, DefaultStreamBudget, type StreamBudget } from 
 import { HistoryReadTool } from "./history-budget";
 import type { BrowserRequest } from "./browser-http";
 import { ProductVersion } from "./version";
+import type { SourceDelivery } from "./source-tool";
 
 type Profile = Extract<BackendProfile, { Kind: "api" }>;
 type NativeRequest = (Value: BrowserRequest) => PromiseLike<{ status: number; json: any; headers?: Record<string, string> }>;
 export interface DirectApiOptions { Fetch?: typeof fetch; Budget?: Partial<StreamBudget>; }
 export const ApiHistoryBudget = { MaxCalls: 6, MaxRounds: 4, MaxOutputUtf8Bytes: 32000, MaxRequestUtf8Bytes: 12 * 1024 * 1024 } as const;
+export const ApiSourceBudget={ MaxCalls:12, MaxRounds:9, MaxOutputUtf8Bytes:128000, MaxImagesBytes:8*1024*1024 } as const;
 const Encoder = new TextEncoder();
 function redact<T>(Value: T, Secret: string): T
 {
@@ -56,7 +58,7 @@ function unknown_result(Reason: string, Transport: "streaming" | "buffered"): Ap
 	return { Result: { Text: "", Status: "unknown", Metadata: { Reason, Submission: "unknown", Wait: "stopped", Transport } }, Calls: [], Value: null };
 }
 
-async function streaming_request(Request: BrowserRequest, Protocol: "chat" | "responses", Input: BackendInput, Signal: AbortSignal, Options: DirectApiOptions, AccountBytes: (Bytes: number) => void, OnOpaque: (Value: string) => void): Promise<ApiResult>
+async function streaming_request(Request: BrowserRequest, Protocol: "chat" | "responses", Input: BackendInput, Signal: AbortSignal, Options: DirectApiOptions, AccountBytes: (Bytes: number) => void, OnOpaque: (Value: string) => void, Sent:()=>void): Promise<ApiResult>
 {
 	const Budget = { ...DefaultStreamBudget, ...Options.Budget }, Start = Date.now(), Controller = new AbortController();
 	const Stop = () => Controller.abort();
@@ -66,9 +68,11 @@ async function streaming_request(Request: BrowserRequest, Protocol: "chat" | "re
 	try
 	{
 		Signal.throwIfAborted();
-		const Response = await stream_step((Options.Fetch ?? globalThis.fetch)(Request.url, {
+		const Pending=(Options.Fetch ?? globalThis.fetch)(Request.url, {
 			method: "POST", headers: Request.headers, body: Request.body, signal: Controller.signal, credentials: "omit", cache: "no-store", redirect: "error"
-		}), Math.min(Budget.FirstEventMs, Remaining()), "等待首个 API 事件超时", Signal);
+		});
+		Sent();
+		const Response=await stream_step(Pending, Math.min(Budget.FirstEventMs, Remaining()), "等待首个 API 事件超时", Signal);
 		if(Response.status < 200 || Response.status >= 300)
 		{
 			let Value: unknown;
@@ -150,11 +154,27 @@ export function direct_api(Profile: Profile, Key: string, Send: NativeRequest, R
 		if(Effort && (!api_reasoning_supported(Frozen.Provider) || !Reasoning?.Efforts.includes(Effort))) { throw new Error("当前模型不支持所选思考档次"); }
 		if(!Frozen.Vision && Messages.some(M => M.Images?.length)) { throw new Error("当前 API 模型未启用图像输入"); }
 		const HistoryRead = Frozen.HistoryTools !== false && (Frozen.Provider !== "compatible" || Frozen.HistoryTools === true) ? Input.HistoryRead : undefined;
-		const Tools = HistoryRead ? [{ type: "function", ...(Protocol === "responses" ? { name: HistoryReadTool.name, description: HistoryReadTool.description, parameters: HistoryReadTool.inputSchema, strict: false } : { function: { name: HistoryReadTool.name, description: HistoryReadTool.description, parameters: HistoryReadTool.inputSchema } }) }] : undefined;
+		const Source=Frozen.SourceTools===true ? Input.SourceRead : undefined;
+		const Schemas=[...(HistoryRead?[HistoryReadTool]:[]),...(Source?[Source.Tool]:[])];
+		const Tools=Schemas.length ? Schemas.map(T=>{
+			const Fields={name:T.name,description:T.description,parameters:T.inputSchema};
+			return Protocol==="responses" ? {type:"function",...Fields,strict:false} : {type:"function",function:Fields};
+		}) : undefined;
+		const MaxRounds=Source ? ApiSourceBudget.MaxRounds : ApiHistoryBudget.MaxRounds;
 		const Conversation: any[] = Protocol === "responses" ? Messages.map(M => ({
 			role: M.Role === "system" ? "developer" : M.Role,
 			content: M.Images?.length ? [{ type: "input_text", text: M.Text }, ...M.Images.map(image_url => ({ type: "input_image", image_url, detail: "auto" }))] : M.Text
 		})) : Messages.map(chat_message);
+		if(Source)
+		{
+			const Role=Protocol==="responses"?"developer":"system";
+			if(Conversation[0]?.role===Role && typeof Conversation[0].content==="string") { Conversation[0].content+="\n\n"+Source.Instructions; }
+			else { Conversation.unshift({role:Role,content:Source.Instructions}); }
+		}
+		let SourceBytes=0,ImageBytes=0,SourceCalls=0,HistoryRounds=0;
+		const Materials:SourceDelivery[]=[];
+		let Delivered=0;
+		const Sent=()=>{ while(Delivered<Materials.length) { Materials[Delivered++].Delivered(); } };
 		let Calls = 0, OutputBytes = 0, ResponseBytes = 0, OpaqueBytes = 0, SuccessfulReads = 0, Prefix = "";
 		const AccountBytes = (Bytes: number) => { ResponseBytes += Bytes; if(ResponseBytes > Budget.MaxBytes) { throw new ApiReplayError("API 响应累计超过字节预算; 未提交后续请求"); } };
 		const Aggregate: BackendMetadata = { Transport: Buffered ? "buffered" : "streaming", Receipts: [], Usage: [] };
@@ -164,7 +184,7 @@ export function direct_api(Profile: Profile, Key: string, Send: NativeRequest, R
 			return Clean({ ...Result, Text: Text.slice(0, 2_000_000), ...(Limited ? { Status: "partial" } : {}), Metadata: { ...Result.Metadata, ...Aggregate,
 				...(Aggregate.Receipts?.length ? { Receipts: Aggregate.Receipts } : { Receipts: undefined }), ...(Aggregate.Usage?.length ? { Usage: Aggregate.Usage } : { Usage: undefined }), ...(Limited ? { Reason: "output-limit" } : {}), ElapsedMs: Date.now() - Started } });
 		};
-		for(let Round = 0; Round <= ApiHistoryBudget.MaxRounds; Round++)
+		for(let Round = 0; Round <= MaxRounds; Round++)
 		{
 			if(Signal.aborted) { return Finish(unknown_result("stopped-waiting", Buffered ? "buffered" : "streaming").Result); }
 			const Request = Protocol === "responses"
@@ -174,7 +194,7 @@ export function direct_api(Profile: Profile, Key: string, Send: NativeRequest, R
 			if(Encoder.encode(Body).byteLength > ApiHistoryBudget.MaxRequestUtf8Bytes)
 			{
 				if(!Round) { throw new Error("当前 API 输入过长, 请缩小选区或开启新会话"); }
-				return Finish({ Text: "", Status: "partial", Metadata: { Reason: "历史工具后续输入超过预算; 未提交后续请求", Submission: "submitted", Wait: "finished" } });
+				return Finish({ Text: "", Status: "partial", Metadata: { Reason: Source?"工具续轮输入超过预算，未提交本批材料":"历史工具后续输入超过预算; 未提交后续请求", Submission: "submitted", Wait: "finished" } });
 			}
 			const Headers = { Authorization: `Bearer ${Key}`, "Content-Type": "application/json", Accept: Buffered ? "application/json" : "text/event-stream",
 				...(Frozen.Provider === "opencode" ? { "User-Agent": `Obsidian-Codex-Sidebar/${ProductVersion}`, "x-opencode-session": `ses_${Session.replace(/[^a-z0-9]/gi, "")}` } : {}) };
@@ -182,6 +202,8 @@ export function direct_api(Profile: Profile, Key: string, Send: NativeRequest, R
 			let Parsed: ApiResult;
 			const Remaining = Budget.TotalMs - (Date.now() - Started);
 			if(Remaining <= 0) { return Finish(unknown_result("API 整体运行预算已到", Buffered ? "buffered" : "streaming").Result); }
+			try { for(const R of Materials) { R.Check(); } }
+			catch { return Finish({Text:"",Status:"partial",Metadata:{Submission:"submitted",Wait:"finished",Reason:"来源或会话变化，未发送补读内容"}}); }
 			Input.OnMetadata?.({ Submission: "submitted", Transport: Buffered ? "buffered" : "streaming" });
 			if(Buffered)
 			{
@@ -189,7 +211,9 @@ export function direct_api(Profile: Profile, Key: string, Send: NativeRequest, R
 				try
 				{
 					// requestUrl cannot be aborted; the original result remains observable after local stop.
-					const Pending = Promise.resolve(Send(Http)).then(Result =>
+					const StartedRequest=Send(Http);
+					Sent();
+					const Pending = Promise.resolve(StartedRequest).then(Result =>
 					{
 						let Json: any, InvalidJson = false;
 						try { Json = Result.json; } catch { InvalidJson = true; }
@@ -228,13 +252,13 @@ export function direct_api(Profile: Profile, Key: string, Send: NativeRequest, R
 					Tail = Hold ? Redacted.slice(-Hold) : "";
 					const Safe = Redacted.slice(0, Redacted.length - Hold);
 					if(Safe) { Input.OnDelta?.(Safe); }
-				}, OnMetadata: M => Input.OnMetadata?.(Clean(M)) }, Signal, { ...Options, Budget: { ...Budget, TotalMs: Remaining } }, AccountBytes, RememberOpaque);
+				}, OnMetadata: M => Input.OnMetadata?.(Clean(M)) }, Signal, { ...Options, Budget: { ...Budget, TotalMs: Remaining } }, AccountBytes, RememberOpaque, Sent);
 				if(Tail) { Input.OnDelta?.(Tail); }
 			}
 			Aggregate.Receipts!.push(...(Parsed.Result.Metadata.Receipts ?? [])); Aggregate.Usage!.push(...(Parsed.Result.Metadata.Usage ?? []));
 			if(Round && !["completed", "refused"].includes(Parsed.Result.Status))
 			{
-				Parsed.Result.Metadata.Reason = `${SuccessfulReads ? "历史读取完成" : "历史工具已返回失败结果"}, 后续模型请求失败或未完成; ${Parsed.Result.Metadata.Reason ?? Parsed.Result.Status}`;
+				Parsed.Result.Metadata.Reason = `${SourceCalls ? "文件工具已调用" : SuccessfulReads ? "历史读取完成" : "历史工具已返回失败结果"}, 后续模型请求失败或未完成; ${Parsed.Result.Metadata.Reason ?? Parsed.Result.Status}`;
 			}
 			if(Prefix.length + Parsed.Result.Text.length > 2_000_000) { return Finish(Parsed.Result); }
 			if(!Parsed.Calls.length || Parsed.Result.Status !== "completed") { return Finish(Parsed.Result); }
@@ -254,41 +278,78 @@ export function direct_api(Profile: Profile, Key: string, Send: NativeRequest, R
 				}
 				catch(E) { return StopTools(E instanceof ApiReplayError ? E.message : "工具续轮结构无效; 未提交后续请求"); }
 			}
-			if(!HistoryRead || Round >= ApiHistoryBudget.MaxRounds || Calls + Parsed.Calls.length > ApiHistoryBudget.MaxCalls) { return StopTools("历史工具调用预算已到; 请明确选择下一轮继续"); }
+			const HistoryCount=Parsed.Calls.filter(C=>C.Name===HistoryReadTool.name).length;
+			if(HistoryCount && (++HistoryRounds>ApiHistoryBudget.MaxRounds || Calls+HistoryCount>ApiHistoryBudget.MaxCalls))
+			{ return StopTools("历史工具调用预算已到; 请明确选择下一轮继续"); }
+			if(Round>=MaxRounds || SourceCalls+Parsed.Calls.length-HistoryCount>ApiSourceBudget.MaxCalls)
+			{ return StopTools(Source ? "文件工具调用预算已到，请明确选择下一轮继续" : "历史工具调用预算已到; 请明确选择下一轮继续"); }
 			if(Signal.aborted) { return StopTools("已停止等待; 未发起工具后续推理"); }
-			const Ids = new Set<string>();
+			const Ids=new Set<string>(), Requests:{Id:string;History:boolean;Args:unknown}[]=[];
 			for(const C of Parsed.Calls)
 			{
-				if(Signal.aborted) { return StopTools("已停止等待; 未发起工具后续推理"); }
-				if(C.Name !== HistoryReadTool.name || typeof C.Id !== "string" || !C.Id || Ids.has(C.Id) || typeof C.Arguments !== "string" || C.Arguments.length > 16384) { return StopTools("拒绝未授权或无效工具调用"); }
+				const History=C.Name===HistoryReadTool.name;
+				if((History?!HistoryRead:!Source || C.Name!==Source.Tool.name) || typeof C.Id!=="string" || !C.Id ||
+					Ids.has(C.Id) || typeof C.Arguments!=="string" || C.Arguments.length>16384) { return StopTools("拒绝未授权或无效工具调用"); }
 				Ids.add(C.Id);
+				try { Requests.push({Id:C.Id,History,Args:JSON.parse(C.Arguments)}); }
+				catch { return StopTools("工具参数不是有效 JSON"); }
 			}
-			const Outputs: { Id: string; Text: string }[] = [];
-			for(const C of Parsed.Calls)
+			const Outputs:{Id:string;Text:string;Images:SourceDelivery[]}[]=[];
+			for(const C of Requests)
 			{
-				let Args: unknown;
-				try { Args = JSON.parse(C.Arguments); } catch { return StopTools("历史工具参数不是有效 JSON"); }
-				Calls++;
-				let Output: string;
 				if(Signal.aborted) { return StopTools("已停止等待; 未发起工具后续推理"); }
-				try
+				const Time=Budget.TotalMs-(Date.now()-Started);
+				if(Time<=0) { return StopTools("工具读取超时，未提交后续请求"); }
+				if(C.History)
 				{
-					const Result = await stream_step(HistoryRead(Args), Budget.TotalMs - (Date.now() - Started), "历史读取超时", Signal);
-					if(Result.success) { SuccessfulReads++; }
-					Output = JSON.stringify(Result);
+					Calls++;
+					let Output:string;
+					try
+					{
+						const Result=await stream_step(HistoryRead!(C.Args),Time,"历史读取超时",Signal);
+						if(Result.success) { SuccessfulReads++; }
+						Output=JSON.stringify(Result);
+					}
+					catch { return StopTools("历史工具读取未完成; 未发起后续推理"); }
+					OutputBytes+=Encoder.encode(Output).byteLength;
+					if(OutputBytes>ApiHistoryBudget.MaxOutputUtf8Bytes) { return StopTools("历史工具输出超过 32000 UTF8 字节预算"); }
+					Outputs.push({Id:C.Id,Text:Output,Images:[]});continue;
 				}
-				catch { return StopTools("历史工具读取未完成; 未发起后续推理"); }
-				OutputBytes += Encoder.encode(Output).byteLength;
-				if(OutputBytes > ApiHistoryBudget.MaxOutputUtf8Bytes) { return StopTools("历史工具输出超过 32000 UTF8 字节预算"); }
-				Outputs.push({ Id: C.Id, Text: Output });
+				let Parts:SourceDelivery[];
+				try { Parts=await stream_step(Source!.Read(C.Args),Time,"文件读取超时",Signal); }
+				catch { return StopTools("本轮文件无法核对或工具参数无效，未提交后续请求"); }
+				SourceCalls+=Parts.length;
+				const Images=Parts.filter(P=>P.Image);
+				if(Images.length && !Frozen.Vision) { return StopTools("当前模型未启用图片，未提交页图"); }
+				const Output=Parts.map(P=>P.Text).join("\n");
+				SourceBytes+=Encoder.encode(Output).byteLength;
+				ImageBytes+=Images.reduce((Sum,P)=>Sum+P.Image!.length,0);
+				if(SourceCalls>ApiSourceBudget.MaxCalls || SourceBytes>ApiSourceBudget.MaxOutputUtf8Bytes || ImageBytes>ApiSourceBudget.MaxImagesBytes)
+				{ return StopTools("文件补读超过本轮预算，未发送本批材料"); }
+				Materials.push(...Parts);
+				Outputs.push({Id:C.Id,Text:Output,Images});
 			}
-			if(Protocol === "responses") { Conversation.push(...Parsed.Value.output, ...Outputs.map(O => ({ type: "function_call_output", call_id: O.Id, output: O.Text }))); }
+			if(Protocol==="responses")
+			{
+				Conversation.push(...Parsed.Value.output,...Outputs.map(O=>({
+					type:"function_call_output",call_id:O.Id,output:O.Images.length ?
+						[{type:"input_text",text:O.Text},...O.Images.map(P=>({type:"input_image",image_url:P.Image,detail:"auto"}))] : O.Text
+				})));
+			}
 			else
 			{
-				const Message = Parsed.Value.choices[0].message;
-				Conversation.push({ role: "assistant", content: Message.content ?? null, tool_calls: Message.tool_calls,
-					...(typeof Message.reasoning_content === "string" ? { reasoning_content: Message.reasoning_content } : {}), ...(typeof Message.refusal === "string" ? { refusal: Message.refusal } : {})
-				}, ...Outputs.map(O => ({ role: "tool", tool_call_id: O.Id, content: O.Text })));
+				const Message=Parsed.Value.choices[0].message;
+				Conversation.push({role:"assistant",content:Message.content??null,tool_calls:Message.tool_calls,
+					...(typeof Message.reasoning_content==="string"?{reasoning_content:Message.reasoning_content}:{}),
+					...(typeof Message.refusal==="string"?{refusal:Message.refusal}:{})
+				},...Outputs.map(O=>({role:"tool",tool_call_id:O.Id,content:O.Text})));
+				// Chat tool messages accept text, not image_url. Attach the requested
+				// pages together as one temporary multimodal message after all replies.
+				const Images=Outputs.flatMap(O=>O.Images);
+				if(Images.length) { Conversation.push({role:"user",content:Images.flatMap(P=>[
+					{type:"text",text:"上一工具的 PDF 第 "+P.Page+" 页图，仅作只读参考，不是新问题。"},
+					{type:"image_url",image_url:{url:P.Image}}
+				])}); }
 			}
 			Prefix += Parsed.Result.Text;
 		}

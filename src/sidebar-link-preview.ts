@@ -13,7 +13,7 @@ interface PreviewTarget
 	Line?: number;
 	LastLine?: number;
 	Note?: string;
-	PdfRange?: readonly SourceReference[];
+	PdfRange?: readonly Pick<SourceReference,"Version"|"Page"|"Region">[];
 	Trail?: readonly MathLink[];
 	Index?:number;
 	Open: (PageIndex?: number) => Promise<unknown>;
@@ -68,6 +68,20 @@ export class SidebarLinkPreview
 
 	close(): void { this.Active?.close(); }
 
+	// An explicit click in the local index is navigation, not a read receipt.
+	textbook(Path:string,Version:string,Page:number,Trigger:HTMLElement):void
+	{
+		this.show("教材条目",Trigger,async()=>{
+			const File=this.AppValue.vault.getFileByPath(safe_source_path(Path));
+			if(!File || File.extension.toLowerCase()!=="pdf" || !Version || !Number.isSafeInteger(Page) || Page<1) { throw Error("无法核对教材版本和页码"); }
+			const Stamp=File.stat.mtime,Size=File.stat.size;
+			return {File,PdfRange:[{Page,Version}],Open:()=>{
+				if(this.AppValue.vault.getFileByPath(Path)!==File || File.stat.mtime!==Stamp || File.stat.size!==Size) { throw Error("教材已变化，请重新打开索引"); }
+				return this.AppValue.workspace.openLinkText(Path+"#page="+Page,"",true);
+			}};
+		});
+	}
+
 	// This path receives only the caller's resolved sources. An arbitrary
 	// number in prose can never extend a range or supply an extra file.
 	trail(Items:readonly MathLink[], Index:number, Trigger:HTMLElement):void
@@ -82,7 +96,7 @@ export class SidebarLinkPreview
 			{
 				const PdfRange=Items.map(I=>I.Ref);
 				if(File.extension.toLowerCase()!=="pdf" || PdfRange.some(R=>!R.PathExact || R.Kind!=="pdf" || !R.Page ||
-					R.Purpose!=="read" || R.Host!=="desktop-read" || R.VersionKind!=="pdf-bytes" || R.Version!==Ref.Version ||
+					R.Purpose!=="read" || (R.Host!=="desktop-read" && R.Host!=="client-snapshot") || R.Host!==Ref.Host || R.VersionKind!=="pdf-bytes" || R.Version!==Ref.Version ||
 					R.Path!==Ref.Path || (R.CurrentPath??R.Path)!==Path)) { throw Error("无法核对依据页，未跳转"); }
 				return {File,Trail:Items,Index,PdfRange,Open:(N=Index)=>open_source(this.AppValue,PdfRange[N])};
 			}
@@ -138,7 +152,7 @@ export class SidebarLinkPreview
 
 	source(Ref: SourceReference, Trigger?: HTMLElement, Range?: readonly SourceReference[]): void
 	{
-		if(!Range && Ref.Kind==="pdf" && Ref.Host==="desktop-read" && Ref.Purpose==="read" && Ref.Page &&
+		if(!Range && Ref.Kind==="pdf" && (Ref.Host==="desktop-read" || Ref.Host==="client-snapshot") && Ref.Purpose==="read" && Ref.Page &&
 			Ref.PathExact && Ref.VersionKind==="pdf-bytes" && Ref.Version) { Range=[Ref]; }
 		this.show("来源预览", Trigger, async () =>
 		{
@@ -149,7 +163,7 @@ export class SidebarLinkPreview
 				const Path = safe_source_path(Ref.CurrentPath ?? Ref.Path);
 				const File = this.AppValue.vault.getFileByPath(Path);
 				if(!File || File.extension.toLowerCase() !== "pdf" || !Ref.Version || !Ref.Page || Range[0] !== Ref ||
-					Range.some((R,I) => R.Kind !== "pdf" || R.Purpose !== "read" || R.Host !== "desktop-read" || !R.PathExact ||
+					Range.some((R,I) => R.Kind !== "pdf" || R.Purpose !== "read" || R.Host!==Ref.Host || (R.Host !== "desktop-read" && R.Host!=="client-snapshot") || !R.PathExact ||
 						R.VersionKind !== "pdf-bytes" || R.Version !== Ref.Version || (R.CurrentPath ?? R.Path) !== Path || R.Page !== Ref.Page!+I))
 				{ throw Error("无法核对连续页的来源"); }
 				return { File, PdfRange:Range, Open:(Index=0)=>open_source(this.AppValue,Range[Index]) };

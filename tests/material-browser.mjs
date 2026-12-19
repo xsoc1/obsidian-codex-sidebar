@@ -10,8 +10,8 @@ import assert from "node:assert/strict";
 const Browser = process.env.CODEX_LAYOUT_BROWSER, Css = process.env.CODEX_LAYOUT_APP_CSS;
 if(!Browser || !Css) { throw Error("Set CODEX_LAYOUT_BROWSER and CODEX_LAYOUT_APP_CSS"); }
 const Directory = mkdtempSync(join(tmpdir(), "codex-material-browser-"));
-await build({ stdin: { contents: 'export { SessionShelf } from "./src/session-shelf"; export { ComposerDraftStore } from "./src/composer-draft"; export { position_snapshot } from "./src/reading-position"; export { CodexView } from "./src/view"; export { context_window } from "./src/markdown-blocks"; export { answer_quote } from "./src/quote";', resolveDir: process.cwd(), loader: "ts" }, bundle: true, external: ["obsidian"], platform: "browser", format: "iife", globalName: "Sidebar", outfile: join(Directory, "view.js") });
-const Fixture = readFileSync("scripts/fixtures/stream-render.js", "utf8") + "\n" + readFileSync("scripts/fixtures/reading-receipt.js","utf8");
+await build({ stdin: { contents: 'export { BookStore } from "./src/pdf/book-store"; export { TextbookDialog } from "./src/pdf/book-panel"; export { SessionShelf } from "./src/session-shelf"; export { ComposerDraftStore } from "./src/composer-draft"; export { position_snapshot } from "./src/reading-position"; export { CodexView } from "./src/view"; export { context_window } from "./src/markdown-blocks"; export { answer_quote } from "./src/quote";', resolveDir: process.cwd(), loader: "ts" }, bundle: true, external: ["obsidian"], platform: "browser", format: "iife", globalName: "Sidebar", outfile: join(Directory, "view.js") });
+const Fixture = readFileSync("scripts/fixtures/stream-render.js", "utf8") + "\n" + readFileSync("scripts/fixtures/reading-receipt.js","utf8")+"\n"+readFileSync("scripts/fixtures/textbook.js","utf8");
 const Image = "data:image/jpeg;base64," + readFileSync("examples/pdf/scanned-page.jpg").toString("base64");
 const Case = `
 window.material_case = async Width => {
@@ -92,6 +92,13 @@ try
 		Report.push({Width,...await run("reading_test.joint()")});
 		const Joint=await call("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:Width,height:720,scale:1}});
 		writeFileSync(join(Directory,"joint-"+Width+".png"),Buffer.from(Joint.data,"base64"));
+		for(const [Name,Expression] of [["network","reading_test.network()"],["index","openBook()"],["verify","verifyBook()"]])
+		{
+			Report.push({Width,...await run(Expression)});
+			const Shot=await call("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:Width,height:720,scale:1}});
+			writeFileSync(join(Directory,Name+"-"+Width+".png"),Buffer.from(Shot.data,"base64"));
+		}
+		Report.push({Width,...await run("finishBook()")});
 		Report.push({Width,...await run("reading_test.interrupt()")});
 		await run("reading_test.View.onClose().then(()=>reading_test.Root.remove())");
 	}

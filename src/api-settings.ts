@@ -16,6 +16,9 @@ export function api_settings(Root: HTMLElement, Current: BackendProfile | null, 
 	let Selected: ApiProfile | undefined = Active ?? undefined, CatalogKnown = false;
 	let VisionToggle: ToggleComponent | undefined, ProtocolPicker: DropdownComponent | undefined, VisionSetting: Setting | undefined;
 	let ToolsToggle: ToggleComponent | undefined;
+	let SourceToggle: ToggleComponent | undefined;
+	const ToolScope=()=>JSON.stringify([Provider,Base.trim(),Model.trim(),Identity.trim()]);
+	let ApprovedSource=Active?.SourceTools ? ToolScope() : "";
 	let HistoryTools = Active?.HistoryTools ?? (Provider !== "compatible");
 	let ApiInput: HTMLInputElement, Picker: DropdownComponent, Manual: TextComponent, Load: ButtonComponent;
 	let Models: ApiCatalogModel[] = [], ReasoningCatalog: ApiCatalogModel[] | undefined, Revision = 0, Closed = false;
@@ -38,9 +41,10 @@ export function api_settings(Root: HTMLElement, Current: BackendProfile | null, 
 	};
 	const UpdateSelection = (Overrides: ApiSelectionOverrides = {}): ApiProfile =>
 	{
+		if(ApprovedSource && ToolScope()!==ApprovedSource) { ApprovedSource=""; SourceToggle?.setValue(false); }
 		const Previous = Selected;
 		const Draft = backend_profile({ Kind: "api", Provider, Model, Base, Vision: false, ...(Selected?.Selection ? { Selection: Selected.Selection } : {}),
-			...(Identity.trim() ? { Identity: Identity.trim() } : {}), Stream, HistoryTools }) as ApiProfile;
+			...(Identity.trim() ? { Identity: Identity.trim() } : {}), Stream, HistoryTools,SourceTools:!!ApprovedSource }) as ApiProfile;
 		const SameModel = Previous?.Provider === Draft.Provider && Previous.Base === Draft.Base && Previous.Model === Draft.Model;
 		if(SameModel && !Previous.Selection && Previous.Protocol) { Draft.Protocol = Previous.Protocol; }
 		const Catalog = CatalogKnown ? Models : undefined;
@@ -190,6 +194,9 @@ export function api_settings(Root: HTMLElement, Current: BackendProfile | null, 
 	new Setting(Root).setName("身份标签").setDesc("同一端点使用不同账号时填写不同标签。")
 		.addText(T=>T.setValue(Identity).onChange(V=>{Identity=V;ResetCredential();Invalidate();}));
 	new Setting(Root).setName("允许受限历史读取工具").setDesc("只允许读取当前会话的版本化原文。不支持工具的模型请关闭，改用宿主预算预取。").addToggle(T=>{ToolsToggle=T;T.setValue(HistoryTools).onChange(V=>{HistoryTools=V;});});
+	new Setting(Root).setName("允许按需补读当前文件")
+		.setDesc("仅在模型支持函数工具时开启。提问后，服务商可按需收到本轮 PDF 的页图、文字和索引线索，或这篇笔记的片段。续轮可能计费。更换模型需重新确认。")
+		.addToggle(T=>{SourceToggle=T;T.setValue(!!ApprovedSource).onChange(V=>{ApprovedSource=V?ToolScope():"";});});
 	const Profile = () => UpdateSelection();
 	const SelectedCatalog = () => CatalogKnown ? ReasoningCatalog ?? Models : undefined;
 	PreviewSelection();

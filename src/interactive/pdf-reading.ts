@@ -20,9 +20,9 @@ export function returned_pages(User:ChatMessage, Refs:readonly SourceReference[]
 	}
 	for(const R of Pdf)
 	{
-		if(R.Purpose!=="read" || R.Host!=="desktop-read" || !R.PathExact || R.VersionKind!=="pdf-bytes" ||
+		if(R.Purpose!=="read" || R.Host!==(Log.Via==="api"?"client-snapshot":"desktop-read") || !R.PathExact || R.VersionKind!=="pdf-bytes" ||
 			!R.Page || !Number.isSafeInteger(R.Page) || !(R.ImageKind==="page" ? Images : R.ImageKind==="region" ? Crops : Texts).has(R.Page) ||
-			!User.Sources?.some(S=>S.Id===R.Id && S.Purpose==="read" && S.Version===R.Version && S.Path===R.Path && S.Page===R.Page)) { continue; }
+			!User.Sources?.some(S=>S.Id===R.Id && S.Purpose==="read" && S.Host===R.Host && S.Version===R.Version && S.Path===R.Path && S.Page===R.Page)) { continue; }
 		if(!Pages.has(R.Page) || R.ImageKind==="page" || R.ImageKind==="region" && !Pages.get(R.Page)?.ImageKind) { Pages.set(R.Page,R); }
 	}
 	return Pages;

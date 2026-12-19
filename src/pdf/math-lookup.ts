@@ -1,12 +1,15 @@
 import { heading_label, math_label } from "../interactive/math-labels";
 import type { PdfReadDocument } from "./lookup";
+import type { Location } from "./textbook";
+import type { Bookmark } from "./outline";
 
 export type CitationIndex=Map<string,Set<number>>;
-type Method="书签"|"本轮文字层"|"同版旧回答引用";
+type Method="书签"|"本轮文字层"|"同版旧回答引用"|"教材索引"|"已核对条目";
 
 // This action does not read another page. Return possible locations, not
 // extracts, source references, or an assertion that the statement was verified.
-export async function locate_math(Query:string, D:PdfReadDocument, Cache:ReadonlyMap<number,string>, Earlier:CitationIndex, Check:()=>void)
+export async function locate_math(Query:string, D:PdfReadDocument, Cache:ReadonlyMap<number,string>, Earlier:CitationIndex, Check:()=>void,
+	Indexed:readonly Location[]=[],Observe?:(Rows:Bookmark[])=>void)
 {
 	const Label=math_label(Query);
 	if(!Label) { throw Error("请用定理 2.4、定义 1.2、式 (4.16) 或开映射定理这类名称。原文短语请用 search"); }
@@ -19,12 +22,14 @@ export async function locate_math(Query:string, D:PdfReadDocument, Cache:Readonl
 		Found.set(Page,ViaList);
 	};
 	const Matches=(Title:string)=>heading_label(Title)===Label;
+	for(const Item of Indexed) { if(Item.Label===Label) { Add(Item.Page,Item.Via==="user" || Item.Checked?"已核对条目":"教材索引"); } }
 	let Status="无书签",More=false;
 	if(D.outline)
 	{
 		try
 		{
 			const Directory=await D.outline("",0,Check,Matches);
+			Observe?.(Directory.outline.filter(Row=>Matches(Row.title)));
 			Status=Directory.has_bookmarks?"已查":"无书签";
 			More=Directory.next_offset!==undefined;
 			for(const Row of Directory.outline) { if(Row.page && Matches(Row.title)) { Add(Row.page,"书签"); } }

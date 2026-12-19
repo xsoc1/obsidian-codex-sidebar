@@ -16,6 +16,115 @@ import * as DecoderApi from "node:string_decoder";
 import { ApiKeyEndpoint } from "../src/api-auth";
 import { DefaultInstructions, V017DefaultInstructions, V020DefaultInstructions, ManagedInstructions } from "../src/prompt";
 
+function reading_call(Name:string,Args:unknown,Id="read1")
+{
+	return {status:200,json:{id:"request-"+Id,choices:[{finish_reason:"tool_calls",message:{content:null,
+		tool_calls:[{type:"function",id:Id,function:{name:Name,arguments:JSON.stringify(Args)}}]}}]}};
+}
+
+test("mobile source permission starts off, persists only for an approved API model and resets on provider/model changes",async()=>{
+	const F=await mobile_fixture(async()=>({status:200,json:{data:[{id:"book-model"}]}}));
+	const P=F.Instance;
+	const Row=(Name:string)=>F.Settings.find(S=>S.Name===Name);
+	try
+	{
+		F.Tabs[0].display();
+		Row("API 直连").Controls[0].Change("opencode");
+		const Allow=Row("允许按需补读当前文件").Controls[0],Manual=Row("API 模型 ID").Controls[0];
+		assert.equal(Allow.Value,false);
+		Manual.Change("book-model");Allow.Change(true);
+		Row("直连 API Key").Controls[0].inputEl.value="test-only-fake-key";
+		const Setup=F.Settings.find(S=>S.Controls.some((C:any)=>C.Text==="启用 API 直连"));
+		await Setup.Controls[0].Click();
+		assert.equal(P.Backend.SourceTools,true,Setup.Desc);
+		assert.equal(P.Connection.Capabilities.SourceRead,true);
+		assert.match(P.ConnectionState.Tools,/补读本轮文件/);
+		assert.doesNotMatch(JSON.stringify([...F.Local.values()]),/test-only-fake-key/);
+		Manual.Change("second-model");assert.equal(Allow.Value,false);
+		Allow.Change(true);
+		Row("API 直连").Controls[0].Change("google");assert.equal(Allow.Value,false);
+	}
+	finally { P.onunload(); }
+});
+
+test("mobile opt-in uses the active PDF after a durable binding and sends page images without persisting tool payloads",async()=>{
+	const Calls:any[]=[], Reads:number[]=[], Model="vision-tool";
+	const JPEG="data:image/jpeg;base64,"+readFileSync("examples/pdf/scanned-page.jpg").toString("base64");
+	const F=await mobile_fixture(async R=>{
+		const B=JSON.parse(R.body);Calls.push(B);
+		if(Calls.length===1) { return reading_call("obsidian_pdf_read",{action:"focus"}); }
+		if(Calls.length===2) { return reading_call("obsidian_pdf_read",{action:"images",pages:[4,17]},"read2"); }
+		return {status:200,json:{id:"answer",choices:[{finish_reason:"stop",message:{content:"由定义 1.3（PDF 第 4 页）得到定理 3.4（PDF 第 17 页）。"}}]}};
+	}),P=F.Instance;
+	try
+	{
+		const {position_snapshot}=await import("../src/reading-position");
+		await F.activate_backend({Kind:"api",Provider:"google",Model,HistoryTools:false,SourceTools:true,Stream:"buffered"},
+			"test-file-credential",[{Id:Model,Vision:true,Protocol:"chat"}]);
+		assert.equal(P.Connection.Capabilities.SourceRead,true);
+		assert.equal(P.Connection.Capabilities.HistoryRead,false);
+		let valid=true;
+		P.Capture.Pdf.open_lookup=async (path:string)=>{
+			const Saved=JSON.parse(F.Files.get(P.state_path())!);
+			valid=path==="练习.pdf"&&Saved.Sync.Operations.some((O:any)=>O.TurnId&&O.Status==="running"&&O.Attempted);
+			return {Version:"d".repeat(64),Pages:50,check(){},
+				async text(){return "";},async image(n:number){Reads.push(n);return JPEG;},
+				async focus(n:number,Rotation:number,Area:any){Reads.push(n);return {Url:JPEG,Region:{...Area,PageHeight:800,PageWidth:600,Rotation,Scale:2}};}};
+		};
+		const At=position_snapshot("练习.pdf","阅读",{Page:45,View:{Left:0,Top:0,Right:1,Bottom:1,Rotation:0,Point:{X:.7,Y:.4}}});
+		assert.equal(await P.send_message("这一行怎么来的？",At),true);
+		await wait_until(()=>!P.Busy&&!P.BackendSaveBlocked,"reading tool did not settle");await P.SaveQueue;
+		assert.equal(valid,true);assert.deepEqual(Reads,[45,4,17]);assert.equal(Calls.length,3);
+		assert.equal(Calls[0].tools.length,1);assert.equal(Calls[0].tools[0].function.name,"obsidian_pdf_read");
+		assert.doesNotMatch(JSON.stringify(Calls[0]),/data:image|obsidian_cli_read/);
+		assert.equal(Calls[1].messages.at(-2).role,"tool");assert.equal(Calls[1].messages.at(-1).content[1].image_url.url,JPEG);
+		assert.equal(Calls[2].messages.at(-1).content.filter((C:any)=>C.type==="image_url").length,2);
+		const U=P.Session.Messages.find((M:any)=>M.Role==="user");
+		assert.equal(U.Reading.Via,"api");
+		assert.deepEqual(Array.from(U.Sources,(R:any)=>[R.Page,R.Host]),[[45,"client-snapshot"],[4,"client-snapshot"],[17,"client-snapshot"]]);
+		assert.equal(U.Reading.Entries.length,3);
+		assert.equal(P.Session.Messages.at(-1).CompletionStatus,"completed");
+		assert.doesNotMatch(JSON.stringify([...F.Files.values(),...F.Local.values()]),/test-file-credential|data:image/);
+		const {math_navigation}=await import("../src/interactive/math-navigation");
+		assert.equal(math_navigation(P.Session.Messages.at(-1).Text,U,U.Sources).Edges.length,1);
+	}
+	finally { P.onunload(); }
+});
+
+test("mobile file access is independent of history, constrained to the frozen Markdown note and disabled when no source is attached",async()=>{
+	const Calls:any[]=[], Model="note-tool";
+	const F=await mobile_fixture(async R=>{
+		Calls.push(JSON.parse(R.body));
+		if(Calls.length===1) { return reading_call("obsidian_note_read",{action:"read",length:60}); }
+		return {status:200,json:{id:"a",choices:[{finish_reason:"stop",message:{content:"由定义 1.1 得到定理 2.3。"}}]}};
+	}),P=F.Instance;
+	try
+	{
+		const {position_snapshot}=await import("../src/reading-position");
+		await F.activate_backend({Kind:"api",Provider:"deepseek",Model,SourceTools:true,HistoryTools:false,Stream:"buffered"},
+			"test-note-credential",[{Id:Model,Vision:false,Protocol:"chat"}]);
+		const File={path:"例子.md",extension:"md",stat:{size:200,mtime:1}};
+		P.app.vault.getFileByPath=(p:string)=>p===File.path?File:null;
+		P.app.vault.cachedRead=async()=>"## 定义 1.1\nORIGINAL_TEXT\n\n## 定理 2.3\n结论。\n"+"x".repeat(120);
+		const At=position_snapshot(File.path,"阅读",{Line:1});
+		assert.equal(await P.send_message("解释",At),true);
+		await wait_until(()=>!P.Busy&&!P.BackendSaveBlocked,"Markdown did not settle");await P.SaveQueue;
+		assert.equal(Calls.length,2);
+		assert.equal(Calls[0].tools[0].function.name,"obsidian_note_read");
+		assert.doesNotMatch(JSON.stringify(Calls[0]),/ORIGINAL_TEXT/);
+		assert.match(Calls[1].messages.at(-1).content,/ORIGINAL_TEXT/);
+		const U=P.Session.Messages.find((M:any)=>M.Role==="user");
+		assert.equal(U.Sources[0].Path,File.path);
+		const {math_navigation}=await import("../src/interactive/math-navigation");
+		assert.equal(math_navigation(P.Session.Messages.at(-1).Text,U,U.Sources).Edges.length,1);
+		assert.doesNotMatch(JSON.stringify(P.State),/ORIGINAL_TEXT/);
+		assert.equal(await P.send_message("独立问题",null),true);
+		await wait_until(()=>!P.Busy&&!P.BackendSaveBlocked,"independent question did not settle");
+		assert.equal(Calls.at(-1).tools,undefined);
+	}
+	finally { P.onunload(); }
+});
+
 test("compiled mobile API sends one managed policy after custom text and snapshot restrictions", async () =>
 {
 	const Requests: any[] = [], F = await mobile_fixture(async Params =>
@@ -868,8 +977,8 @@ function desktop_snapshot(F:Awaited<ReturnType<typeof desktop_fixture>>)
 }
 
 for(const [Prior,Old] of [["3.3.0",process.env.CODEX_PDF_PREVIOUS_BUNDLE],["3.3.1",process.env.CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE],
-	["3.3.2",process.env.CODEX_READING_SPOT_PREVIOUS_BUNDLE]] as const)
-if(Old) test("3.4.0 to "+Prior+" and back: preserve focus, directory, long PDF receipts and page references",async()=>{
+	["3.3.2",process.env.CODEX_READING_SPOT_PREVIOUS_BUNDLE],["3.4.0",process.env.CODEX_BOOK_PREVIOUS_BUNDLE]] as const)
+if(Old) test("3.5.0 to "+Prior+" and back: preserve focus, directory, long PDF receipts and page references",async()=>{
 	const New=process.env.CODEX_SIDEBAR_TEST_BUNDLE;
 	const {position_snapshot}=await import("../src/reading-position");
 	const Version="a".repeat(64),Path="原稿.pdf";
@@ -883,8 +992,8 @@ if(Old) test("3.4.0 to "+Prior+" and back: preserve focus, directory, long PDF r
 	const Region={X:0,Y:.62,Width:1,Height:.21,Scale:2,PageHeight:620,PageWidth:480,Rotation:90};
 	const Context=position_snapshot(Path,"阅读",{Page:13,View:{Left:0,Top:.51,Right:1,Bottom:.93,Rotation:90,Point:{X:.5,Y:.725}}});
 	const Messages=[{Id:"q",Role:"user",TurnId:"t",Text:"证明",Context,
-		Reading:{...Reading,Entries:[...Reading.Entries,{Kind:"pdf-image",Outcome:"returned",Page:13,Partial:true},
-			{Kind:"pdf-search",Locator:true,Outcome:"returned"}]},
+		Reading:{...Reading,Entries:[...Reading.Entries,{Kind:"pdf-image",Outcome:"returned",Page:13,Partial:true,Column:"right",ObjectKind:"formula",Nearby:true},
+			{Kind:"pdf-search",Locator:true,Index:true,Outcome:"returned"}]},
 		Sources:[...Sources,{...Sources[12],Id:"p13-focus",ImageKind:"region",Region,Truncated:true}]},
 		{Id:"a",Role:"assistant",TurnId:"t",Text:"见 PDF 第 1 页和 PDF 第 74 页。",CompletionStatus:"completed"}];
 	let Saved;

@@ -1,0 +1,87 @@
+import { neighbours, type Dependency, type DependencyGraph } from "./dependencies";
+import type { MathLink } from "./math-references";
+import { accessible_name } from "../ui-helpers";
+
+export interface NetworkEntry { Id:string; Label:string; Place:string; }
+export interface NetworkActions
+{
+	Open(Id:string,Trigger:HTMLElement):void;
+	Review?(Root:HTMLElement,Edge:Dependency):void;
+}
+
+// Only one neighbourhood is drawn, so a diamond, a cycle, or a long chain
+// never requires shrinking the labels. All nodes stay directly selectable.
+export function render_network(Parent:HTMLElement,Entries:NetworkEntry[],Edges:readonly Dependency[],Actions:NetworkActions,Start?:string)
+{
+	const ById=new Map(Entries.map(E=>[E.Id,E]));
+	const Degree=new Map<string,number>();
+	for(const E of Edges)
+	{
+		for(const Id of [E.From,E.To]) { Degree.set(Id,(Degree.get(Id)??0)+1); }
+	}
+	const Nodes=Entries.filter(E=>Degree.has(E.Id));
+	if(!Nodes.length) { return; }
+	const Root=Parent.createDiv({cls:"codex-network"});
+	const Bar=Root.createDiv({cls:"codex-network-bar"});
+	const Picker=Bar.createEl("select");
+	accessible_name(Picker,"当前数学条目");
+	for(const N of Nodes) { Picker.createEl("option",{value:N.Id,text:N.Label+(N.Place?" · "+N.Place:"")}); }
+	const Source=Bar.createEl("button",{text:"看原文",attr:{type:"button"}});
+	Source.addEventListener("click",()=>Actions.Open(Picker.value,Source));
+	const Body=Root.createDiv({cls:"codex-network-flow"});
+	const Select=(Id:string,Focus=false)=>{
+		Picker.value=Id;
+		Body.empty();
+		const {Bases,Uses}=neighbours(Edges,Id);
+		const Draw=(Group:Dependency[],Incoming:boolean)=>{
+			if(!Group.length) { return; }
+			const Column=Body.createDiv({cls:"codex-network-side"});
+			Column.createDiv({text:Incoming?"用到的依据":"用在何处",cls:"codex-network-label"});
+			const Items=Column.createDiv({cls:"codex-network-items"});
+			for(const E of Group)
+			{
+				const Other=ById.get(Incoming?E.From:E.To);
+				if(!Other) { continue; }
+				const Row=Items.createDiv({cls:"codex-network-item"});
+				const Button=Row.createEl("button",{attr:{type:"button"}});
+				Button.createSpan({text:Other.Label});
+				if(Other.Place) { Button.createSpan({text:Other.Place,cls:"codex-network-place"}); }
+				Button.addEventListener("click",()=>Select(Other.Id,true));
+				Actions.Review?.(Row,E);
+			}
+		};
+		Draw(Bases,true);
+		const Middle=Body.createDiv({cls:"codex-network-node"});
+		if(Bases.length) { Middle.createSpan({text:"↓",attr:{"aria-hidden":"true"}}); }
+		Middle.createEl("strong",{text:ById.get(Id)!.Label});
+		if(Uses.length) { Middle.createSpan({text:"↓",attr:{"aria-hidden":"true"}}); }
+		Draw(Uses,false);
+		const Reasons=[...new Set([...Bases,...Uses].map(E=>E.Evidence).filter((T):T is string=>!!T))];
+		if(Reasons.length)
+		{
+			const Basis=Body.createEl("details",{cls:"codex-network-basis"});
+			Basis.createEl("summary",{text:"回答中的依据句"});
+			for(const S of Reasons) { Basis.createDiv({text:S}); }
+		}
+		if(Focus) { Picker.focus({preventScroll:true}); }
+	};
+	Picker.addEventListener("change",()=>Select(Picker.value));
+	const First=Nodes.reduce((A,B)=>Degree.get(A.Id)!>=Degree.get(B.Id)!?A:B);
+	Select(Start && Degree.has(Start) ? Start : First.Id);
+}
+
+export function answer_network(Parent:HTMLElement, Graph:DependencyGraph, Open:(Link:MathLink,Trigger:HTMLElement)=>void)
+{
+	const {Links,Edges}=Graph;
+	const Ids=new Set(Edges.flatMap(E=>[E.From,E.To]));
+	const Details=Parent.createEl("details",{cls:"codex-answer-network"});
+	Details.createEl("summary",{text:"依据网络 · "+Ids.size+" 项"});
+	const Show=()=>{
+		if(!Details.open) { return; }
+		Details.removeEventListener("toggle",Show);
+		const Entries=[...Links.values()].map(({Label,Ref})=>({Id:Label,Label,
+			Place:Ref.Page?"第 "+Ref.Page+" 页":Ref.LineStart!=null?"第 "+(Ref.LineStart+1)+" 行":""}));
+		render_network(Details,Entries,Edges,{Open:(Id,B)=>Open(Links.get(Id)!,B)});
+	};
+	Details.addEventListener("toggle",Show);
+}

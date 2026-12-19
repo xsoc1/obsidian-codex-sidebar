@@ -2,6 +2,9 @@ import { loadPdfJs, type App, type FileView, type TFile, type View } from "obsid
 import { bound_text, type ContextSnapshot } from "../prompt";
 import type { PdfReadDocument } from "./lookup";
 import { pdf_outline } from "./outline";
+import { page_geometry, positioned_text } from "./layout-render";
+import { reading_object } from "./object-layout";
+import { page_labels } from "./book-turn";
 import { jpeg_info, PdfImageLimit, pdf_hash, validate_region, validate_pdf, type PdfCaptureRequest, type PdfRegionInput, type PdfRegion } from "./types";
 import type { PdfImages } from "./image-store";
 import { pdf_region, pdf_selected_text, validated_pdf_target, type PdfTarget } from "./target";
@@ -96,6 +99,7 @@ export class PdfReader
 		const Loaded=await this.document(File);
 		check();
 		const Doc=Loaded.Document;
+		let TextPoint:number|undefined;
 		const render=async(N:number, Rotation?:number, Area?:PdfRegionInput)=>
 		{
 			check();
@@ -131,12 +135,26 @@ export class PdfReader
 		};
 		return {
 			check, Version:Loaded.Version, Pages:Doc.numPages, outline:pdf_outline(Doc),
-			text:async N=>
+			labels:async()=>{
+				check();
+				const Labels=await Doc.getPageLabels?.().catch(()=>null);
+				check();
+				return page_labels(Labels,Doc.numPages);
+			},
+			object:async(N,View,Current)=>{
+				const Layout=await page_geometry(Doc,N,View.Rotation,Signal,Current);
+				Current();
+				return Layout && reading_object(Layout,View);
+			},
+			textPoint:()=>TextPoint,
+			text:async (N,View)=>
 			{
 				check();
 				const Page=await Doc.getPage(N); check();
 				const Content=await Page.getTextContent(); check();
-				return Content.items.map((Item:any)=>typeof Item.str==="string"?Item.str+(Item.hasEOL?"\n":" "):"").join("").trim();
+				const Value=positioned_text(Content.items,View ? Page.getViewport({scale:1,rotation:View.Rotation}) : undefined,View);
+				if(View) { TextPoint=Value.Offset; }
+				return Value.Text;
 			},
 			image:async (N,Rotation)=>(await render(N,Rotation)).Url,
 			focus:async (N,Rotation,Area)=>

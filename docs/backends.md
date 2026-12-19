@@ -18,6 +18,14 @@
 
 ## API 直连
 
+### 3.5：当前文件和历史分开授权
+
+选定模型后才能给它开启「允许按需补读当前文件」。默认关闭，Windows、iPad 设置相同。启用后，普通提问只为本轮绑定的单一文件提供工具：`obsidian_pdf_read` 读取该 PDF，`obsidian_note_read` 截取当前位置或版本吻合的笔记原文。文件名由当前客户端决定；不接受路径、其他笔记、命令或写入要求。跨文件对读、引用追问、补全和修改任务不启用这个 API 文件工具。关闭文件补读，不影响单独授权的历史读取和手动附件。
+
+服务商会收到请求的片段、图片及相关定位信息，工具后的继续生成可能另外计费。服务商不支持工具时可关闭并手动附带材料。图像能力未确认时不向模型提供取图动作。每次 API 提问的文件工具最多取 12 份材料、9 轮，返回的文字累计限 128,000 UTF-8 字节，图片数据 URL 累计限 8 MiB，请求限 12 MiB。原有历史工具另计 6 次调用、4 轮及 32,000 UTF-8 字节。历史中不重放工具页图。
+
+协议依据：[OpenAI 函数调用](https://developers.openai.com/api/docs/guides/function-calling/)与[Responses 类型定义](https://github.com/openai/openai-node/blob/master/src/resources/responses/responses.ts)允许在函数输出中组合文字与图像。[Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) 的工具消息只传文本；插件先交齐工具结果，再在同一续轮用一条临时多模态消息传图，不新增聊天记录。[Gemini 的兼容端点](https://ai.google.dev/gemini-api/docs/openai)与 [DeepSeek 的工具说明](https://api-docs.deepseek.com/guides/tool_calls)是各自的接口依据，不能据此推断所有模型都支持图像或工具。OpenCode Go 和自定义兼容端点也须按具体模型确认。
+
 打开 Codex Sidebar 设置, 在 **API 直连** 选择服务商, 填入 **直连 API Key**. 从 beta.5 起, 点击 **加载模型**, 在 **上游模型** 选一个 ID, 再点 **启用 API 直连**. beta.4 或服务商没有提供列表时, 手动填写 **API 模型 ID**. 最后发一个短问题确认调用权限. Windows 和 iPad 使用同一入口, 设备需要能通过 HTTPS 访问所选服务商.
 
 从 beta.6 起, **启用 API 直连** 的结果显示在按钮旁边. 失败时按提示更正后直接重试, 不用重新选择模型. 成功后密钥输入框清空, 本次运行仍可继续使用直连. 关闭设置也会清除未提交的 Key.

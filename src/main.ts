@@ -9,6 +9,8 @@ import { ReadEvidence } from "./interactive/read-evidence";
 import { position_label } from "./reading-position";
 import { record_read } from "./reading-log";
 import { dispatch_read, reading_tools } from "./runtime/read-tools";
+import { api_source_kind, source_tool } from "./runtime/api-reading";
+import type { SourceTool } from "./source-tool";
 import { build_prompt, derived_message_prompt, assert_quote_read_capability, DefaultInstructions, client_instructions, migrate_instructions, instruction_items, type ContextSnapshot, type AnswerQuote } from "./prompt";
 import { answer_quote, answer_status } from "./quote";
 import { followup_summary } from "./followup";
@@ -31,6 +33,9 @@ import { image_inputs, message_pdf_refs, history_pdf_refs } from "./pdf/inputs";
 import { jpeg_info, type PdfImageRef } from "./pdf/types";
 import { submit_turn } from "./runtime/submission";
 import { PdfLookup, PdfReadTool, PdfReadPolicy, pdf_focus } from "./pdf/lookup";
+import { BookStore } from "./pdf/book-store";
+import { BookTurn } from "./pdf/book-turn";
+import { TextbookDialog } from "./pdf/book-panel";
 import { earlier_citations } from "./interactive/math-references";
 import { MathNavigationPolicy } from "./interactive/math-labels";
 import { PdfPageModal, pdf_preview, PdfInstructions } from "./pdf/panel";
@@ -412,6 +417,7 @@ export default class CodexSidebarPlugin extends Plugin
 		else { this.open_pdf_box(View); }
 	});
 	private Modals = new Set<Modal>();
+	private readonly Books=new BookStore();
 	private BoundDocuments = new Set<Document>();
 	private CompletionWorker: CompletionService | null = null;
 	Inline!: InlineCompletions;
@@ -508,8 +514,10 @@ export default class CodexSidebarPlugin extends Plugin
 		if(!this.Backend) { return this.needs_api_setup ? "请先配置 API 直连" : "本机 Codex · 只读宿主工具"; }
 		const C=this.Connection instanceof BackendConnection ? this.Connection.Capabilities : backend_capabilities(this.Backend);
 		const Stream=this.Backend.Kind==="api"&&this.Backend.Stream==="buffered"?"整段响应":C.Streaming===true?"真实流式":C.Streaming===false?"整段响应":"流式待首轮核实";
-		return [Stream,C.HistoryRead===true?"可受限补读历史":"宿主预算预取",C.Images===true?"支持本轮图像":C.Images===false?"仅文本":"图像能力未确认","停止等待不保证服务端取消"].join(" · ");
+		return [Stream,C.HistoryRead===true?"可受限补读历史":"宿主预算预取",...(this.api_reading()?["已允许补读本文件"]:[]),
+			C.Images===true?"支持本轮图像":C.Images===false?"仅文本":"图像能力未确认","停止等待不保证服务端取消"].join(" · ");
 	}
+	api_reading():boolean { return this.Backend?.Kind==="api" && this.Backend.SourceTools===true; }
 
 	private backend_history_tools(): boolean
 	{
@@ -523,7 +531,12 @@ export default class CodexSidebarPlugin extends Plugin
 		{
 			if(Generation===this.Generation && !this.Unloaded) { this.handle_message(Message); }
 			else if(Message.method === "backend/result") { void this.accept_backend_event({ ...Target, Archive: true }, Message.params); }
-		},Efforts,{ Catalog: this.BackendCatalog, HistoryRead: async (Args,SessionId) =>
+		},Efforts,{ Catalog: this.BackendCatalog,
+			BindSource:(SessionId,Thread,Turn,Signal):SourceTool|undefined=>{
+				if(this.Unloaded || this.Connection!==Connection || Generation!==this.Generation || Target.Scope!==this.local_scope()) { return; }
+				return this.bind_api_read(Connection,SessionId,Thread,Turn,Signal);
+			},
+			HistoryRead: async (Args,SessionId) =>
 		{
 			if(Generation!==this.Generation || Target.Scope!==this.local_scope() || this.Unloaded || this.Session.Id!==SessionId || this.Connection!==Connection) { throw new Error("历史读取作用域或连接已变化"); }
 			const Session=this.State.Sessions.find(S=>S.Id===SessionId);
@@ -654,6 +667,7 @@ export default class CodexSidebarPlugin extends Plugin
 		this.addCommand({ id: "check-proof", name: "检查选区证明", callback: () => void this.ask_selection(ProofPrompt) });
 		this.addCommand({ id: "capture-reading", name: "捕获当前阅读位置", callback: () => void this.capture_current() });
 		this.addCommand({ id: "capture-pdf-page", name: "捕获 PDF 页", callback: () => this.open_pdf() });
+		this.addCommand({ id: "textbook-index", name: "打开当前 PDF 教材索引", callback: () => this.open_textbook() });
 		this.addCommand({ id: "capture-pdf-box", name: "框选到 Codex", checkCallback: Checking =>
 		{
 			if(!this.can_capture_pdf_box()) { return false; }
@@ -850,7 +864,7 @@ export default class CodexSidebarPlugin extends Plugin
 	private work_instructions(): string
 	{
 		const Sources=PdfInstructions+"\n"+MathNavigationPolicy;
-		if(this.Backend) { return snapshot_instructions(this.State.Settings.Instructions, Sources); }
+		if(this.Backend) { return snapshot_instructions(this.State.Settings.Instructions, Sources,this.api_reading()); }
 		return client_instructions(this.State.Settings.Instructions, {
 			Vault: this.app.vault.getName(), Root: this.host_cwd(),
 			Cli: this.obsidian_cli()
@@ -969,7 +983,7 @@ export default class CodexSidebarPlugin extends Plugin
 		const Spot=this.Capture.Spot;
 		this.registerDomEvent(DocumentValue, "pointerdown", EventValue =>
 		{
-			if(!this.Backend && !this.PdfBoxCapture && !this.Capture.Suspended &&
+			if((!this.Backend || this.api_reading()) && !this.PdfBoxCapture && !this.Capture.Suspended &&
 				this.State.Settings.AutoCapture && this.State.Settings.AttachContext) { Spot.start(EventValue); }
 		});
 		this.registerDomEvent(DocumentValue, "pointerup", EventValue =>
@@ -1374,6 +1388,7 @@ export default class CodexSidebarPlugin extends Plugin
 	{
 		return connection_state({
 			Stage:this.Runtime.Stage, Setup:this.needs_api_setup, Snapshot:!!this.Backend, Connected:!!this.Connection,
+			FileReading:this.api_reading(),
 			Connecting:!!this.Connecting, ToolWarning:this.ToolGap, MissingSkill:this.needs_math_setup,
 			SkillReady:!!this.MathWritingSkill, CatalogError:!!this.CatalogError, HasModels:this.Models.length>0,
 			Retrying:!!this.TurnId && this.RetryingTurn===this.TurnId, Submitting:this.Busy && !!this.Runtime.Active?.Submitted
@@ -1850,7 +1865,8 @@ export default class CodexSidebarPlugin extends Plugin
 			}
 			if(Task?.Action === "edit") { await this.Edits?.register(Task); }
 			const InputLedger = this.LastInputLedger.get(CurrentSession.Id);
-			Message.Reading = {schemaVersion:1,Mode:this.Backend?"snapshot":"local",Entries:[]};
+			Message.Reading = this.api_reading() && api_source_kind(Message) ?
+				{schemaVersion:1,Mode:"local",Via:"api",Entries:[]} : {schemaVersion:1,Mode:this.Backend?"snapshot":"local",Entries:[]};
 			Message.InputLedger = InputLedger ? capture_history_ledger(InputLedger, CurrentSession.Messages, { Scope: Operation!.Scope, SessionId: CurrentSession.Id, OperationId: Operation!.Id }) : undefined;
 			const Refs = message_pdf_refs(Message), Images = image_inputs(Refs, await preparation_step(this.prepare_pdf(Refs), Ticket, this.Runtime));
 			this.Runtime.check(Ticket); this.Activity = "保存提问与发送记录"; this.refresh(); await preparation_step(this.save_target(Target), Ticket, this.Runtime);
@@ -2185,6 +2201,19 @@ export default class CodexSidebarPlugin extends Plugin
 		catch(ErrorValue) { this.show_error(ErrorValue); }
 	}
 
+	private book_scope():string { return JSON.stringify([this.app.vault.getName(),this.local_scope()]); }
+	open_textbook():void
+	{
+		this.Capture.track_view();
+		const C=this.Capture.reading_position();
+		if(!C?.ReadingPage || !C.Path.toLowerCase().endsWith(".pdf")) { new Notice("请先打开 PDF 并等待页码显示");return; }
+		const Scope=this.book_scope(),Session=this.Session;
+		const Dialog=new TextbookDialog(this.app,{Path:C.Path,Page:C.ReadingPage,Scope,Reader:this.Capture.Pdf,
+			Messages:Session.Messages,Store:this.Books,Current:()=>!this.Unloaded && this.book_scope()===Scope && this.Session===Session},
+			()=>this.Modals.delete(Dialog));
+		this.Modals.add(Dialog); Dialog.open();
+	}
+
 	open_pdf(): void
 	{
 		this.cancel_pdf_box();
@@ -2335,7 +2364,8 @@ export default class CodexSidebarPlugin extends Plugin
 			// A full page supersedes its search snippet, but never a user selection or an image.
 			const Previous = Ref.Kind === "pdf" && Ref.Purpose === "read" && M.Sources.find(S =>
 				S.Kind === "pdf" && S.Purpose === "read" && S.Path === Ref.Path && S.Version === Ref.Version &&
-				S.Page === Ref.Page && S.ImageKind === Ref.ImageKind);
+				S.Page === Ref.Page && S.ImageKind === Ref.ImageKind &&
+				(Ref.ImageKind!=="region" || JSON.stringify(Ref.Region)===JSON.stringify(S.Region)));
 			if(Previous)
 			{
 				if(Previous.Truncated && !Ref.Truncated) { Object.assign(Previous, Ref, { Id: Previous.Id }); }
@@ -2382,6 +2412,7 @@ export default class CodexSidebarPlugin extends Plugin
 
 	private async accept_backend_event(Target: StateTarget, Event: BackendEvidence): Promise<void>
 	{
+		const Index=this.PdfLookupTurn?.Turn===Event.turnId ? this.PdfLookupTurn.Reader.Book : undefined;
 		const Operations = this.target_state(Target).Sync?.Operations.filter(O => O.SessionId === Event.sessionId && O.ThreadId === Event.threadId && O.TurnId === Event.turnId) ?? [];
 		if(Operations.length !== 1) { return; }
 		const Operation = Operations[0], Binding = [Operation.Id, Operation.Scope, Operation.Digest, Operation.ThreadId, Operation.TurnId];
@@ -2401,6 +2432,10 @@ export default class CodexSidebarPlugin extends Plugin
 			const CheckpointKey = JSON.stringify([Target.Scope, Evidence.sessionId, Evidence.turnId, Evidence.itemId]);
 			await this.Checkpoints.forget(CheckpointKey); this.UnsavedCheckpoints.delete(CheckpointKey);
 			await this.save_backend_event(Target, Evidence);
+			if(Index && !Target.Archive && !this.Unloaded && Target.Scope===this.local_scope())
+			{
+				this.finish_book(Index,this.State.Sessions.find(S=>S.Id===Event.sessionId),Event.turnId);
+			}
 		});
 		if(Target.Scope === this.local_scope() && !this.Unloaded && this.PendingBackendSaves.some(J => J.Key === Key))
 		{
@@ -2570,11 +2605,13 @@ export default class CodexSidebarPlugin extends Plugin
 			case "turn/completed":
 			{
 				this.ReadPages.forget(Params.threadId, Params.turn.id);
+				const Index=this.PdfLookupTurn && this.PdfLookupTurn.Turn===Params.turn.id ? this.PdfLookupTurn.Reader.Book : undefined;
 				if(this.PdfLookupTurn?.Turn === Params.turn.id) { this.close_pdf_lookup(); }
 				if(Params.backend?.result) { return; }
 				for(const M of Session.Messages.filter(M => M.TurnId === Params.turn.id)) { this.Checkpoints.forget(JSON.stringify([Target.Scope, Session.Id, M.TurnId ?? "", M.Id])); }
 				for(const Reply of Session.Messages.filter(M => M.Role !== "reasoning" && M.TurnId === Params.turn.id)) { Reply.CompletionStatus = Params.turn.status === "completed" ? "completed" : Params.turn.status === "interrupted" ? "interrupted" : "failed"; }
 				if(Params.turn.status === "completed") { this.CompletedTurns.add(this.completed_key(Target.Scope, Params.threadId, Params.turn.id)); }
+				if(Index && Params.turn.status==="completed") { this.finish_book(Index,Session,Params.turn.id); }
 				for(const O of this.State.Sync?.Operations.filter(O => O.SessionId === Session.Id && O.ThreadId === Params.threadId && O.TurnId === Params.turn.id) ?? []) { this.update_run_operation(Target, O.Id, Params.turn.status === "completed" ? "completed" : Params.turn.status === "interrupted" ? "cancelled" : "failed", { Error: Params.turn.error?.message }); }
 				const ActiveOperation = this.State.Sync?.Operations.find(O => O.Id === this.Runtime.Active?.OperationId);
 				if(Visible && (this.TurnId === Params.turn.id || ActiveOperation?.TurnId === Params.turn.id || !this.TurnId && !this.Runtime.Active && !this.Busy))
@@ -2615,11 +2652,60 @@ export default class CodexSidebarPlugin extends Plugin
 		else { this.refresh(); }
 	}
 
+	private finish_book(Index:BookTurn,Session:ChatSession|undefined,Turn:string)
+	{
+		if(!Session || this.State.DeletedSessionIds?.includes(Session.Id)) { return; }
+		let U:ChatMessage|undefined,A:ChatMessage|undefined;
+		for(let I=Session.Messages.length-1;I>=0 && (!U || !A);I--)
+		{
+			const M=Session.Messages[I];
+			if(M.TurnId!==Turn) { continue; }
+			if(M.Role==="user") { U=M; }
+			if(M.Role==="assistant" && M.Phase!=="commentary") { A??=M; }
+		}
+		if(U && A && !message_deleted(this.State,Session.Id,U.Id) && !message_deleted(this.State,Session.Id,A.Id)) { void Index.complete(U,A); }
+	}
 	private PdfLookupTurn?: { Key:string; Turn:string; Reader:PdfLookup };
 	private close_pdf_lookup(): void
 	{
 		this.PdfLookupTurn?.Reader.close();
 		this.PdfLookupTurn=undefined;
+	}
+	private owns_read(Session:ChatSession,User:ChatMessage,Thread:string,Turn:string):boolean
+	{
+		return !!Thread && !!Turn && this.TurnId===Turn && this.Runtime.Stage==="generating" &&
+			this.Session===Session && Session.ThreadId===Thread && Session.Messages.includes(User) && !User.CompletionStatus &&
+			User.TurnId===Turn && !message_deleted(this.State,Session.Id,User.Id) && !!User.OperationId &&
+			this.State.Sync?.Operations.some(O=>O.Id===User.OperationId && O.SessionId===Session.Id && O.MessageId===User.Id &&
+				O.ThreadId===Thread && O.TurnId===Turn && O.Status==="running" && !O.SessionDeleted && !O.MessageDeleted)===true;
+	}
+	private bind_api_read(Connection:BackendConnection,SessionId:string,Thread:string,Turn:string,Signal:AbortSignal):SourceTool|undefined
+	{
+		const Session=this.Session,Scope=this.local_scope(),Generation=this.Generation;
+		const Match=Session.Messages.filter(M=>M.Role==="user" && M.TurnId===Turn);
+		const User=Match[0];
+		if(Session.Id!==SessionId || Match.length!==1 || User.Reading?.Via!=="api") { return; }
+		const Current=()=>!Signal.aborted && !this.Unloaded && this.Connection===Connection && this.Generation===Generation &&
+			this.local_scope()===Scope && this.api_reading() && this.owns_read(Session,User,Thread,Turn);
+		if(!Current()) { return; }
+		const Check=()=>{ if(!Current()) { throw Error("本轮文件读取已失效"); } };
+		const Vision=Connection.Capabilities.Images===true;
+		Signal.addEventListener("abort",()=>{ if(this.PdfLookupTurn?.Turn===Turn) { this.close_pdf_lookup(); } },{once:true});
+		return source_tool({
+			User,App:this.app,Check,Vision,
+			Pdf:Args=>this.read_pdf_tool(Session,User,{threadId:Thread,turnId:Turn,arguments:Args},Current),
+			CheckPdf:()=>{
+				if(this.PdfLookupTurn?.Turn!==Turn) { throw Error("PDF 补读已结束"); }
+				this.PdfLookupTurn.Reader.check_current();
+			},
+			Mark:Read=>{
+				if(!Current()) { return; }
+				record_read(User,Read.Entry,Read.Version);
+				for(const Ref of Read.Refs) { this.add_read_source(Session,Turn,Ref); }
+				this.history_changed(Session.Id,[User.Id],false);
+				this.persist_background();
+			}
+		});
 	}
 	private async serve_read(Message:RpcMessage, Session:ChatSession, Connection:RpcConnection):Promise<void>
 	{
@@ -2627,12 +2713,7 @@ export default class CodexSidebarPlugin extends Plugin
 		const Match=Session.Messages.filter(M=>M.Role==="user" && M.TurnId===Turn);
 		const User=Match[0];
 		const Live=()=>!this.Unloaded && Connection===this.Connection && Scope===this.local_scope();
-		const Current=()=>Live() && !this.Backend && !!Params.threadId && !!Turn && this.TurnId===Turn &&
-			this.Runtime.Stage==="generating" && this.Session===Session && Session.ThreadId===Params.threadId &&
-			Match.length===1 && Session.Messages.includes(User) && !User.CompletionStatus &&
-			!message_deleted(this.State,Session.Id,User.Id) && !!User.OperationId &&
-			this.State.Sync?.Operations.some(O=>O.Id===User.OperationId && O.SessionId===Session.Id && O.MessageId===User.Id &&
-				O.ThreadId===Params.threadId && O.TurnId===Turn && O.Status==="running" && !O.SessionDeleted && !O.MessageDeleted)===true;
+		const Current=()=>Live() && !this.Backend && Match.length===1 && this.owns_read(Session,User,Params.threadId,Turn);
 		const Expired=()=>{ if(Live()) { Connection.send({id:Message.id,result:{success:false,contentItems:[{type:"inputText",text:"补读已取消或不属于当前回合"}]}}); } };
 		if(!Current()) { Expired(); return; }
 		const Label=Params.tool===PdfReadTool.name ? "正在补读 PDF" : "正在读取原始资料";
@@ -2676,7 +2757,8 @@ export default class CodexSidebarPlugin extends Plugin
 			this.close_pdf_lookup();
 			this.PdfLookupTurn={Key,Turn,Reader:new PdfLookup(Focus,
 				(Path,Signal)=>this.Capture.Pdf.open_lookup(Path,Signal),
-				Version=>earlier_citations(Session.Messages,Focus.Path,Version))};
+				Version=>earlier_citations(Session.Messages,Focus.Path,Version),
+				new BookTurn(this.Books,this.book_scope(),Focus.Path,Reason=>{ if(!this.Unloaded) { new Notice(Reason); } }))};
 		}
 		const Operation=this.State.Sync?.Operations.find(O=>O.Id===User.OperationId);
 		const Model=(Operation?.Request as {model?:string})?.model || Session.EffectiveModel || this.State.Settings.Model;
@@ -2744,6 +2826,7 @@ export default class CodexSidebarPlugin extends Plugin
 	onunload(): void
 	{
 		this.close_pdf_lookup();
+		this.Books.close();
 		const FinalTarget=this.state_target();
 		// Obsidian does not await Plugin.onunload; only fulfilled readback is durable.
 		void this.BackendSaves.close().then(()=>this.Checkpoints.close()).then(()=>this.persist_snapshot(this.target_state(FinalTarget),FinalTarget)).catch(E=>console.warn("Codex Sidebar: unload storage unfinished",error_text(E)));

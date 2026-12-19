@@ -2,7 +2,7 @@ import type { ChatMessage } from "../history";
 import type { SourceReference } from "../sources";
 import { markdown_blocks } from "../markdown-blocks";
 import { returned_pages } from "./pdf-reading";
-import { math_label, math_tokens } from "./math-labels";
+import { math_label, math_tokens, named_mentions } from "./math-labels";
 
 export interface MathLink { Label:string; Ref:SourceReference }
 
@@ -45,7 +45,11 @@ export function pdf_citations(Text:string, Pages:ReadonlyMap<number,SourceRefere
 				const Left=Before.slice(0,-1).trimEnd();
 				const Last=Array.from(math_tokens(Left)).at(-1);
 				if(Last && Left.endsWith(Last.Raw)) { Add(Last.Raw,Number(Page[1])); }
-				else { Add(Left.split(/[：:→，,。；;]/).at(-1)!.trim(),Number(Page[1])); }
+				else
+				{
+					const Name=named_mentions(Left).at(-1);
+					if(Name && Left.endsWith(Name)) { Add(Name,Number(Page[1])); }
+				}
 			}
 			else
 			{
@@ -62,12 +66,14 @@ export function pdf_citations(Text:string, Pages:ReadonlyMap<number,SourceRefere
 export function earlier_citations(Messages:readonly ChatMessage[], Path:string, Version:string):Map<string,Set<number>>
 {
 	const Locations=new Map<string,Set<number>>();
-	const Recent=Messages.slice(-128);
-	const Users=new Map(Recent.filter(M=>M.Role==="user" && M.TurnId && M.Reading?.PdfVersion===Version).map(M=>[M.TurnId,M]));
-	for(const M of Recent)
+	// Legacy histories predate the device index. Only visit bodies with a
+	// matching versioned receipt, even when the answer is far back.
+	const Users=new Map(Messages.filter(M=>M.Role==="user" && M.TurnId && M.Reading?.PdfVersion===Version).map(M=>[M.TurnId,M]));
+	if(!Users.size) { return Locations; }
+	for(const M of Messages)
 	{
 		if(M.Role!=="assistant" || !M.TurnId || M.Phase==="commentary" || M.CompletionStatus!=="completed" ||
-			M.BackendResult || M.ArchivedOnly || M.Text.length>96000) { continue; }
+			M.BackendResult && M.BackendResult.Status!=="completed" || M.ArchivedOnly || M.Text.length>96000) { continue; }
 		const User=Users.get(M.TurnId);
 		if(!User || User.Task || !User.Sources || User.CompletionStatus && User.CompletionStatus!=="completed") { continue; }
 		const Pages=returned_pages(User,User.Sources);

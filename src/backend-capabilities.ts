@@ -17,7 +17,7 @@ export function api_protocol(Profile: Extract<BackendProfile, { Kind: "api" }>, 
 	const Protocol = Profile.Protocol;
 	return Protocol ?? (Reasoning?.Format === "responses" ? "responses" : ApiProviders[Profile.Provider].Format);
 }
-export function backend_capabilities(Profile: BackendProfile, Options: { Streaming?: boolean; HistoryRead?: boolean } = {}): BackendCapabilities
+export function backend_capabilities(Profile: BackendProfile, Options: { Streaming?: boolean; HistoryRead?: boolean; SourceRead?:boolean } = {}): BackendCapabilities
 {
 	const Api = Profile.Kind === "api";
 	return {
@@ -25,7 +25,7 @@ export function backend_capabilities(Profile: BackendProfile, Options: { Streami
 		Images: Api ? Profile.Selection ? selection_images(Profile.Selection) : "unknown" : false,
 		Streaming: Api ? Profile.Stream === "buffered" ? false : Options.Streaming ?? "unknown" : false,
 		HistoryRead: Api ? !Options.HistoryRead || Profile.HistoryTools === false ? false : Profile.Provider === "compatible" && Profile.HistoryTools !== true ? "unknown" : true : false,
-		SourceRead: false,
+		SourceRead: Api && Profile.SourceTools===true && Options.SourceRead===true,
 		Usage: Api && Profile.Provider !== "compatible" ? true : "unknown",
 		ServerCancel: false,
 		ResultQuery: false,

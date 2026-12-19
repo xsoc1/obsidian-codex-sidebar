@@ -27,7 +27,7 @@ export interface ApiModelSelection
 	Reasoning?: ApiReasoning;
 }
 export type BackendProfile =
-	| { Kind: "api"; Provider: ApiProvider; Base: string; Model: string; Vision: boolean; Protocol?: ApiProtocol; Selection?: ApiModelSelection; Identity?: string; Stream?: "auto" | "buffered"; HistoryTools?: boolean }
+	| { Kind: "api"; Provider: ApiProvider; Base: string; Model: string; Vision: boolean; Protocol?: ApiProtocol; Selection?: ApiModelSelection; Identity?: string; Stream?: "auto" | "buffered"; HistoryTools?: boolean; SourceTools?: boolean }
 	| { Kind: "agent"; Agent: LocalAgent; Path: string; Model: string };
 export type ApiProfile = Extract<BackendProfile, { Kind: "api" }>;
 export type ApiCredentialScope = Pick<ApiProfile, "Kind" | "Provider" | "Base" | "Identity">;
@@ -51,7 +51,7 @@ export function api_base(Provider: ApiProvider, CustomBase: string): string
 
 export function backend_profile(Value: unknown): BackendProfile
 {
-	const Input = Value as Partial<{ Kind: "api" | "agent"; Provider: ApiProvider; Agent: LocalAgent; Base: string; Path: string; Model: string; Vision: boolean; Protocol: ApiProtocol; Identity: string; Stream: "auto" | "buffered"; HistoryTools: boolean }>;
+	const Input = Value as Partial<{ Kind: "api" | "agent"; Provider: ApiProvider; Agent: LocalAgent; Base: string; Path: string; Model: string; Vision: boolean; Protocol: ApiProtocol; Identity: string; Stream: "auto" | "buffered"; HistoryTools: boolean; SourceTools: boolean }>;
 	if(!Input || typeof Input.Model !== "string") { throw new Error("请填写模型 ID"); }
 	const Model = Input.Model.trim();
 	if(Model && !valid_backend_model_id(Model)) { throw new Error("模型 ID 格式无效"); }
@@ -69,10 +69,12 @@ export function backend_profile(Value: unknown): BackendProfile
 	if(Identity !== undefined && (!Identity || Identity.length > 80 || /[\u0000-\u001f]/.test(Identity))) { throw new Error("身份标签无效"); }
 	const Profile: ApiProfile = { Kind: "api", Provider: Input.Provider, Base: api_base(Input.Provider, typeof Input.Base === "string" ? Input.Base : ""), Model, Vision: Input.Vision === true,
 		...(Input.Protocol ? { Protocol: Input.Protocol } : {}), ...(Identity && Identity !== "default" ? { Identity } : {}), ...(Input.Stream ? { Stream: Input.Stream } : {}), ...(typeof Input.HistoryTools==="boolean"?{HistoryTools:Input.HistoryTools}:{}) };
+	if(Input.SourceTools===true) { Profile.SourceTools=true; }
 	const Raw = (Value as ApiProfile).Selection;
 	if(Raw !== undefined)
 	{
 		const Selection = clean_selection(Raw, Profile);
+		if(!Selection) { delete Profile.SourceTools; }
 		// A spread followed by a model/endpoint edit must never retain another model's confirmation.
 		Profile.Vision = false; delete Profile.Protocol;
 		if(Selection)
@@ -131,7 +133,7 @@ export function select_api_model(Input: ApiProfile, Model: string, Catalog?: rea
 	const CandidateReasoning = clean_api_reasoning(Overrides.Reasoning ?? Entry?.Reasoning ?? (Current.Provider === "google" ? google_reasoning(Model) : undefined) ?? (Catalog === undefined ? Previous?.Reasoning : undefined));
 	const Reasoning = CandidateReasoning && reasoning_protocol(CandidateReasoning) === Protocol.Value ? CandidateReasoning : undefined;
 	const Selection: ApiModelSelection = { Provider: Current.Provider, Base: Current.Base, Model: Model.trim(), Vision, Protocol, ...(Reasoning ? { Reasoning } : {}) };
-	const Profile = backend_profile({ ...Current, Model, Selection }) as ApiProfile;
+	const Profile = backend_profile({ ...Current, Model, Selection, SourceTools: Current.Model===Model.trim() && Current.SourceTools===true }) as ApiProfile;
 	return { Profile, Images: selection_images(Selection), Effort: Reasoning?.Efforts.includes(Effort) ? Effort : "", ...(Reasoning ? { Reasoning } : {}) };
 }
 

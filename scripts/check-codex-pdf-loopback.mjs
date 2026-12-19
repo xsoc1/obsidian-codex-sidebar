@@ -29,12 +29,14 @@ const reader=new PdfLookup(pdf_focus({Context:note}),async()=>({
 }));
 const pageOrder=[74,6,96], entries=[];
 const forward=page=>ForwardPdfImage.replace("page:N","page:"+page);
+// Same text probe, directory, numbered lookup and four images as 3.4,
+// but one code-mode batch can serve several explicit page requests.
 const actions=[
-	'text(await tools.obsidian_pdf_read({action:"read"}));',
-	'text(await tools.obsidian_pdf_read({action:"outline"}));',
-	'text(await tools.obsidian_pdf_read({action:"locate",query:"定理 1.5"}));',
-	ForwardPdfImage.replace('action:"image",page:N','action:"focus"'),
-	...pageOrder.map(forward)
+	'text(await tools.obsidian_pdf_read({action:"read"}));\n'+
+	'text(await tools.obsidian_pdf_read({action:"outline"}));\n'+
+	'text(await tools.obsidian_pdf_read({action:"locate",query:"定理 1.5"}));\n'+
+	ForwardPdfImage.replace('action:"image",page:N','action:"focus",with_outline:true'),
+	pageOrder.map(n=>"{"+forward(n)+"}").join("\n")
 ];
 const last=actions.length+1;
 const skill=join(root,"skills","math-writing","SKILL.md");
@@ -60,12 +62,13 @@ const server=createServer(async(req,res)=>{
 			assert.ok(!JSON.stringify(q).includes(jpeg));
 		}
 		const out=q.input.findLast(i=>["function_call_output","custom_tool_call_output"].includes(i.type))?.output;
-		if(n===2) { assert.ok(JSON.stringify(out).includes("empty_text_pages")); }
-		if(n===3) { assert.ok(JSON.stringify(out).includes("Earlier chapter")); }
-		if(n===4) { assert.ok(JSON.stringify(out).includes("locations") && JSON.stringify(out).includes("书签")); }
-		if(n>=5)
+		if(n===2)
 		{
-			assert.ok(Array.isArray(out) && out.some(c=>c.type==="input_image" && c.image_url===jpeg),
+			for(const token of ["empty_text_pages","Earlier chapter","locations","书签","directory"]) { assert.ok(JSON.stringify(out).includes(token),token); }
+		}
+		if(n>=2)
+		{
+			assert.ok(Array.isArray(out) && out.filter(c=>c.type==="input_image" && c.image_url===jpeg).length===(n===2?1:3),
 				"Expected the JPEG as a structured image in the next request, not text");
 			assert.ok(!out.some(c=>c.text?.includes(jpeg)));
 		}

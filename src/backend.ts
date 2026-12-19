@@ -3,6 +3,7 @@ import type { RpcConnection } from "./rpc";
 import type { RpcMessage } from "./rpc";
 import { normalize_backend_result, type BackendResult, type BackendMetadata, type BackendHistoryRead } from "./backend-result";
 import { backend_capabilities, type BackendCapabilities } from "./backend-capabilities";
+import type { BindSource, SourceTool } from "./source-tool";
 export type { BackendResult, BackendMetadata, BackendHistoryRead } from "./backend-result";
 
 export interface BackendMessage
@@ -17,6 +18,7 @@ export interface BackendInput
 	Messages: BackendMessage[];
 	Effort?: string;
 	HistoryRead?: (Args: unknown) => ReturnType<BackendHistoryRead>;
+	SourceRead?:SourceTool;
 	OnDelta?: (Text: string) => void;
 	OnMetadata?: (Metadata: BackendMetadata) => void;
 	OnLateResult?: (Result: BackendResult) => void;
@@ -24,7 +26,7 @@ export interface BackendInput
 export type BackendDriver = (Input: BackendInput, Signal: AbortSignal) => Promise<BackendResult | string>;
 export type StructuredBackendDriver = (Input: BackendInput, Signal: AbortSignal) => Promise<BackendResult>;
 export class BackendResultUnknown extends Error {}
-export interface BackendConnectionOptions { HistoryRead?: BackendHistoryRead; Catalog?: ApiCatalogModel[]; Capabilities?: BackendCapabilities; }
+export interface BackendConnectionOptions { HistoryRead?: BackendHistoryRead; BindSource?:BindSource; Catalog?: ApiCatalogModel[]; Capabilities?: BackendCapabilities; }
 interface Thread { Session: string; Instructions: string; History: BackendMessage[]; }
 interface PendingTurn { ThreadId: string; ItemId: string; Input: BackendInput; Controller: AbortController; Started: boolean; }
 
@@ -101,7 +103,8 @@ export class BackendConnection implements RpcConnection
 	constructor(private Profile: BackendProfile, private Driver: BackendDriver | null, private Emit: (Value: RpcMessage) => void, private Efforts: readonly string[] = [], private Options: BackendConnectionOptions = {})
 	{
 		this.Profile = { ...Profile };
-		this.Capabilities = Options.Capabilities ?? backend_capabilities(Profile, { HistoryRead: Profile.Kind === "api" && !!Options.HistoryRead, ...(Profile.Kind === "api" && Profile.Stream === "buffered" ? { Streaming: false } : {}) });
+		this.Capabilities = Options.Capabilities ?? backend_capabilities(Profile, { HistoryRead: Profile.Kind === "api" && !!Options.HistoryRead,
+			SourceRead:!!Options.BindSource, ...(Profile.Kind === "api" && Profile.Stream === "buffered" ? { Streaming: false } : {}) });
 	}
 
 	async request(Method: string, Params: any): Promise<any>
@@ -161,6 +164,10 @@ export class BackendConnection implements RpcConnection
 	{
 		const Turn = this.Turns.get(Id);
 		if(!Turn || Turn.Started || this.Closed) { return; }
+		if(this.Capabilities.SourceRead===true && this.Profile.Kind==="api" && this.Profile.SourceTools===true)
+		{
+			Turn.Input.SourceRead=this.Options.BindSource?.(Turn.Input.Session,Turn.ThreadId,Id,Turn.Controller.signal);
+		}
 		Turn.Started = true;
 		void this.run_turn(Id, Turn);
 	}

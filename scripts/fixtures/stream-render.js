@@ -216,6 +216,7 @@ window.run_context_case = async () =>
 	const Owner = {Session:{Id:'session',Title:'original',Messages:[]},Capture:{Snapshot},State:{Settings:{AttachContext:true},Sessions:[]},Busy:true,refresh:()=>{}};Owner.State.Sessions=[Owner.Session];
 	const View = new Sidebar.CodexView({},Owner);View.Opened=true;View.Input={value:''};View.ContextElement=Context;View.SelectionPreview={update:()=>{}};
 	View.StatusElement=Root.createDiv(); Owner.can_capture_pdf_box=()=>false; View.PdfBoxButton=Root.createEl("button");
+	View.BookButton=Root.createEl("button");
 	View.NoteSessionBind=Root.createEl('button');View.SessionsElement=Root.createEl('select');
 	for(const Method of ['refresh_controls','refresh_completion','refresh_quote','refresh_activity'])View[Method]=()=>{};
 	try{

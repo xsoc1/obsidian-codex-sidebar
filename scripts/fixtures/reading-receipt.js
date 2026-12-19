@@ -285,6 +285,7 @@ window.reading_case=async function(Width)
 				JointMapped:Links.length===3 && clicked.length===1 && clicked[0][1]===1 && clicked[0][0].join()==="6,20,21,74",
 				JointFits:Root.scrollWidth<=Width+1};
 		},
+		network:async()=>window.testNetwork({Root,User,Answer,Session,View,Path,Width,wait,find}),
 		interrupt:async()=>{
 			User.CompletionStatus="interrupted";Session.Messages=[User];View.refresh();await View.render_messages();await wait();
 			return {KeepInterrupted:!!find(".codex-user .codex-reading-log") && !find(".codex-assistant")};
