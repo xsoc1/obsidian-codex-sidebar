@@ -79,6 +79,16 @@ export function declarations(Text:string, Wanted:ReadonlySet<string>)
 }
 
 const Prefix=/^\s*(?:[-*]\s+)?(?:\*\*)?(?:依据|依据链|推导依据|引用链|依赖关系)\s*[:：](?:\*\*)?\s*/;
+// A combined citation does not tell us which page holds which item.
+// Require independent citations for the theorem and proof in the answer.
+export function joint_proof(Step:string)
+{
+	const M=/^((?:定理|引理|命题|推论)\s*\d+(?:\.\d+)*[a-z]?)(\s*[及与和]其?证明)([ \t]*[（(]\s*PDF\s*第\s*(\d+)\s*[、,，]\s*(\d+)\s*页\s*[）)])/i.exec(Step);
+	if(!M || M[4]===M[5]) { return; }
+	const Label=math_label(M[1]);
+	if(Label) { return {Label,Proof:Label+"的证明",Pages:[Number(M[4]),Number(M[5])],Join:M[2],Suffix:M[3],Length:M[0].length}; }
+}
+
 export function math_chain(Line:string):string[]|undefined
 {
 	if(!Prefix.test(Line) || Line.length>1000) { return; }
@@ -87,13 +97,20 @@ export function math_chain(Line:string):string[]|undefined
 	const Labels:string[]=[];
 	for(const Step of Steps)
 	{
+		const Pair=joint_proof(Step);
+		if(Pair && Pair.Length===Step.length)
+		{
+			if(Labels.includes(Pair.Label) || Labels.includes(Pair.Proof)) { return; }
+			Labels.push(Pair.Label,Pair.Proof);
+			continue;
+		}
 		const Text=Step.replace(/\*\*/g,"").replace(/^\[\[[^|\]]+\.pdf#page=\d+\|(.+)\]\]$/i,"$1")
 			.replace(/[（(]?\s*PDF\s*第\s*\d+\s*页\s*[）)]?/gi,"").trim();
 		const Label=math_label(Text);
 		if(!Label || Labels.includes(Label)) { return; }
 		Labels.push(Label);
 	}
-	return Labels;
+	return Labels.length<=8 ? Labels : undefined;
 }
 
 export function answer_labels(Answer:string):Set<string>

@@ -66,6 +66,21 @@ test("PDF trail uses explicit dependencies and returned pages, never tool order,
  assert.equal(returned_pages(u,refs).has(20),false);
 });
 
+test("theorem and proof grouped on one line need independent matching page receipts and links",()=>{
+ const u=sample();
+ record_read(u,{Kind:"pdf-image",Outcome:"returned",Page:21},Version);
+ u.Sources!.push({...u.Sources![0],Id:"proof",Page:21});
+ const body="由**定理 2.4**（[[教材/讲义.pdf#page=20|PDF 第 20 页]]）可知。\n根据定理 2.4 的证明（[[教材/讲义.pdf#page=21|PDF 第 21 页]]）。\n";
+ const grouped=Text.replace("定理 2.4（PDF 第 20 页）","定理 2.4 及其证明（PDF 第 20、21 页）");
+ const pages=(s:string)=>math_navigation(s,u,u.Sources!).Chains.map(C=>C.map(I=>I.Ref.Page));
+ assert.deepEqual(pages(body+grouped),[[6,20,21,74]]);
+ assert.deepEqual(pages(grouped),[]);
+ assert.deepEqual(pages(body+grouped.replace("20、21","20、22")),[]);
+ assert.deepEqual(pages(body.replace("#page=21","#page=20")+grouped),[]);
+ assert.deepEqual(pages(body.replace("教材/","别处/")+grouped),[]);
+ assert.deepEqual(pages(body+grouped.replace("20、21","20–21")),[]);
+});
+
 test("lookup reuses only same-version completed citations and unambiguously numbered bookmark and text hints; no false reads",async()=>{
  const old=sample(), prior=[old,Answer];
  assert.deepEqual([...earlier_citations(prior,Path,Version).get("定理 2.4")!],[20]);

@@ -273,6 +273,18 @@ window.reading_case=async function(Width)
 				NoHints:!Root.querySelector(".codex-math-anchor[title],.codex-math-anchor[aria-label]"),
 				Preserved:find(".codex-assistant .codex-message-body").textContent===Answer.Text};
 		},
+		joint:async()=>{
+			User.Sources=[...User.Sources,{...User.Sources[1],Page:21,Id:"proof"}];
+			User.Reading={...User.Reading,Entries:[...User.Reading.Entries,{Kind:"pdf-image",Outcome:"returned",Page:21}]};
+			Answer.Text="定理 2.4（PDF 第 20 页）把变化率化成对多项式求导。\n定理 2.4 的证明（PDF 第 21 页）说明了这一步为何成立。\n\n依据：定义 1.2（PDF 第 6 页） → 定理 2.4 及其证明（PDF 第 20、21 页） → 式 (7.1)（PDF 第 74 页）";
+			View.refresh();await View.render_messages();await wait();
+			const Links=Root.querySelectorAll(".codex-math-path .codex-math-anchor"),clicked=[];
+			View.LinkPreview.trail=(L,I)=>clicked.push([L.map(x=>x.Ref.Page),I]);
+			Links[1]?.click();
+			return {JointContents:find(".codex-assistant .codex-message-body").textContent===Answer.Text,
+				JointMapped:Links.length===3 && clicked.length===1 && clicked[0][1]===1 && clicked[0][0].join()==="6,20,21,74",
+				JointFits:Root.scrollWidth<=Width+1};
+		},
 		interrupt:async()=>{
 			User.CompletionStatus="interrupted";Session.Messages=[User];View.refresh();await View.render_messages();await wait();
 			return {KeepInterrupted:!!find(".codex-user .codex-reading-log") && !find(".codex-assistant")};

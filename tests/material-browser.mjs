@@ -89,6 +89,9 @@ try
 			writeFileSync(join(Directory,Name+"-"+Width+".png"),Buffer.from(Shot.data,"base64"));
 		}
 		Report.push({Width,...await run("finishTrail()")});
+		Report.push({Width,...await run("reading_test.joint()")});
+		const Joint=await call("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:Width,height:720,scale:1}});
+		writeFileSync(join(Directory,"joint-"+Width+".png"),Buffer.from(Joint.data,"base64"));
 		Report.push({Width,...await run("reading_test.interrupt()")});
 		await run("reading_test.View.onClose().then(()=>reading_test.Root.remove())");
 	}

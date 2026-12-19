@@ -697,7 +697,8 @@ export default class CodexSidebarPlugin extends Plugin
 		this.registerEvent(this.app.workspace.on("layout-change", () =>
 		{
 			this.sync_pdf_toolbar();
-			if(this.app.workspace.activeLeaf?.view?.getViewType?.()===ViewType && this.NoteSessions?.Shelf.Preview)
+			if(this.app.workspace.activeLeaf?.view?.getViewType?.()===ViewType &&
+				(!this.NoteSessions?.Path || this.NoteSessions.Shelf.Preview))
 			{
 				this.Capture.track_view();
 				this.observe_note_file();
@@ -1055,6 +1056,13 @@ export default class CodexSidebarPlugin extends Plugin
 			await Leaf.setViewState({ type: ViewType, active: true });
 		}
 		await this.app.workspace.revealLeaf(Leaf);
+		// On hot reload the layout can be ready before this leaf becomes
+		// active. Recover the already selected PDF even without file-open.
+		if(!this.NoteSessions?.Path && this.app.workspace.activeLeaf?.view===Leaf.view)
+		{
+			this.Capture.track_view();
+			this.observe_note_file();
+		}
 		this.refresh();
 		if(Connect && !this.needs_api_setup) { void this.ensure_connection().catch(ErrorValue => this.show_error(ErrorValue)); }
 	}

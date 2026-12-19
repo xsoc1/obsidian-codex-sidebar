@@ -32,6 +32,7 @@ export function pdf_citations(Text:string, Pages:ReadonlyMap<number,SourceRefere
 			const Alias=/PDF\s*第\s*([1-9]\d{0,4})\s*页/i.exec(Title);
 			if(Alias && Alias[1]!==N) { return " "; }
 			const Name=Title.replace(/[（(]?\s*PDF\s*第\s*[1-9]\d{0,4}\s*页\s*[）)]?/i,"").trim();
+			if(!Name && Alias && Pages.get(Number(N))?.Path===Path) { return Alias[0]; }
 			Add(Name,Number(N),Path);
 			return " ";
 		});
@@ -48,7 +49,7 @@ export function pdf_citations(Text:string, Pages:ReadonlyMap<number,SourceRefere
 			}
 			else
 			{
-				const First=math_tokens(After).next().value;
+				const First=math_tokens(After.replace(/^的\s*/,"")).next().value;
 				if(First?.At===0) { Add(First.Raw,Number(Page[1])); }
 			}
 		}

@@ -1,6 +1,6 @@
 import type { ChatMessage } from "../history";
 import type { SourceReference } from "../sources";
-import { answer_labels, declarations, math_chain, math_tokens } from "./math-labels";
+import { answer_labels, declarations, joint_proof, math_chain, math_tokens } from "./math-labels";
 import { pdf_citations, type MathLink } from "./math-references";
 import { returned_pages } from "./pdf-reading";
 import { locate_symbol } from "./symbols";
@@ -75,6 +75,14 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 			if(First.Kind==="pdf")
 			{
 				const OnLine=pdf_citations(Line,Pages);
+				for(const Token of math_tokens(Line))
+				{
+					const Pair=joint_proof(Line.slice(Token.At));
+					if(!Pair) { continue; }
+					const A=Links.get(Pair.Label), B=Links.get(Pair.Proof);
+					if(A?.Ref.Page && B?.Ref.Page && A.Ref.Page!==B.Ref.Page &&
+						Pair.Pages.includes(A.Ref.Page) && Pair.Pages.includes(B.Ref.Page)) { OnLine.push(A,B); }
+				}
 				if(!Chain.every(I=>OnLine.some(C=>C.Label===I.Label && C.Ref===I.Ref))) { continue; }
 			}
 			if(Chain.every(I=>(I.Ref.Kind==="pdf")===(First.Kind==="pdf"))) { Chains.push(Chain); }
@@ -100,8 +108,15 @@ export function bind_math_navigation(Root:HTMLElement, Answer:string, User:ChatM
 			const Dest=A.dataset.href, Caption=A.textContent;
 			if(!Dest || !Caption || !/\.pdf#page=\d+$/i.test(Dest)) { continue; }
 			const [Citation]=pdf_citations("[["+Dest+"|"+Caption+"]]",Pages);
-			const Item=Citation && Links.get(Citation.Label);
-			if(!Item || Item.Ref.Id!==Citation.Ref.Id) { continue; }
+			let Item=Citation && Links.get(Citation.Label);
+			if(!Citation && /^PDF\s*第\s*\d+\s*页$/i.test(Caption))
+			{
+				const Ref=Pages.get(Number(Caption.match(/\d+/)?.[0]));
+				if(!Ref || Dest!==Ref.Path+"#page="+Ref.Page) { continue; }
+				const Candidates=[...Links.values()].filter(I=>I.Ref===Ref);
+				if(Candidates.length===1) { Item=Candidates[0]; }
+			}
+			if(!Item || Citation && Item.Ref.Id!==Citation.Ref.Id) { continue; }
 			const Routes=Chains.filter(C=>C.includes(Item));
 			const Route=Routes.length===1 ? Routes[0] : [Item];
 			VerifiedLinks.set(A,()=>Open(Route,Route.indexOf(Item),A));
@@ -130,13 +145,16 @@ export function bind_math_navigation(Root:HTMLElement, Answer:string, User:ChatM
 				if(At>=0) { Items.push({At,Raw:I.Label,Label:I.Label}); }
 			}
 			const Stops:{At:number;End:number;Button:HTMLElement}[]=[];
+			let Paired=0;
 			for(const {Label,Raw,At} of Items.sort((A,B)=>A.At-B.At))
 			{
 				const I=Links.get(Label);
 				if(!I || At<(Stops.at(-1)?.End??0) || !Explicit && Linked.has(Label)) { continue; }
+				const Joint=Explicit ? joint_proof(Line.slice(At)) : undefined;
 				const Suffix=/^[ \t]*[（(]\s*PDF\s*第\s*(\d+)\s*页\s*[）)]/i.exec(Line.slice(At+Raw.length));
 				if(Suffix && Number(Suffix[1])!==I.Ref.Page) { continue; }
-				const End=At+Raw.length+(Suffix?.[0].length??0);
+				const PageText=Joint?.Suffix??Suffix?.[0];
+				const End=At+(Joint?.Length??(Raw.length+(PageText?.length??0)));
 				const Routes=Chains.filter(C=>C.includes(I));
 				const Route=Explicit || (Routes.length===1 ? Routes[0] : [I]);
 				const Index=Route.indexOf(I);
@@ -148,22 +166,28 @@ export function bind_math_navigation(Root:HTMLElement, Answer:string, User:ChatM
 				Button.setAttribute("aria-haspopup","dialog");
 				if(Route.length>1) { Button.setAttribute("aria-description","依据链第 "+(Index+1)+" 项，共 "+Route.length+" 项"); }
 				Button.textContent=Raw;
-				if(Suffix)
+				if(Joint)
+				{
+					Paired++;
+					Button.classList.add("has-proof");
+					Button.appendChild(Doc.createElement("span")).textContent=Joint.Join;
+				}
+				if(PageText)
 				{
 					const Page=Button.appendChild(Doc.createElement("span"));
 					Page.className="codex-math-page";
-					const PageNumber=Suffix[0].match(/第\s*\d+\s*页/)!;
+					const PageNumber=PageText.match(/第[\s\d、,，]+页/)!;
 					if(Explicit)
 					{
 						const Prefix=Page.appendChild(Doc.createElement("span"));
 						Prefix.className="codex-sr-only";
-						Prefix.textContent=Suffix[0].slice(0,PageNumber.index);
+						Prefix.textContent=PageText.slice(0,PageNumber.index);
 						Page.append(PageNumber[0]);
 						const Tail=Page.appendChild(Doc.createElement("span"));
 						Tail.className="codex-sr-only";
-						Tail.textContent=Suffix[0].slice(PageNumber.index!+PageNumber[0].length);
+						Tail.textContent=PageText.slice(PageNumber.index!+PageNumber[0].length);
 					}
-					else { Page.textContent=Suffix[0]; }
+					else { Page.textContent=PageText; }
 				}
 				Button.addEventListener("click",()=>{
 					const S=Doc.getSelection();
@@ -174,7 +198,7 @@ export function bind_math_navigation(Root:HTMLElement, Answer:string, User:ChatM
 				});
 				Stops.push({At,End,Button});Linked.add(Label);
 			}
-			const Path=Explicit && Stops.length===Explicit.length ? Doc.createElement("span") : undefined;
+			const Path=Explicit && Stops.length+Paired===Explicit.length ? Doc.createElement("span") : undefined;
 			if(Path)
 			{
 				Path.className="codex-math-path";

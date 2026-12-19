@@ -325,7 +325,9 @@
 	padding: 4px 0;
 }
 .codex-math-path .codex-math-anchor:is(:hover, :focus-visible) { background: var(--background-modifier-hover); }
-.codex-math-path .codex-math-page { display: block; color: var(--text-muted); font-weight: 400; }
+.codex-math-path .codex-math-anchor.has-proof { flex-grow: 1.85; }
+.codex-math-path .codex-math-page { display: block; color: var(--text-muted); font-weight: 400; text-wrap: balance; }
+.codex-math-path .has-proof > span:first-of-type { display: inline-block; }
 .codex-math-direction { color: var(--text-muted); }
 .codex-math-path.is-long { flex-wrap: wrap; justify-content: start; }
 .codex-math-path.is-long .codex-math-anchor { flex: 0 1 auto; }

@@ -693,6 +693,25 @@ function source_view(Fixture: Awaited<ReturnType<typeof mobile_fixture>>, Path: 
 	return View;
 }
 
+test("revealing a restored sidebar after layout-ready recovers its bound reader even without a file-open",async()=>{
+	const F=await mobile_fixture(),P=F.Instance,W=P.app.workspace;
+	try
+	{
+		const Previous=source_view(F,"讲义.md","原文");
+		F.emit("file-open");await P.NoteSessions.flush();await P.bind_note_session();
+		const Id=P.Session.Id,Before=JSON.stringify(P.NoteSessions.Data);
+		P.configure_note_sessions();assert.equal(P.NoteSessions.Path,null);
+		const Side={view:{getViewType:()=>"codex-sidebar-view"}};
+		W.activeLeaf=null;W.getActiveFile=()=>Previous.file;W.getMostRecentLeaf=()=>({view:Previous});
+		W.getLeavesOfType=(K:string)=>K==="codex-sidebar-view"?[Side]:[];
+		W.revealLeaf=async(L:unknown)=>{W.activeLeaf=L;};
+		await P.open_sidebar(false);
+		assert.equal(P.NoteSessions.Path,"讲义.md");assert.equal(P.Session.Id,Id);
+		assert.equal(P.NoteSessions.Pending,null);assert.equal(JSON.stringify(P.NoteSessions.Data),Before);
+	}
+	finally { P.onunload(); }
+});
+
 test("sidebar focus after closing a temporary document returns to the bound reader, never while that tab remains open",async()=>{
 	const F=await mobile_fixture(),P=F.Instance,W=P.app.workspace;
 	try
