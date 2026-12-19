@@ -37,7 +37,7 @@ window.run_refresh_case=async(Sidebar,Count)=>{
  const Context={Path:'Original.md',Text:'原始来源 '.repeat(400),Kind:'选区',Mode:'阅读',Mapping:'源块',CapturedAt:'original',Truncated:false};
  const Messages=Array.from({length:Count},(_,I)=>({Id:'m'+I,Role:I%2?'assistant':'user',TurnId:'t'+Math.floor(I/2),Text:'原创证明 '+('设线性算子有界, 逐项估计. ').repeat(100),Prompt:I%2?undefined:'原创问题条件 '.repeat(400),Context:I%2?undefined:{...Context},OperationId:I%2?undefined:'op'+I}));
  const Operations=new Map(Messages.filter(M=>M.OperationId).map(M=>[M.OperationId,{Status:'completed',TurnId:M.TurnId,Attempted:true,Input:{Prompt:'不可变输入 '.repeat(400)},Request:{payload:'完整请求 '.repeat(400)}}]));
- const Owner={Session:{Id:'s',Messages},State:{},Capture:{LastView:null},Busy:true,TurnId:Messages.at(-1).TurnId,refresh(){},operation_state:Id=>Operations.get(Id)};
+ const Owner={Session:{Id:'s',Messages},State:{},Capture:{LastView:null},Busy:true,TurnId:Messages.at(-1).TurnId,refresh(){},draft_scope:()=>"desktop",operation_state:Id=>Operations.get(Id)};
  const View=new Sidebar.CodexView({},Owner);View.MessagesElement=List;View.Opened=true;
  await View.render_messages();const Cards=[...List.querySelectorAll('[data-message-id]')];
  const State=()=>View.HistoryStates?.get(JSON.stringify(['desktop','s']));
@@ -45,7 +45,10 @@ window.run_refresh_case=async(Sidebar,Count)=>{
  const PreviousJSON=JSON.stringify;let SerializedBytes=0;const Encode=new TextEncoder();
  JSON.stringify=function(...Args){const Value=PreviousJSON.apply(this,Args);if(typeof Value==='string')SerializedBytes+=Encode.encode(Value).length;return Value;};
  const Times=[],Before=Stats();
- for(let I=0;I<5;I++){const Start=performance.now();View.message_signature();Times.push(performance.now()-Start);}Times.sort((A,B)=>A-B);
+ // The legacy build serialized a separate signature. The current view
+ // computes that same decision as part of its render plan.
+ const signature=View.message_plan?()=>View.message_plan().Signature:()=>View.message_signature();
+ for(let I=0;I<5;I++){const Start=performance.now();signature();Times.push(performance.now()-Start);}Times.sort((A,B)=>A-B);
  const SignBytes=SerializedBytes/5,AfterSign=Stats();SerializedBytes=0;
  const Body=Cards[0].querySelector('.codex-message-body'),Selection=window.getSelection(),Range=document.createRange();Range.selectNodeContents(Body);Selection.removeAllRanges();Selection.addRange(Range);const Selected=Selection.toString();
  window.RenderCalls=0;const OldText=Messages.at(-1).Text;Messages.at(-1).Text+=' 新增十六字符推导, 保持原路线.';View.history_changed?.('s',[Messages.at(-1).Id]);
@@ -53,6 +56,13 @@ window.run_refresh_case=async(Sidebar,Count)=>{
  JSON.stringify=PreviousJSON;
  const Result={count:Count,visible:List.querySelectorAll('[data-message-id]').length,signatureMedianMs:Times[2],signatureSerializedBytes:SignBytes,signatureScannedMessages:(AfterSign.ScannedMessages-Before.ScannedMessages)/5,streamMs:StreamMs,streamSerializedBytes:StreamBytes,streamScannedMessages:AfterStream.ScannedMessages-BeforeStream.ScannedMessages,streamSourceBuilds:AfterStream.SourceBuilds-BeforeStream.SourceBuilds,streamCardRenders:window.RenderCalls,unchangedCardIdentity:Cards[0]===List.querySelector('[data-message-id]'),selectionPreserved:Selection.toString()===Selected};
  if(State()){
+  // Plain incremental text is now painted by TailInk in the existing card.
+  // Count SDK calls as before, but also require the complete text to appear.
+  const Live=Cards.at(-1),Body=Live.querySelector('.codex-message-body');
+  const until=performance.now()+2500;
+  while(Body.textContent!==Messages.at(-1).Text && performance.now()<until)await new Promise(r=>requestAnimationFrame(r));
+  Result.liveTextComplete=Body.textContent===Messages.at(-1).Text;
+  Result.sameLiveCard=Live===List.querySelector('[data-message-id="'+Messages.at(-1).Id+'"]');
   Result.streamVisibleChecks=AfterStream.CheckedMessages-BeforeStream.CheckedMessages;Result.streamNavigationScans=AfterStream.NavigationScans-BeforeStream.NavigationScans;
   let CardRenders=0;const Render=View.render_card.bind(View);View.render_card=(...Args)=>{CardRenders++;return Render(...Args);};
   const Operation=Operations.get(Messages[Count-View.HistoryWindow.Batch].OperationId);Operation.Input.Prompt+=' evidence change';Operation.Request.payload+=' request change';await View.render_messages();Result.operationEvidenceDoesNotRerender=CardRenders===0;
@@ -93,10 +103,12 @@ try
 	await Call("Page.navigate", { url: pathToFileURL(join(Directory, "fixture.html")).href }); await new Promise(R => setTimeout(R, 300));
 	const Value = await Call("Runtime.evaluate", { expression: "(async()=>{const rows=[];for(const count of [240,1000,4000])rows.push({baseline:await run_refresh_case(BaselineSidebar,count),candidate:await run_refresh_case(CandidateSidebar,count)});return rows;})()", awaitPromise: true, returnByValue: true });
 	assert.ok(!Value.exceptionDetails, JSON.stringify(Value.exceptionDetails)); const Rows = Value.result.value;
+	writeFileSync(join(Directory,"rows.json"),JSON.stringify(Rows,null,2));
 	for(const R of Rows)
 	{
 		assert.equal(R.candidate.visible, 12); assert.equal(R.candidate.streamScannedMessages, 0); assert.equal(R.candidate.streamNavigationScans, 0); assert.equal(R.candidate.streamSourceBuilds, 1);
-		assert.equal(R.candidate.streamCardRenders, 1); assert.ok(R.candidate.unchangedCardIdentity && R.candidate.selectionPreserved);
+		assert.equal(R.candidate.streamCardRenders, 0); assert.ok(R.candidate.sameLiveCard && R.candidate.liveTextComplete);
+		assert.ok(R.candidate.unchangedCardIdentity && R.candidate.selectionPreserved);
 		assert.ok(R.candidate.operationEvidenceDoesNotRerender && R.candidate.operationStatusRefreshes);
 		if(R.candidate.count === 240)
 		{

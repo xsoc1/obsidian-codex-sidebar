@@ -11,6 +11,7 @@ import { ExplanationActionBar, explanation_draft, type ExplanationAction } from 
 import type { ChatMessage } from "./history";
 import { sidebar_panel, reveal_sidebar_panel, type SidebarPanel } from "./sidebar-layout";
 import { SidebarContextPanel } from "./sidebar-context-panel";
+import { display_spot, watch_spot } from "./pdf/spot-view";
 import { observe_sidebar_footer } from "./sidebar-footer";
 import { selected_model, run_speed, speed_options, speed_label, tier_label, context_usage, type RunSpeed } from "./controls";
 import { structured_task, question_label } from "./edit/presentation";
@@ -31,6 +32,7 @@ import { recheck_read } from "./interactive/reading-link";
 import { answer_sources, open_source, source_path, render_sources } from "./sources";
 import { reading_details, type PageDraft } from "./reading-log-view";
 import { bind_pdf_pages } from "./interactive/pdf-reading";
+import { bind_math_navigation } from "./interactive/math-navigation";
 import { bind_sidebar_links, SidebarLinkPreview } from "./sidebar-link-preview";
 import { interactive_output } from "./interactive/protocol";
 import { render_interactive } from "./interactive/panel";
@@ -217,7 +219,7 @@ export class CodexView extends ItemView
 		this.SelectionPreview = new SelectionPreview(Root, () => this.clear_material());
 		this.CompletionElement = Root.createDiv({ cls: "codex-completion-proposal" });
 		const Reading = Root.createDiv({ cls: "codex-reading-area" });
-		const ContextPanel = new SidebarContextPanel(Toolbar, Reading);
+		const ContextPanel = new SidebarContextPanel(Toolbar, Reading, Signal=>watch_spot(this.ContextElement,this.Owner.Capture,Signal));
 		this.ContextPanel = ContextPanel;
 		this.ContextElement = ContextPanel.Body.createDiv({ cls: "codex-context" });
 		const ContextBar = ContextPanel.Body.createDiv({ cls: "codex-context-actions" });
@@ -983,7 +985,8 @@ export class CodexView extends ItemView
 		this.refresh_compose_summary();
 		const Reading = !Snapshot && !Material.Quote && this.Owner.State.Settings.AutoCapture ? this.Owner.Capture.reading_path() : null;
 		this.describe_context(Reading);
-		const ControlOwner = JSON.stringify([this.draft_scope(), Session.Id, Reading]);
+		const PointPage = Reading && !this.Owner.Backend ? this.Owner.Capture.Spot?.selected : undefined;
+		const ControlOwner = JSON.stringify([this.draft_scope(), Session.Id, Reading, PointPage]);
 		const ContextKey = this.ContextOwner === ControlOwner && this.ContextValue === Snapshot && this.ContextQuoteValue === Material.Quote ? this.ContextKey : JSON.stringify([ControlOwner, Snapshot, Material.Quote]);
 		this.ContextOwner=ControlOwner;
 		this.ContextValue = Snapshot;
@@ -1019,8 +1022,21 @@ export class CodexView extends ItemView
 				this.ContextElement.createDiv({ text: Reading, cls: "codex-message-context" });
 				if(this.Owner.State.Settings.AttachContext)
 				{
+					if(!this.Owner.Backend && Reading.toLowerCase().endsWith(".pdf"))
+					{
+						const Locator=this.ContextElement.createDiv({cls:"codex-spot-line"});
+						Locator.createDiv({cls:"codex-spot"});
+						if(PointPage)
+						{
+							this.button(Locator,"清除点选",()=>{
+								this.Owner.Capture.Spot.clear(); this.refresh();
+							});
+						}
+						if(this.ContextPanel?.Trigger.getAttribute("aria-expanded")==="true") { display_spot(this.ContextElement,this.Owner.Capture); }
+					}
 					this.ContextElement.createDiv({cls:"codex-reading-hint",text:this.Owner.Backend ?
-						"此连接不会自行读取正文。要问原文，请选段或附图。" : "不预发正文。Codex 可从这里按需补读。"});
+						"此连接不会自行读取正文。要问原文，请选段或附图。" : Reading.toLowerCase().endsWith(".pdf") ?
+						"轻点公式定位，滚动后跟随视野。" : "不预发正文。Codex 可从这里按需补读。"});
 				}
 			}
 			else if(Snapshot && Attachment)
@@ -1082,8 +1098,9 @@ export class CodexView extends ItemView
 				Pages.some(P=>P.Kind==="region") ? "框选 "+Pages.length+" 图" :
 				Pages.length===1 ? "第"+Pages[0].Number+"页图" : "2 张页图" :
 			Snapshot?.PdfTarget?.Kind==="text" ? "PDF 选文" : Snapshot?.Kind;
+		const Point = !this.Owner.Backend && this.Owner.Capture.Spot?.selected;
 		this.ContextPanel?.describe([Material.Quote ? "引用" : "",Attachment].filter(Boolean).join(" + ") ||
-			(Reading && this.Owner.State.Settings.AttachContext ? "仅位置" : "未附带"));
+			(Reading && this.Owner.State.Settings.AttachContext ? (Point ? "已点选" : "仅位置") : "未附带"));
 	}
 
 	reveal_pdf_context(): void { this.ContextPanel?.show(true); }
@@ -1255,7 +1272,11 @@ export class CodexView extends ItemView
 			const Operation = Message.OperationId ? this.Owner.operation_state?.(Message.OperationId) : null;
 			if(Operation)
 			{
-				Card.createDiv({ cls: "codex-operation-state", text: operation_label(Operation.Status), attr: { role: "status" } });
+				if(Operation.Status === "completed" && Message.Role === "user")
+				{
+					Header.createSpan({ cls:"codex-sent-status", text: operation_label(Operation.Status) });
+				}
+				else { Card.createDiv({ cls: "codex-operation-state", text: operation_label(Operation.Status), attr: { role: "status" } }); }
 				if(Operation.Error) { const Details = Card.createEl("details"); Details.createEl("summary", { text: "操作详情" }); Details.createDiv({ text: Operation.Error }); }
 				if(["local", "received"].includes(Operation.Status) && Operation.Attempted === false && Message.OperationId)
 				{
@@ -1314,7 +1335,9 @@ export class CodexView extends ItemView
 				}).disabled = this.input_blocked();
 				this.button(Header, "重新发送", () => void this.Owner.resend_message(Message.Id)).disabled = this.input_blocked();
 			}
-			if(Message.ContextLabel)
+			const Ledger = Message.Role === "user" ? Message.InputLedger : undefined;
+			const Sent = !!Ledger && !!(Message.TurnId || Operation?.TurnId);
+			if(Message.ContextLabel && !Sent)
 			{
 				Card.createDiv({ cls: "codex-message-context", text: Message.ContextLabel });
 			}
@@ -1322,13 +1345,6 @@ export class CodexView extends ItemView
 			{
 				const S=Message.Context;
 				this.button(Card,"查看本轮对读材料",()=>{ try { preview_pair(this.app,S); } catch(E) { new Notice(error_text(E)); } });
-			}
-			if(Message.Role === "user" && Message.InputLedger)
-			{
-				const Scope = this.draft_scope(), SessionId = this.Owner.Session.Id;
-				const Delivery = Message.TurnId || Operation?.TurnId ? "submitted" : Operation?.Attempted === false || Operation && ["local", "queued", "received"].includes(Operation.Status) ? "prepared" : "unknown";
-				render_input_ledger(Card, Message.InputLedger, { Messages: this.Owner.Session.Messages, Identity: { Scope: Message.InputLedger.Identity?.Scope ?? Scope, SessionId, OperationId: Message.OperationId ?? "" }, NavigationScope: Scope, Delivery,
-					Reveal: Target => { if(Target.Scope === this.draft_scope() && Target.SessionId === this.Owner.Session.Id) { void this.reveal_message(Target.MessageId); } } });
 			}
 			if(Message.Role === "user" && Message.Quote)
 			{
@@ -1402,7 +1418,8 @@ export class CodexView extends ItemView
 					await MarkdownRenderer.render(this.app, Message.Text || "...", Body, Path, RenderComponent);
 					const Directory = (P: string) => P.slice(0, P.lastIndexOf("/") + 1), Moved = (Source?.Sources ?? answer_sources(Messages, Message)).some(Ref => Ref.Path === Path && Ref.CurrentPath && Directory(Ref.CurrentPath) !== Directory(Path)), Missing = !!Path && typeof this.app?.vault?.getFileByPath === "function" && !this.app.vault.getFileByPath(Path);
 					if(WorkUser?.Context?.Pair && Message.Role==="assistant" && Message.Phase!=="commentary" && Message.CompletionStatus==="completed" && (!Message.BackendResult || Message.BackendResult.Status==="completed")) { render_pair_result(this.app, Body, Card, WorkUser.Context, Message.Text); }
-					bind_sidebar_links(Body, RenderComponent, this.LinkPreview, Path, Moved || Missing);
+					const VerifiedLinks=new Map<HTMLAnchorElement,()=>void>();
+					bind_sidebar_links(Body, RenderComponent, this.LinkPreview, Path, Moved || Missing,VerifiedLinks);
 					if(Message.Role === "assistant")
 					{
 						bind_answer_blocks(Body, Message.Text, MessageKey);
@@ -1461,11 +1478,19 @@ export class CodexView extends ItemView
 							});
 							RenderComponent.register(Dispose);
 						}
-						if(WorkUser?.Reading && !WorkTask && Message.CompletionStatus==="completed" && Message.Phase!=="commentary")
+						if(WorkUser && !WorkTask && Message.CompletionStatus==="completed" && Message.Phase!=="commentary" &&
+							(!Message.BackendResult || Message.BackendResult.Status==="completed"))
 						{
-							bind_pdf_pages(Body,WorkUser,Source?.Sources ?? answer_sources(Messages,Message),(Ref,Trigger,Range)=>{
-								if(Active()) { this.LinkPreview.source(Ref,Trigger,Range); }
-							});
+							const Refs=Source?.Sources ?? answer_sources(Messages,Message);
+							bind_math_navigation(Body,OriginalText,WorkUser,Refs,(Route,Index,Trigger)=>{
+								if(Active()) { this.LinkPreview.trail(Route,Index,Trigger); }
+							},VerifiedLinks);
+							if(WorkUser.Reading)
+							{
+								bind_pdf_pages(Body,WorkUser,Refs,(Ref,Trigger,Range)=>{
+									if(Active()) { this.LinkPreview.source(Ref,Trigger,Range); }
+								});
+							}
 						}
 					}
 				}
@@ -1473,6 +1498,16 @@ export class CodexView extends ItemView
 			else
 			{
 				Body.setText(Message.Task ? question_label(Message.Task) : Message.Text);
+			}
+			if(Ledger)
+			{
+				const Scope = this.draft_scope(), SessionId = this.Owner.Session.Id;
+				const Delivery = Sent ? "submitted" : Operation?.Attempted === false || Operation && ["local", "queued", "received"].includes(Operation.Status) ? "prepared" : "unknown";
+				const Label = Message.ContextLabel, Path = Message.Context?.Path;
+				const Hint = Path && Label?.startsWith(Path) ? Label.slice(Path.length).replace(/^[ ·/]+/, "") : Label;
+				render_input_ledger(Card, Ledger, { Messages: this.Owner.Session.Messages, Identity: { Scope: Ledger.Identity?.Scope ?? Scope, SessionId, OperationId: Message.OperationId ?? "" }, NavigationScope: Scope, Delivery,
+					Compact: { Context: Label, Hint: Hint?.replace(/ · 仅位置$/,"") },
+					Reveal: Target => { if(Target.Scope === this.draft_scope() && Target.SessionId === this.Owner.Session.Id) { void this.reveal_message(Target.MessageId); } } });
 			}
 			if(Unanswered)
 			{

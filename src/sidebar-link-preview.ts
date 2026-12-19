@@ -1,8 +1,9 @@
 import { Component, MarkdownRenderer, Modal, parseLinktext, resolveSubpath, type App, type TFile } from "obsidian";
 import { markdown_blocks } from "./markdown-blocks";
 import { locate_source, open_source, safe_source_path, type SourceReference } from "./sources";
-import { error_text } from "./ui-helpers";
+import { accessible_name, error_text } from "./ui-helpers";
 import { open_pdf_preview, render_pdf_page } from "./pdf/page-preview";
+import type { MathLink } from "./interactive/math-references";
 
 interface PreviewTarget
 {
@@ -13,10 +14,13 @@ interface PreviewTarget
 	LastLine?: number;
 	Note?: string;
 	PdfRange?: readonly SourceReference[];
+	Trail?: readonly MathLink[];
+	Index?:number;
 	Open: (PageIndex?: number) => Promise<unknown>;
 }
 
-export function bind_sidebar_links(Body: HTMLElement, ComponentValue: Component, Preview: SidebarLinkPreview, SourcePath: string, Unreliable = false): void
+export function bind_sidebar_links(Body: HTMLElement, ComponentValue: Component, Preview: SidebarLinkPreview, SourcePath: string, Unreliable = false,
+	Verified?:ReadonlyMap<HTMLAnchorElement,()=>void>): void
 {
 	ComponentValue.registerDomEvent(Body, "click", Event =>
 	{
@@ -28,6 +32,8 @@ export function bind_sidebar_links(Body: HTMLElement, ComponentValue: Component,
 		if(SourcePath && !Unreliable && (Event.ctrlKey || Event.metaKey || Event.shiftKey || Event.altKey)) { return; }
 		Event.preventDefault();
 		Event.stopImmediatePropagation();
+		const Open=Verified?.get(Link);
+		if(Open) { Open(); return; }
 		Preview.link(Destination, Link.classList.contains("internal-link") && !!Link.dataset.href, Unreliable ? "" : SourcePath, Link);
 	}, { capture: true });
 }
@@ -61,6 +67,33 @@ export class SidebarLinkPreview
 	constructor(private AppValue: App) {}
 
 	close(): void { this.Active?.close(); }
+
+	// This path receives only the caller's resolved sources. An arbitrary
+	// number in prose can never extend a range or supply an extra file.
+	trail(Items:readonly MathLink[], Index:number, Trigger:HTMLElement):void
+	{
+		const Ref=Items[Index]?.Ref;
+		if(!Ref) { return; }
+		this.show(Items[Index].Label,Trigger,async()=>{
+			const Path=safe_source_path(Ref.CurrentPath??Ref.Path);
+			const File=this.AppValue.vault.getFileByPath(Path);
+			if(!File || !Ref.PathExact || !Ref.Version) { throw Error("找不到当时的原文，无法核对条目"); }
+			if(Ref.Kind==="pdf")
+			{
+				const PdfRange=Items.map(I=>I.Ref);
+				if(File.extension.toLowerCase()!=="pdf" || PdfRange.some(R=>!R.PathExact || R.Kind!=="pdf" || !R.Page ||
+					R.Purpose!=="read" || R.Host!=="desktop-read" || R.VersionKind!=="pdf-bytes" || R.Version!==Ref.Version ||
+					R.Path!==Ref.Path || (R.CurrentPath??R.Path)!==Path)) { throw Error("无法核对依据页，未跳转"); }
+				return {File,Trail:Items,Index,PdfRange,Open:(N=Index)=>open_source(this.AppValue,PdfRange[N])};
+			}
+			let Markdown:string|undefined;
+			const Target=await locate_source(this.AppValue,Ref,Text=>{ Markdown=Text; });
+			if(Target.Status!=="exact" || Target.Line===undefined || !Markdown || File.extension.toLowerCase()!=="md")
+			{ throw Error("原文或版本已变化，无法按旧条目定位"); }
+			return {File,Trail:Items,Index,Markdown,Line:Target.Line,
+				LastLine:Ref.LineEnd??Target.Line+(Ref.Anchor?.split("\n").length??1)-1,Open:()=>open_source(this.AppValue,Ref)};
+		});
+	}
 
 	link(Linktext: string, NativeLinktext: boolean, SourcePath: string, Trigger: HTMLElement): void
 	{
@@ -105,6 +138,8 @@ export class SidebarLinkPreview
 
 	source(Ref: SourceReference, Trigger?: HTMLElement, Range?: readonly SourceReference[]): void
 	{
+		if(!Range && Ref.Kind==="pdf" && Ref.Host==="desktop-read" && Ref.Purpose==="read" && Ref.Page &&
+			Ref.PathExact && Ref.VersionKind==="pdf-bytes" && Ref.Version) { Range=[Ref]; }
 		this.show("来源预览", Trigger, async () =>
 		{
 			if(Range)
@@ -157,7 +192,7 @@ export class SidebarLinkPreview
 				const { File, Subpath } = Target, Type = File.extension.toLowerCase();
 				Dialog.setTitle(File.basename);
 				Detail.setText(File.path);
-				let PageIndex = 0;
+				let PageIndex = Target.Index??0;
 				const Open = Footer.createEl("button", { text: "打开原文", cls: "mod-cta", attr: { type: "button" } });
 				Open.addEventListener("click", async () =>
 				{
@@ -166,6 +201,35 @@ export class SidebarLinkPreview
 					catch(ErrorValue) { if(this.Active === Dialog) { Status.setText(error_text(ErrorValue)); Open.disabled = false; } }
 				});
 				Status.setText(Target.Note ?? "");
+				const Trail=Target.Trail;
+				let Selector:HTMLSelectElement|undefined;
+				if(Trail && Trail.length>1)
+				{
+					const Bar=Dialog.contentEl.ownerDocument.createElement("div");
+					Bar.className="codex-math-trail";
+					Body.before(Bar);
+					const Prev=Bar.createEl("button",{cls:"codex-math-prev",attr:{type:"button"}});
+					accessible_name(Prev,"上一项");
+					const List=Bar.createEl("select");
+					accessible_name(List,"推导依据，从依据到应用");
+					const Next=Bar.createEl("button",{cls:"codex-math-next",attr:{type:"button"}});
+					accessible_name(Next,"下一项");
+					for(const Item of Trail)
+					{
+						List.createEl("option",{text:Item.Label+(Item.Ref.Page?" · 第 "+Item.Ref.Page+" 页":"")});
+					}
+					List.selectedIndex=PageIndex;
+					const Sync=()=>{ Prev.disabled=List.selectedIndex<=0; Next.disabled=List.selectedIndex===Trail.length-1; };
+					Prev.addEventListener("click",()=>{ List.selectedIndex--; List.dispatchEvent(new Event("change")); });
+					Next.addEventListener("click",()=>{ List.selectedIndex++; List.dispatchEvent(new Event("change")); });
+					List.addEventListener("change",()=>{
+						Sync();
+						if(!Target.PdfRange && Trigger && this.Active===Dialog) { this.trail(Trail,List.selectedIndex,Trigger); }
+					});
+					Sync();
+					Selector=List;
+				}
+				else if(Trail) { Dialog.setTitle(Trail[0].Label); }
 				if(Target.Markdown !== undefined && Type === "md")
 				{
 					const Excerpt = preview_excerpt(Target.Markdown, Target.Line);
@@ -179,18 +243,23 @@ export class SidebarLinkPreview
 				{
 					const Pages = Target.PdfRange;
 					Detail.addClass("codex-preview-range");
-					const Picker = Detail.createEl("label", { text: "预览 " }).createEl("select");
-					for(const Ref of Pages) { Picker.createEl("option", { text: `第 ${Ref.Page} 页` }); }
+					const Picker = Selector ?? Detail.createEl("label", { text: "预览 " }).createEl("select");
+					if(!Selector) { for(const Ref of Pages) { Picker.createEl("option", { text: `第 ${Ref.Page} 页` }); } }
+					if(Pages.length===1) { Picker.parentElement!.hidden=true; }
 					Picker.disabled = Open.disabled = true;
 					Status.setText("正在核对 PDF 版本…");
 					const Pdf = await open_pdf_preview(this.AppValue, File, Abort.signal, Pages[0].Version);
 					if(this.Active !== Dialog) { return; }
 					const Canvas = Body.createEl("canvas", { cls: "codex-link-preview-pdf", attr: { role: "img" } });
+					const Mode=Pages.some(R=>R.Region) ? Detail.createEl("button",{text:"查看整页",attr:{type:"button"}}) : undefined;
+					let Whole=false;
 					let Drawing = false;
 					const Draw = async () =>
 					{
 						const Index = Picker.selectedIndex, Page = Pages[Index]?.Page;
 						if(Drawing || !Page || this.Active !== Dialog) { return; }
+						if(Mode) { Mode.hidden=!Pages[Index].Region; Mode.disabled=true; Mode.setText(Whole?"查看局部":"查看整页"); }
+						const Crop=Whole?undefined:Pages[Index].Region;
 						Drawing = Open.disabled = true;
 						// Keep the previous canvas footprint while paging, without
 						// showing a page under another page's selected label.
@@ -198,25 +267,26 @@ export class SidebarLinkPreview
 						Body.setAttribute("aria-busy", "true");
 						try
 						{
-							await Pdf.draw(Page, Canvas);
+							await Pdf.draw(Page, Canvas, Crop);
 							if(this.Active !== Dialog || Picker.selectedIndex !== Index) { return; }
 							PageIndex = Index;
-							Canvas.setAttribute("aria-label", `PDF 第 ${Page} 页`);
+							Canvas.setAttribute("aria-label", `PDF 第 ${Page} 页`+(Crop?" · 局部图":""));
 							Canvas.style.visibility = "";
 							Open.disabled = false;
 							Body.scrollTop = 0;
-							Status.setText("");
+							Status.setText([Pages.length===1 ? "PDF 第 "+Page+" 页" : "", Crop?"提问时的局部图":Pages[Index].Region?"原文整页":""].filter(Boolean).join(" · "));
 						}
 						catch(E) { if(this.Active === Dialog) { Status.setText(error_text(E)); } }
 						finally
 						{
 							Drawing = false;
 							if(Picker.selectedIndex !== Index) { void Draw(); }
-							else { Body.removeAttribute("aria-busy"); }
+							else { Body.removeAttribute("aria-busy"); if(Mode) { Mode.disabled=false; } }
 						}
 					};
 					Picker.disabled = false;
-					Picker.addEventListener("change", Draw);
+					Picker.addEventListener("change",()=>{ Whole=false; void Draw(); });
+					Mode?.addEventListener("click",()=>{ Whole=!Whole; void Draw(); });
 					await Draw();
 				}
 				else if(Type === "pdf")

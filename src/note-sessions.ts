@@ -72,6 +72,13 @@ export class NoteSessions
 		this.Path = Path; this.Manual = false; this.Error = ""; this.Reason = "";
 		this.Pending = this.Data.Enabled ? Path : null; this.Host.changed();
 	}
+	// Reloading while the sidebar owns focus provides no file-open event.
+	// Rehydrate only the already active binding; never switch or save here.
+	restore_reader(Path:string|null):void
+	{
+		if(this.Closed || this.Path || this.Pending || this.Manual || this.Switching || !valid_path(Path)) { return; }
+		if(this.Data.Links.some(L=>L.Path===Path && L.SessionId===this.Host.active())) { this.Path=Path; }
+	}
 	manual(): void { this.Manual = true; this.Pending = null; this.Reason = ""; this.Host.changed(); }
 	bind_current(): void
 	{

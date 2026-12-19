@@ -8,6 +8,7 @@ export interface InputLedgerViewOptions
 	Identity?: HistoryLedgerIdentity;
 	NavigationScope?: string;
 	Preview?: boolean;
+	Compact?: { Context?: string; Hint?: string };
 	Delivery?: "prepared" | "submitted" | "unknown";
 	Reveal?: (Target: { Scope: string; SessionId: string; MessageId: string }) => void;
 }
@@ -18,14 +19,38 @@ function read_range(Records: HistoryReadRecord[]): string
 }
 export function render_input_ledger(Root: HTMLElement, Ledger: HistoryInputLedger, Options: InputLedgerViewOptions = {}): void
 {
+	const Details = Root.createEl("details", { cls: "codex-input-ledger" });
+	const Prepared = Options.Preview || Options.Delivery === "prepared";
+	const Heading = Prepared ? "发送前历史材料预览 (尚未发送)" : Options.Delivery === "unknown" ? "本轮历史材料 (提交待核对)" : "本轮历史覆盖";
+	const Compact = !Prepared && Options.Delivery === "submitted" && Options.Compact;
+	if(!Compact)
+	{
+		Details.createEl("summary", { text: Heading });
+		render_materials(Details, Ledger, Options, !!Prepared);
+		return;
+	}
+	Details.addClass("codex-sent-material");
+	Details.createEl("summary", { text: Compact.Hint ? "本轮材料 · " + Compact.Hint : Heading });
+	// A closed ledger can contain 160 source rows. Build them only on the
+	// first open, still bound to the saved identity and the original session.
+	const Expand = () =>
+	{
+		if(!Details.open) { return; }
+		Details.removeEventListener("toggle", Expand);
+		if(Compact.Context) { Details.createDiv({ cls: "codex-message-context", text: Compact.Context }); }
+		if(Compact.Hint) { Details.createEl("strong", { text: Heading }); }
+		render_materials(Details, Ledger, Options, false);
+	};
+	Details.addEventListener("toggle", Expand);
+}
+
+function render_materials(Details: HTMLElement, Ledger: HistoryInputLedger, Options: InputLedgerViewOptions, Prepared: boolean):void
+{
 	const Stored = Ledger as HistoryMaterialLedger;
 	const Labels = Stored.MaterialLabels ?? (Options.Messages ? capture_history_ledger(Ledger, Options.Messages, Options.Identity ?? { Scope: "", SessionId: "", OperationId: "" }).MaterialLabels : []);
 	const Included = new Set(Ledger.IncludedMessageIds), Omitted = new Set(Ledger.OmittedMessageIds);
 	const Reads = !Options.Preview && same_ledger_identity(Stored.Identity, Options.Identity) ? (Stored.ReadRecords ?? []).filter(R => same_ledger_identity(R, Options.Identity)).slice(0, HistoryLedgerLimits.Reads) : [];
 	const Ids = [...new Set([...Included, ...(Ledger.DeferredMaterials ?? []).map(M => M.MessageId), ...Reads.map(R => R.MessageId), ...Omitted])].slice(0, HistoryLedgerLimits.Labels);
-	const Details = Root.createEl("details", { cls: "codex-input-ledger" });
-	const Prepared = Options.Preview || Options.Delivery === "prepared";
-	Details.createEl("summary", { text: Prepared ? "发送前历史材料预览 (尚未发送)" : Options.Delivery === "unknown" ? "本轮历史材料 (提交待核对)" : "本轮历史覆盖" });
 	Details.createDiv({ text: `已纳入 ${Ledger.IncludedMessageIds.length} 条历史; 未重放 ${Ledger.OmittedMessageCount} 条; 待按原文版本补读 ${Ledger.DeferredMaterials?.length ?? 0} 项` });
 	Details.createDiv({ cls: "codex-message-context", text: Prepared ? "这是待发送输入的预算记录; 尚未向模型提交." : Options.Delivery === "unknown" ? "这是原请求构造的材料范围; 提交结果待核对, 不推断正文已送达. 实际补读状态单独列出." : "记录本轮提供范围; 不代表模型已理解或核验数学正确性. 仅有补读定位不代表模型已读取正文." });
 	for(const Id of Ids)

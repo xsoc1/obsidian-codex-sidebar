@@ -9,6 +9,18 @@ function fixture(Local = new Map<string, string>(), Scope = "desktop")
 	return { Router, Local, Sessions, Activated, active: () => Active, block: (Reason: string) => Blocked = Reason };
 }
 
+test("reloading a focused sidebar can restore the active reader without switching or overwriting manual selection", async()=>{
+	const F=fixture();
+	F.Router.observe("课本.pdf");F.Router.bind_current();
+	const Before=new Map(F.Local),Restart=fixture(F.Local);
+	Restart.Router.restore_reader("另一份.pdf");assert.equal(Restart.Router.Path,null);
+	Restart.Router.restore_reader("课本.pdf");await Restart.Router.flush();
+	assert.equal(Restart.Router.Path,"课本.pdf");assert.equal(Restart.Router.Pending,null);
+	assert.deepEqual(Restart.Activated,[]);assert.deepEqual(F.Local,Before);
+	const Manual=fixture(F.Local);Manual.Router.manual();Manual.Router.restore_reader("课本.pdf");
+	assert.equal(Manual.Router.Path,null);
+});
+
 test("note detection ignores sidebar/settings focus and unsafe paths while accepting reading/editing Markdown and PDF", () =>
 {
 	assert.equal(note_file_path({ getViewType: () => "markdown", file: { path: "course/A.md" } }), "course/A.md");

@@ -68,7 +68,24 @@ window.reading_case=async function(Width)
 	const Log=()=>find(".codex-answer-sources");
 	Report.DefaultClosed=!Log().open&&Log().querySelector("summary").textContent.includes("无文字层");
 	window.reading_test={Root,View,Report,
+		spot:async()=>{
+			Nav.open=false;
+			Owner.Capture.Spot={selected:63,clear(){this.selected=null;}};
+			Owner.Capture.reading_position=()=>Sidebar.position_snapshot(Path,"阅读",{Page:63,
+				View:{Left:.05,Top:.45,Right:1,Bottom:1,Rotation:0,Point:Owner.Capture.Spot.selected?{X:.64,Y:.8}:undefined}});
+			View.refresh();await wait();
+			const B=find(".codex-context-trigger"),Closed=find(".codex-context-popover").hidden;
+			B.click();await wait();
+			const Pin=find(".codex-spot-point");
+			return {SpotClosed:Closed,SpotMatch:B.textContent.includes("已点选")&&find(".codex-spot")?.textContent.includes("第 63 页 · 下部点选")&&
+				!!Pin&&Pin.style.left==="64%"&&Pin.style.top==="80%"&&Root.scrollWidth<=Width+1};
+		},
 		open:async()=>{
+			const Clear=Array.from(Root.querySelectorAll("button")).find(E=>E.textContent==="清除点选");
+			Clear.click();await wait();
+			Report.PositionRestored=!find(".codex-spot-point")&&find(".codex-context-trigger").textContent.includes("仅位置");
+			View.ContextPanel.hide();
+			delete Owner.Capture.Spot;delete Owner.Capture.reading_position;
 			Nav.open=false;Log().open=true;await wait();
 			View.MessagesElement.scrollTop=View.MessagesElement.scrollHeight;
 			Report.Fit=Root.scrollWidth<=Width+1 && find(".codex-reading-log").scrollWidth<=Width+1;
@@ -184,6 +201,77 @@ window.reading_case=async function(Width)
 				return {Exact,Stale,Restored:document.activeElement===A};
 			};
 			return {Qualified,Selected,Fits};
+		},
+		chapter:async()=>{
+			const bytes=new TextEncoder().encode("cross-chapter fixture");
+			const digest=await crypto.subtle.digest("SHA-256",bytes);
+			const V=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+			const file={path:Path,basename:"特征线",extension:"pdf",stat:{size:bytes.length,mtime:1}};
+			const drawn=[],opened=[];let reads=0,changed=false;
+			const Preview=View.LinkPreview;
+			Preview.AppValue={vault:{getFileByPath:p=>p===Path?file:null,readBinary:async()=>{
+				reads++;return changed?new ArrayBuffer(bytes.length):bytes.slice().buffer;
+			}},workspace:{openLinkText:async p=>opened.push(p)}};
+			window.previewPdf={getDocument:()=>({destroy:async()=>{},promise:Promise.resolve({numPages:96,getPage:async n=>({
+				getViewport:({scale})=>({width:400*scale,height:500*scale}),render:({canvasContext:c,transform})=>({
+					promise:wait().then(()=>{
+						drawn.push([n,!!transform]);c.fillStyle="#fcfaf6";c.fillRect(0,0,c.canvas.width,c.canvas.height);
+						c.scale(2,2);c.fillStyle="#264f61";c.font="21px sans-serif";
+						c.fillText(({74:"式 (7.1)",20:"定理 2.4　平移与求导",6:"定义 1.2　线性泛函"})[n],30,40);
+						c.fillStyle="#171717";c.font="24px serif";
+						c.fillText(({74:"f(x) = x³ − 4x² + 7x + 11",20:"T(f) = Λ(f′)",6:"Λ(f) = 2f(−1) − 3f(2) + 5f′(0)"})[n],35,90);
+					})
+				})
+			})})})};
+			const region={X:0,Y:.57,Width:1,Height:.21,Rotation:0,Scale:2,PageWidth:400,PageHeight:500};
+			const Pages=[74,20,6];
+			User.Sources=Pages.map(Page=>({Id:"chapter-"+Page,Kind:"pdf",Purpose:"read",Host:"desktop-read",Path,PathExact:true,Page,
+				Version:V,VersionKind:"pdf-bytes",Mapping:"PDF页图",CapturedAt:"2026-01-01T00:00:00Z",Truncated:Page===74,
+				...(Page===74?{ImageKind:"region",Region:region}:{ImageKind:"page"})}));
+			User.Context=Sidebar.position_snapshot(Path,"阅读",{Page:74,View:{Left:0,Right:1,Top:.45,Bottom:1,Rotation:0,Point:{X:.4,Y:.675}}});
+			User.ContextLabel=Path+" · PDF 第 74 页 · 下部点选 · 仅位置";
+			User.Reading={...User.Reading,PdfVersion:V,Entries:Pages.map(Page=>({Kind:"pdf-image",Outcome:"returned",Page,Partial:Page===74}))};
+			User.Text="这里为什么要用二阶导数？";User.OperationId="op";User.CompletionStatus="completed";
+			Owner.operation_state=()=>({Status:"completed"});
+			User.InputLedger={IncludedMessageIds:[],OmittedMessageIds:Array.from({length:160},(_,i)=>"o"+i),
+				OmittedMessageCount:160,MaterialLabels:[],ActualUtf8Bytes:2200,Utf8Budget:64000,ReportedModelWindow:null};
+			Answer.Text="定理 2.4 先对函数求导。把导函数代入定义 1.2，原来的一阶导数就变成了二阶导数。\n\n依据：定义 1.2（PDF 第 6 页） → 定理 2.4（PDF 第 20 页） → 式 (7.1)（PDF 第 74 页）";
+			View.refresh();await View.render_messages();await wait();
+			const Ledger=find(".codex-input-ledger"), A=Array.from(Root.querySelectorAll(".codex-math-anchor"));
+			const Empty=Ledger&&!Ledger.open&&!Ledger.querySelector(".codex-ledger-material")&&Ledger.querySelector("summary").textContent.includes("下部点选");
+			Ledger.open=true;await wait();
+			const BuiltOnce=Ledger.querySelectorAll(".codex-ledger-material").length===160 && Ledger.textContent.includes(User.ContextLabel);
+			Ledger.open=false;await wait();Ledger.open=true;await wait();
+			const Kept=Ledger.querySelectorAll(".codex-ledger-material").length===160;
+			Ledger.open=false;await wait();View.MessagesElement.scrollTop=0;
+			const Term=A.find(E=>E.textContent==="定理 2.4");
+			const S=window.getSelection();S.selectAllChildren(Term);Term.click();
+			const Copyable=!Preview.Active && S.toString()==="定理 2.4";S.removeAllRanges();
+			window.previewTrail=async()=>{
+				Term.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}));await Preview.Active.ready;
+				const Panel=Preview.Active.contentEl, Select=Panel.querySelector(".codex-math-trail select");
+				const buttons=Panel.querySelectorAll(".codex-math-trail button");
+				const Exact=Select.selectedIndex===1 && drawn[0][0]===20 && Select.options.length===3;
+				const move=async i=>{buttons[i].click();for(let k=0;k<15 && Panel.querySelector("[aria-busy]");k++){await wait();}};
+				await move(0);const Prior=Select.selectedIndex===0 && buttons[0].disabled && drawn.at(-1)[0]===6;
+				await move(1);await move(1);
+				const Focus=drawn.at(-1).join()==="74,true"&&buttons[1].disabled&&Panel.textContent.includes("提问时的局部图");
+				Panel.querySelector(".codex-preview-range button").click();await wait();await wait();
+				const Whole=drawn.at(-1).join()==="74,false";
+				await move(0);
+				window.finishTrail=async()=>{
+					Panel.querySelector(".mod-cta").click();await wait();
+					const Page=opened.join()===Path+"#page=20",Before=drawn.length;
+					changed=true;Term.click();await Preview.Active.ready;
+					const Stale=Preview.Active.contentEl.textContent.includes("版本已变化")&&drawn.length===Before;
+					Preview.close();await wait();
+					return {Page,StaleMath:Stale,FocusRestored:document.activeElement===Term};
+				};
+				return {MathOrder:Exact&&Prior,FocusCrop:Focus&&Whole,OneLoad:reads===1,TrailFit:Panel.scrollWidth<=Panel.clientWidth+1};
+			};
+			return {Lazy:!!Empty&&BuiltOnce&&Kept,Copyable,ChapterFit:Root.scrollWidth<=Width+1,
+				NoHints:!Root.querySelector(".codex-math-anchor[title],.codex-math-anchor[aria-label]"),
+				Preserved:find(".codex-assistant .codex-message-body").textContent===Answer.Text};
 		},
 		interrupt:async()=>{
 			User.CompletionStatus="interrupted";Session.Messages=[User];View.refresh();await View.render_messages();await wait();

@@ -18,7 +18,7 @@ interface PdfDocument
 	getPageIndex(Ref: object): Promise<number>;
 }
 export interface Bookmark { title:string; page:number|null; depth:number }
-export type OutlineReader = (Query:string, Offset:number, Check:()=>void)=>Promise<{
+export type OutlineReader = (Query:string, Offset:number, Check:()=>void, Match?:(Title:string)=>boolean)=>Promise<{
 	outline:Bookmark[]; has_bookmarks:boolean; next_offset?:number;
 }>;
 
@@ -64,7 +64,7 @@ const normalized=(S:string)=>S.normalize("NFKC").toLowerCase().replace(/\s+/g,""
 export function pdf_outline(Doc:PdfDocument):OutlineReader
 {
 	let Roots:OutlineNode[]|undefined;
-	return async (Query,Offset,Check)=>
+	return async (Query,Offset,Check,Match)=>
 	{
 		Check();
 		try { Roots ??= await Doc.getOutline?.() ?? []; }
@@ -75,7 +75,7 @@ export function pdf_outline(Doc:PdfDocument):OutlineReader
 		for(const {Title,Dest,Depth} of headings(Roots))
 		{
 			has_bookmarks=true;
-			if(Key && !normalized(Title).includes(Key)) { continue; }
+			if(Match ? !Match(Title) : Key && !normalized(Title).includes(Key)) { continue; }
 			if(Matching++<Offset) { continue; }
 			if(outline.length===24) { return {outline,has_bookmarks,next_offset:Offset+outline.length}; }
 			outline.push({title:Title,page:await destination(Doc,Dest,Check),depth:Depth});

@@ -1,5 +1,5 @@
 import { loadPdfJs, type App, type TFile } from "obsidian";
-import { pdf_hash } from "./types";
+import { pdf_hash, validate_region, type PdfRegion } from "./types";
 
 export const PdfByteLimit = 80 * 1024 * 1024;
 
@@ -38,19 +38,23 @@ export async function open_pdf_preview(AppValue: App, File: TFile, Signal: Abort
 	{
 		const Document = await Loading.promise;
 		Check();
-		const draw = async (NumberValue: number, Canvas: HTMLCanvasElement) =>
+		const draw = async (NumberValue: number, Canvas: HTMLCanvasElement, Crop?:PdfRegion) =>
 		{
 			Check();
 			if(Destroyed) { throw Error("PDF 预览已关闭"); }
 			if(!Number.isSafeInteger(NumberValue) || NumberValue < 1) { throw Error("PDF 链接页码无效"); }
 			if(NumberValue > Document.numPages) { throw Error("PDF 链接页码超出文件范围"); }
-			const Page = await Document.getPage(NumberValue), Base = Page.getViewport({ scale: 1 });
+			if(Crop) { validate_region(Crop,true); }
+			const Rotation=Crop ? {rotation:Crop.Rotation} : {};
+			const Page = await Document.getPage(NumberValue), Base = Page.getViewport({ scale: 1, ...Rotation });
 			Check();
-			const Viewport = Page.getViewport({ scale: Math.min(2, 1_200 / Math.max(Base.width, Base.height)) });
-			Canvas.width = Math.ceil(Viewport.width); Canvas.height = Math.ceil(Viewport.height);
+			const W=Crop?.Width??1, H=Crop?.Height??1;
+			const Viewport = Page.getViewport({ scale: Math.min(Crop?20:2, 1_200 / Math.max(Base.width*W, Base.height*H)), ...Rotation });
+			Canvas.width = Math.ceil(Viewport.width*W); Canvas.height = Math.ceil(Viewport.height*H);
 			const Context = Canvas.getContext("2d");
 			if(!Context) { throw Error("当前设备无法绘制 PDF 页"); }
-			await Page.render({ canvasContext: Context, viewport: Viewport, background: "white", intent: "print" }).promise;
+			await Page.render({ canvasContext: Context, viewport: Viewport, background: "white", intent: "print",
+				...(Crop?{transform:[1,0,0,1,-Viewport.width*Crop.X,-Viewport.height*Crop.Y]}:{}) }).promise;
 			Check();
 		};
 		return { draw, close: Release };

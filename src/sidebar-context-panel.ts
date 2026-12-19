@@ -7,7 +7,7 @@ export class SidebarContextPanel
 	private readonly Close: HTMLButtonElement;
 	private Events: AbortController | null = null;
 
-	constructor(Toolbar: HTMLElement, Reading: HTMLElement)
+	constructor(Toolbar: HTMLElement, Reading: HTMLElement, private Opened?:(Signal:AbortSignal)=>void)
 	{
 		const Id = `codex-context-${crypto.randomUUID()}`;
 		this.Trigger = Toolbar.createEl("button", { cls: "codex-context-trigger", attr: { type: "button", "aria-controls": Id, "aria-expanded": "false" } });
@@ -44,6 +44,7 @@ export class SidebarContextPanel
 			this.Events = Events;
 			this.Panel.hidden = false;
 			this.Trigger.setAttribute("aria-expanded", "true");
+			this.Opened?.(Events.signal);
 			const Outside = (EventValue: Event) =>
 			{
 				const Path = EventValue.composedPath();

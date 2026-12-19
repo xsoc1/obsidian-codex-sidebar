@@ -1,0 +1,209 @@
+import type { ChatMessage } from "../history";
+import type { SourceReference } from "../sources";
+import { answer_labels, declarations, math_chain, math_tokens } from "./math-labels";
+import { pdf_citations, type MathLink } from "./math-references";
+import { returned_pages } from "./pdf-reading";
+import { locate_symbol } from "./symbols";
+import { valid_log } from "../reading-log";
+
+function markdown_links(User:ChatMessage, Refs:readonly SourceReference[], Wanted:Set<string>):MathLink[]
+{
+	const Links:MathLink[]=[];
+	const C=User.Context;
+	if(C && !C.Pdf && !C.PdfTarget && C.Version && (C.Mapping==="源块" || C.Mapping==="源文本"))
+	{
+		const Sources=Refs.filter(R=>R.Kind==="markdown" && R.PathExact && R.Purpose!=="explanation" && R.VersionKind==="file-text");
+		for(const D of declarations(C.Text,Wanted))
+		{
+			const Match=locate_symbol({id:"entry",symbol:D.Label,meaning:"数学条目",quote:D.Quote},[C],Sources);
+			if(Match.Status==="matched" && Match.Source?.Anchor===D.Quote && Match.Source.LineStart!=null)
+			{
+				Links.push({Label:D.Label,Ref:Match.Source});
+			}
+		}
+	}
+	if(!valid_log(User.Reading) || User.Reading.Mode!=="local") { return Links; }
+	const Read=new Set(User.Reading.Entries.filter(E=>E.Kind==="note" && E.Outcome==="returned").map(E=>E.Ref));
+	for(const Ref of Refs)
+	{
+		const Range=Ref.Range;
+		if(Ref.Kind!=="tool-read" || Ref.Host!=="desktop-read" || !Ref.PathExact || !Ref.Version || !Range || !Ref.Anchor ||
+			Ref.VersionKind!=="cli-output" || !Ref.Id.startsWith("read-quote-") || Range.To-Range.From!==Ref.Anchor.length) { continue; }
+		// An inherited quote or an unrelated hit cannot confer authority here.
+		if(!User.Sources?.some(R=>Read.has(R.Id) && R.Kind==="tool-read" && R.Version===Ref.Version && R.Host===Ref.Host &&
+			R.Path===Ref.Path && (R.CurrentPath??R.Path)===(Ref.CurrentPath??Ref.Path) && R.Range && R.Range.Total===Range.Total &&
+			R.Range.From<=Range.From && R.Range.To>=Range.To)) { continue; }
+		const D=declarations(Ref.Anchor,Wanted)[0];
+		if(D?.From===0) { Links.push({Label:D.Label,Ref}); }
+	}
+	return Links;
+}
+
+// A solitary matching term is a lookup. Only an explicit basis line is a
+// directed chain. Do not stitch together partial chains or homonymous items.
+export function math_navigation(Text:string, User:ChatMessage, Refs:readonly SourceReference[])
+{
+	const Links=new Map<string,MathLink>(), Ambiguous=new Set<string>();
+	const Chains:MathLink[][]=[];
+	if(!Refs.length || User.Task || Text.length>96000) { return {Links,Chains}; }
+	const Wanted=answer_labels(Text);
+	if(!Wanted.size) { return {Links,Chains}; }
+	const Pages=returned_pages(User,Refs);
+	for(const Item of [...pdf_citations(Text,Pages),...markdown_links(User,Refs,Wanted)])
+	{
+		const {Label,Ref}=Item, Old=Links.get(Label)?.Ref;
+		if(Ambiguous.has(Label)) { continue; }
+		if(Old && (Old.Path!==Ref.Path || Old.Version!==Ref.Version || Old.Page!==Ref.Page ||
+			Old.Range?.From!==Ref.Range?.From || Old.LineStart!==Ref.LineStart))
+		{
+			Links.delete(Label); Ambiguous.add(Label); continue;
+		}
+		Links.set(Label,Item);
+	}
+	if(Links.size>=2)
+	{
+		let Fence="";
+		for(const Line of Text.split("\n"))
+		{
+			const Marker=/^\s*(`{3,}|~{3,})/.exec(Line)?.[1];
+			if(Marker) { Fence=!Fence?Marker:Marker.startsWith(Fence)?"":Fence; continue; }
+			if(Fence) { continue; }
+			const Labels=math_chain(Line);
+			if(!Labels || !Labels.every(Name=>Links.has(Name))) { continue; }
+			const Chain=Labels.map(Name=>Links.get(Name)!);
+			const First=Chain[0].Ref;
+			if(First.Kind==="pdf")
+			{
+				const OnLine=pdf_citations(Line,Pages);
+				if(!Chain.every(I=>OnLine.some(C=>C.Label===I.Label && C.Ref===I.Ref))) { continue; }
+			}
+			if(Chain.every(I=>(I.Ref.Kind==="pdf")===(First.Kind==="pdf"))) { Chains.push(Chain); }
+			if(Chains.length===4) { break; }
+		}
+	}
+	return {Links,Chains};
+}
+
+type Open=(Route:readonly MathLink[], Index:number, Trigger:HTMLElement)=>void;
+export function bind_math_navigation(Root:HTMLElement, Answer:string, User:ChatMessage, Refs:readonly SourceReference[], Open:Open,
+	VerifiedLinks:Map<HTMLAnchorElement,()=>void>):void
+{
+	const {Links,Chains}=math_navigation(Answer,User,Refs);
+	if(!Links.size) { return; }
+	// Keep existing wiki markup and modified-click behavior. Only an exact
+	// path + matching page + label can opt into the versioned trail viewer.
+	if(Answer.includes("[["))
+	{
+		const Pages=returned_pages(User,Refs);
+		for(const A of Root.querySelectorAll<HTMLAnchorElement>("a.internal-link[data-href]"))
+		{
+			const Dest=A.dataset.href, Caption=A.textContent;
+			if(!Dest || !Caption || !/\.pdf#page=\d+$/i.test(Dest)) { continue; }
+			const [Citation]=pdf_citations("[["+Dest+"|"+Caption+"]]",Pages);
+			const Item=Citation && Links.get(Citation.Label);
+			if(!Item || Item.Ref.Id!==Citation.Ref.Id) { continue; }
+			const Routes=Chains.filter(C=>C.includes(Item));
+			const Route=Routes.length===1 ? Routes[0] : [Item];
+			VerifiedLinks.set(A,()=>Open(Route,Route.indexOf(Item),A));
+		}
+	}
+	const Doc=Root.ownerDocument, Walker=Doc.createTreeWalker(Root,4);
+	const Nodes:Text[]=[];
+	while(Walker.nextNode())
+	{
+		const T=Walker.currentNode as Text;
+		if(!T.parentElement?.closest("a,button,code,pre,svg,math,mjx-container,.math,.internal-embed,[role=button],[contenteditable],[hidden]")) { Nodes.push(T); }
+	}
+	const Linked=new Set<string>();
+	for(const T of Nodes)
+	{
+		const Parts:Node[]=[];
+		for(const Line of T.data.split(/(?<=\n)/))
+		{
+			const Direct=math_chain(Line.trim());
+			const Explicit=Direct && Chains.find(C=>C.length===Direct.length && C.every((I,K)=>I.Label===Direct[K]));
+			const Items=Array.from(math_tokens(Line));
+			for(const I of Links.values())
+			{
+				if(/\d/.test(I.Label)) { continue; }
+				const At=Line.indexOf(I.Label);
+				if(At>=0) { Items.push({At,Raw:I.Label,Label:I.Label}); }
+			}
+			const Stops:{At:number;End:number;Button:HTMLElement}[]=[];
+			for(const {Label,Raw,At} of Items.sort((A,B)=>A.At-B.At))
+			{
+				const I=Links.get(Label);
+				if(!I || At<(Stops.at(-1)?.End??0) || !Explicit && Linked.has(Label)) { continue; }
+				const Suffix=/^[ \t]*[（(]\s*PDF\s*第\s*(\d+)\s*页\s*[）)]/i.exec(Line.slice(At+Raw.length));
+				if(Suffix && Number(Suffix[1])!==I.Ref.Page) { continue; }
+				const End=At+Raw.length+(Suffix?.[0].length??0);
+				const Routes=Chains.filter(C=>C.includes(I));
+				const Route=Explicit || (Routes.length===1 ? Routes[0] : [I]);
+				const Index=Route.indexOf(I);
+				if(Index<0) { continue; }
+				const Button=Doc.createElement("span");
+				Button.className="codex-math-anchor";
+				Button.tabIndex=0;
+				Button.setAttribute("role","button");
+				Button.setAttribute("aria-haspopup","dialog");
+				if(Route.length>1) { Button.setAttribute("aria-description","依据链第 "+(Index+1)+" 项，共 "+Route.length+" 项"); }
+				Button.textContent=Raw;
+				if(Suffix)
+				{
+					const Page=Button.appendChild(Doc.createElement("span"));
+					Page.className="codex-math-page";
+					const PageNumber=Suffix[0].match(/第\s*\d+\s*页/)!;
+					if(Explicit)
+					{
+						const Prefix=Page.appendChild(Doc.createElement("span"));
+						Prefix.className="codex-sr-only";
+						Prefix.textContent=Suffix[0].slice(0,PageNumber.index);
+						Page.append(PageNumber[0]);
+						const Tail=Page.appendChild(Doc.createElement("span"));
+						Tail.className="codex-sr-only";
+						Tail.textContent=Suffix[0].slice(PageNumber.index!+PageNumber[0].length);
+					}
+					else { Page.textContent=Suffix[0]; }
+				}
+				Button.addEventListener("click",()=>{
+					const S=Doc.getSelection();
+					if(!S || S.isCollapsed || !S.containsNode(Button,true)) { Open(Route,Index,Button); }
+				});
+				Button.addEventListener("keydown",E=>{
+					if(!E.isComposing && (E.key==="Enter" || E.key===" ")) { E.preventDefault();E.stopPropagation();Open(Route,Index,Button); }
+				});
+				Stops.push({At,End,Button});Linked.add(Label);
+			}
+			const Path=Explicit && Stops.length===Explicit.length ? Doc.createElement("span") : undefined;
+			if(Path)
+			{
+				Path.className="codex-math-path";
+				Path.setAttribute("role","group");
+				if(Stops.length>3) { Path.classList.add("is-long"); }
+				Parts.push(Path);
+			}
+			let Start=0;
+			for(const {At,End,Button} of Stops)
+			{
+				const Gap=Line.slice(Start,At);
+				if(Path)
+				{
+					const Step=Path.appendChild(Doc.createElement("span"));
+					Step.textContent=Gap;
+					if(!Start)
+					{
+						Step.className="codex-sr-only";
+						Step.id="math-path-"+crypto.randomUUID();
+						Path.setAttribute("aria-labelledby",Step.id);
+					}
+					else { Step.className="codex-math-direction"; }
+					Path.appendChild(Button);
+				}
+				else { Parts.push(Doc.createTextNode(Gap),Button); }
+				Start=End;
+			}
+			Parts.push(Doc.createTextNode(Line.slice(Start)));
+		}
+		if(Parts.some(P=>P.nodeType===1)) { T.replaceWith(...Parts); }
+	}
+}

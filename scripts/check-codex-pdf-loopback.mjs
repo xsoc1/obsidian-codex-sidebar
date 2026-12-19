@@ -21,14 +21,22 @@ const modules=["pdf/lookup","history-reader","rpc","reading-position","obsidian-
 buildSync({stdin:{contents:modules.map(n=>'export * from "./src/'+n+'"').join(";"),resolveDir:process.cwd()},bundle:true,platform:"node",outfile:bundle});
 const {PdfLookup,PdfReadPolicy,ForwardPdfImage,PdfReadTool,JsonRpcPeer,ObsidianTool,
 	history_read_tool,position_snapshot,position_prompt,pdf_focus,skill_input}=createRequire(import.meta.url)(bundle);
-const note=position_snapshot("Demo.pdf","阅读",{Page:74});
+const note=position_snapshot("Demo.pdf","阅读",{Page:74,View:{Left:0,Top:.55,Right:1,Bottom:1,Rotation:0,Point:{X:.6,Y:.78}}});
 const reader=new PdfLookup(pdf_focus({Context:note}),async()=>({
 	Pages:96,Version:"a".repeat(64),check(){},text:async()=>"",image:async()=>jpeg,
-	outline:async()=>({outline:[{title:"Earlier chapter",page:6,depth:0}],has_bookmarks:true})
+	focus:async (page,Rotation,area)=>({Url:jpeg,Region:{...area,PageHeight:800,PageWidth:500,Scale:1,Rotation}}),
+	outline:async()=>({outline:[{title:"定理 1.5 Earlier chapter",page:6,depth:0}],has_bookmarks:true})
 }));
 const pageOrder=[74,6,96], entries=[];
 const forward=page=>ForwardPdfImage.replace("page:N","page:"+page);
-const last=pageOrder.length+3; // initial text probe, directory, one call per image, final answer
+const actions=[
+	'text(await tools.obsidian_pdf_read({action:"read"}));',
+	'text(await tools.obsidian_pdf_read({action:"outline"}));',
+	'text(await tools.obsidian_pdf_read({action:"locate",query:"定理 1.5"}));',
+	ForwardPdfImage.replace('action:"image",page:N','action:"focus"'),
+	...pageOrder.map(forward)
+];
+const last=actions.length+1;
 const skill=join(root,"skills","math-writing","SKILL.md");
 mkdirSync(join(root,"skills","math-writing"),{recursive:true});
 writeFileSync(skill,"---\nname: math-writing\ndescription: Offline protocol fixture\n---\nUse the supplied page.");
@@ -54,7 +62,8 @@ const server=createServer(async(req,res)=>{
 		const out=q.input.findLast(i=>["function_call_output","custom_tool_call_output"].includes(i.type))?.output;
 		if(n===2) { assert.ok(JSON.stringify(out).includes("empty_text_pages")); }
 		if(n===3) { assert.ok(JSON.stringify(out).includes("Earlier chapter")); }
-		if(n>=4)
+		if(n===4) { assert.ok(JSON.stringify(out).includes("locations") && JSON.stringify(out).includes("书签")); }
+		if(n>=5)
 		{
 			assert.ok(Array.isArray(out) && out.some(c=>c.type==="input_image" && c.image_url===jpeg),
 				"Expected the JPEG as a structured image in the next request, not text");
@@ -64,8 +73,7 @@ const server=createServer(async(req,res)=>{
 		// any outside input are never treated as an executable script.
 		const id="resp_"+n, item=n<last ?
 			{type:"custom_tool_call",id:"ct_"+n,call_id:"call_"+n,namespace:"functions",name:"exec",
-				input:n===1?'text(await tools.obsidian_pdf_read({action:"read"}));':
-					n===2?'text(await tools.obsidian_pdf_read({action:"outline"}));':forward(pageOrder[n-3]),status:"completed"} :
+				input:actions[n-1],status:"completed"} :
 			{type:"message",role:"assistant",id:"msg_"+last,content:[{type:"output_text",text:"done",annotations:[]}],status:"completed"};
 		res.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-cache"});
 		const send=(type,fields)=>res.write("event: "+type+"\ndata: "+JSON.stringify({type,...fields})+"\n\n");
@@ -105,6 +113,8 @@ try
 				assert.equal(p.tool,PdfReadTool.name);assert.equal(p.threadId,thread);assert.equal(p.turnId,turn);
 				const a=await reader.run(p.arguments,true,()=>p.threadId===thread && p.turnId===turn);
 				entries.push([a.Entry.Kind,a.Entry.Outcome,a.Refs.length,a.Entry.Page]);
+				if(p.arguments.action==="focus") { assert.ok(a.Entry.Partial && a.Refs[0].ImageKind==="region"); }
+				if(p.arguments.action==="locate") { assert.ok(a.Entry.Locator && a.Refs.length===0); }
 				if(p.arguments.action==="read") { assert.ok(JSON.parse(a.Result.contentItems[0].text).next_if_needed.endsWith(forward(74))); }
 				peer.send({id:msg.id,result:a.Result});
 			}
@@ -124,7 +134,8 @@ try
 	turn=(await peer.request("turn/start",{threadId:thread,model,input},8000)).turn.id;
 	await done.promise;
 	assert.equal(count,last);
-	assert.deepEqual(entries,[["pdf-text","empty",0,74],["pdf-search","returned",0,undefined],...pageOrder.map(p=>["pdf-image","returned",1,p])]);
+	assert.deepEqual(entries,[["pdf-text","empty",0,74],["pdf-search","returned",0,undefined],["pdf-search","returned",0,undefined],
+		["pdf-image","returned",1,74],...pageOrder.map(p=>["pdf-image","returned",1,p])]);
 	console.log(JSON.stringify({version,turns:1,loopbackRequests:count,entries,receivedImage:true}));
 }
 finally

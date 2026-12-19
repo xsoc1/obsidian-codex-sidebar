@@ -2,6 +2,7 @@ import { Notice } from "obsidian";
 import type { ChatMessage } from "./history";
 import type { SourceReference } from "./sources";
 import { pdf_focus } from "./pdf/lookup";
+import { pdf_spot_label } from "./pdf/reading-spot";
 import { entry_text, reading_summary, valid_log } from "./reading-log";
 import { error_text } from "./ui-helpers";
 
@@ -18,7 +19,7 @@ export function page_draft(User:ChatMessage):PageDraft | null
 		const {Path,Page,Version}=Focus, Log=User.Reading;
 		if(Version && Log.PdfVersion && Version!==Log.PdfVersion) { return null; }
 		if(Log.Entries.some(E=>E.Kind.startsWith("pdf-") && (E.Outcome==="stale" ||
-			E.Kind==="pdf-image" && E.Page===Page && E.Outcome==="returned"))) { return null; }
+			E.Kind==="pdf-image" && !E.Partial && E.Page===Page && E.Outcome==="returned"))) { return null; }
 		if((User.Context ?? User.Task?.Source)?.Pdf?.Pages.some(P=>P.Number===Page && P.Kind!=="region")) { return null; }
 		return {Path,Page,Version:Version??Log.PdfVersion};
 	}
@@ -37,7 +38,7 @@ export function reading_details(User:ChatMessage | undefined, Refs:readonly Sour
 	const Page=Focus?.Page, Target=Pdf ? page_draft(User) : null;
 	const Start=C?.Mapping==="仅位置" ? "仅位置" : C?.PdfTarget?.Kind==="text" ? "文字选区" :
 		C?.Pdf ? "已附图" : C ? C.Kind : User.Quote ? "回答引用" : "";
-	const From=[Page ? "第 "+Page+" 页" : "",Start].filter(Boolean).join(" · ");
+	const From=[Page ? "第 "+Page+" 页" : "",pdf_spot_label(Focus?.View),Start].filter(Boolean).join(" · ");
 	return {
 		Summary:reading_summary(Log,Pdf),
 		Render(Details:HTMLElement)

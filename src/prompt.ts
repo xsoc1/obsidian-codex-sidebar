@@ -95,6 +95,7 @@ export interface ContextSnapshot
 {
 	ReadingOffset?: number;
 	ReadingPage?: number;
+	PdfView?: import("./pdf/reading-spot").PdfViewPosition;
 	Pair?: import("./paired-reading").ReadingPair;
 	Path: string;
 	Mode: "编辑" | "阅读";

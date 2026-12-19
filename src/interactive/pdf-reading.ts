@@ -10,20 +10,20 @@ export function returned_pages(User:ChatMessage, Refs:readonly SourceReference[]
 	if(User.Role!=="user" || !valid_log(Log) || Log.Mode!=="local" || !Log.PdfVersion) { return Pages; }
 	const Pdf=Refs.filter(R=>R.Kind==="pdf");
 	if(Pdf.some(R=>R.Path!==Pdf[0].Path || R.Version!==Log.PdfVersion || (R.CurrentPath??R.Path)!==(Pdf[0].CurrentPath??Pdf[0].Path))) { return Pages; }
-	const Texts=new Set<number>(), Images=new Set<number>();
+	const Texts=new Set<number>(), Images=new Set<number>(), Crops=new Set<number>();
 	for(const E of Log.Entries)
 	{
 		if(E.Outcome!=="returned") { continue; }
-		if(E.Kind==="pdf-search" && !E.Outline && Array.isArray(E.Hits)) { E.Hits.slice(0,4).forEach(P=>Texts.add(P)); }
+		if(E.Kind==="pdf-search" && !E.Outline && !E.Locator && Array.isArray(E.Hits)) { E.Hits.slice(0,4).forEach(P=>Texts.add(P)); }
 		if(E.Kind==="pdf-text" && E.Page) { Texts.add(E.Page); }
-		if(E.Kind==="pdf-image" && E.Page) { Images.add(E.Page); }
+		if(E.Kind==="pdf-image" && E.Page) { (E.Partial?Crops:Images).add(E.Page); }
 	}
 	for(const R of Pdf)
 	{
 		if(R.Purpose!=="read" || R.Host!=="desktop-read" || !R.PathExact || R.VersionKind!=="pdf-bytes" ||
-			!R.Page || !Number.isSafeInteger(R.Page) || !(R.ImageKind==="page" ? Images : Texts).has(R.Page) ||
+			!R.Page || !Number.isSafeInteger(R.Page) || !(R.ImageKind==="page" ? Images : R.ImageKind==="region" ? Crops : Texts).has(R.Page) ||
 			!User.Sources?.some(S=>S.Id===R.Id && S.Purpose==="read" && S.Version===R.Version && S.Path===R.Path && S.Page===R.Page)) { continue; }
-		if(!Pages.has(R.Page) || R.ImageKind==="page") { Pages.set(R.Page,R); }
+		if(!Pages.has(R.Page) || R.ImageKind==="page" || R.ImageKind==="region" && !Pages.get(R.Page)?.ImageKind) { Pages.set(R.Page,R); }
 	}
 	return Pages;
 }

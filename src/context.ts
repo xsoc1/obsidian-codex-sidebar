@@ -6,6 +6,7 @@ import { BrowserPdfImages, type PdfImages } from "./pdf/image-store";
 import { context_window, index_markdown, type ContextWindow } from "./markdown-blocks";
 import type { PdfCaptureRequest } from "./pdf/types";
 import { native_pdf_text_target } from "./pdf/native-view";
+import { PdfReadingSpot } from "./pdf/reading-spot";
 import { PdfTextRangeError, type PdfTarget } from "./pdf/target";
 import { editor_position, position_snapshot, preview_position } from "./reading-position";
 import { flash_source } from "./interactive/reading-link";
@@ -19,6 +20,7 @@ export class ContextCapture
 	LastView: MarkdownView | FileView | null = null;
 	Snapshot: ContextSnapshot | null = null;
 	readonly Pdf: PdfReader;
+	readonly Spot = new PdfReadingSpot();
 	PdfPending = 0;
 	Suspended = false;
 	private Generation = 0;
@@ -60,6 +62,7 @@ export class ContextCapture
 		const Path = (View as FileView | null)?.file?.path ?? "";
 		if(this.LastView !== View || this.LastPath !== Path)
 		{
+			this.Spot.clear();
 			this.clear();
 			this.LastView = View as MarkdownView | FileView | null;
 			this.LastPath = Path;
@@ -90,7 +93,8 @@ export class ContextCapture
 			{
 				return position_snapshot(Path, Mode, Mode === "编辑" ? editor_position(View) : preview_position(View, this.Blocks));
 			}
-			return position_snapshot(Path, Mode, { Page: pdf_location(View.containerEl, "当前位置")?.Pages[0] });
+			const At=this.Spot.position(View);
+			return position_snapshot(Path, Mode, At ?? { Page: pdf_location(View.containerEl, "当前位置")?.Pages[0] });
 		}
 		catch { return position_snapshot(Path, Mode, {}); } // The reader may still be laying out this file.
 	}
@@ -348,7 +352,7 @@ export class ContextCapture
 
 	close(): void
 	{
-		this.Generation++; this.Document = null; this.Pdf.close();
+		this.Generation++; this.Document = null; this.Spot.clear(); this.Pdf.close();
 	}
 	clear(): void { this.Generation++; this.Document = null; this.Snapshot = null; }
 }

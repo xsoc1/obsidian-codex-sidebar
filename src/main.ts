@@ -31,6 +31,8 @@ import { image_inputs, message_pdf_refs, history_pdf_refs } from "./pdf/inputs";
 import { jpeg_info, type PdfImageRef } from "./pdf/types";
 import { submit_turn } from "./runtime/submission";
 import { PdfLookup, PdfReadTool, PdfReadPolicy, pdf_focus } from "./pdf/lookup";
+import { earlier_citations } from "./interactive/math-references";
+import { MathNavigationPolicy } from "./interactive/math-labels";
 import { PdfPageModal, pdf_preview, PdfInstructions } from "./pdf/panel";
 import { is_pdf_view } from "./pdf/reader";
 import { select_pdf_box, type PdfBox } from "./pdf/box";
@@ -692,7 +694,16 @@ export default class CodexSidebarPlugin extends Plugin
 		{
 			try { this.NoteSessions?.forget(File.path); } catch(ErrorValue) { this.NoteSessionError = error_text(ErrorValue); this.refresh(); }
 		}));
-		this.registerEvent(this.app.workspace.on("layout-change", () => { this.sync_pdf_toolbar(); this.refresh(); }));
+		this.registerEvent(this.app.workspace.on("layout-change", () =>
+		{
+			this.sync_pdf_toolbar();
+			if(this.app.workspace.activeLeaf?.view?.getViewType?.()===ViewType && this.NoteSessions?.Shelf.Preview)
+			{
+				this.Capture.track_view();
+				this.observe_note_file();
+			}
+			this.refresh();
+		}));
 		this.registerEvent(this.app.workspace.on("editor-menu", (MenuValue, Editor, Info) =>
 		{
 			if(!Editor.getSelection().trim())
@@ -761,7 +772,23 @@ export default class CodexSidebarPlugin extends Plugin
 		if(this.app.workspace.getLeavesOfType(ViewType).some(Leaf => Leaf.view instanceof CodexView && Leaf.view.has_pending_input())) { return "有草稿或正在编辑消息, 发送/清空或取消后切换"; }
 		return "";
 	}
-	observe_note_file(): void { this.NoteSessions?.observe(note_file_path(this.app.workspace.activeLeaf?.view)); }
+	observe_note_file(): void
+	{
+		const Router=this.NoteSessions, Workspace=this.app.workspace, Active=Workspace.activeLeaf?.view;
+		if(!Router) { return; }
+		if(Active?.getViewType?.()!==ViewType) { Router.observe(note_file_path(Active)); return; }
+		const Reader=this.Capture.reading_path();
+		if(!Reader || Workspace.getActiveFile()?.path!==Reader || Router.Manual) { return; }
+		if(!Router.Path) { Router.restore_reader(Reader); return; }
+		// A closed temporary tab must not supply the session for a different
+		// visible reader. Only return to its already bound, stored conversation.
+		const Temp=Router.Shelf.Preview;
+		if(!Temp || Temp.Note.Path!==Router.Path || Router.Path===Reader || !Router.Data.Enabled ||
+			Router.Pending || Router.Switching || Router.Shelf.Data.Drafts.some(D=>D.Id===Temp.Note.Id) ||
+			!Router.Data.Links.some(L=>L.Path===Reader && L.SessionId===this.State.ActiveId)) { return; }
+		const Open=Workspace.getLeavesOfType(Router.Path.toLowerCase().endsWith(".pdf")?"pdf":"markdown");
+		if(!Open.some(L=>note_file_path(L.view)===Router.Path)) { Router.observe(Reader); }
+	}
 	async set_note_sessions(Enabled: boolean): Promise<void>
 	{
 		if(!this.NoteSessions) { throw new Error(this.NoteSessionError || "笔记会话关联不可用"); }
@@ -821,11 +848,12 @@ export default class CodexSidebarPlugin extends Plugin
 
 	private work_instructions(): string
 	{
-		if(this.Backend) { return snapshot_instructions(this.State.Settings.Instructions, PdfInstructions); }
+		const Sources=PdfInstructions+"\n"+MathNavigationPolicy;
+		if(this.Backend) { return snapshot_instructions(this.State.Settings.Instructions, Sources); }
 		return client_instructions(this.State.Settings.Instructions, {
 			Vault: this.app.vault.getName(), Root: this.host_cwd(),
 			Cli: this.obsidian_cli()
-		}, PdfInstructions + "\n" + PdfReadPolicy);
+		}, Sources + "\n" + PdfReadPolicy);
 	}
 
 	private host_cwd(): string
@@ -936,6 +964,23 @@ export default class CodexSidebarPlugin extends Plugin
 			return;
 		}
 		this.BoundDocuments.add(DocumentValue);
+		// Observe a deliberate tap without stealing selection, drag or PDF box events.
+		const Spot=this.Capture.Spot;
+		this.registerDomEvent(DocumentValue, "pointerdown", EventValue =>
+		{
+			if(!this.Backend && !this.PdfBoxCapture && !this.Capture.Suspended &&
+				this.State.Settings.AutoCapture && this.State.Settings.AttachContext) { Spot.start(EventValue); }
+		});
+		this.registerDomEvent(DocumentValue, "pointerup", EventValue =>
+		{
+			const View=this.Capture.LastView;
+			if(Spot.finish(!this.PdfBoxCapture && is_pdf_view(View) ? View : undefined,EventValue)) { this.refresh(); }
+		});
+		this.registerDomEvent(DocumentValue, "pointercancel", EventValue => Spot.finish(undefined,EventValue));
+		this.registerDomEvent(DocumentValue, "scroll", EventValue =>
+		{
+			if(Spot.scroll(EventValue.target)) { this.refresh(); }
+		}, {capture:true,passive:true});
 		this.registerDomEvent(DocumentValue, "selectionchange", () => { if(selection_in_source(this.Capture.LastView?.containerEl, DocumentValue)) { this.queue_capture(); } });
 		this.registerDomEvent(DocumentValue, "pointerup", EventValue => { if(selection_in_source(this.Capture.LastView?.containerEl, DocumentValue, EventValue.target)) { this.queue_capture(true); } });
 		this.registerDomEvent(DocumentValue, "keyup", EventValue => { if(selection_in_source(this.Capture.LastView?.containerEl, DocumentValue, EventValue.target)) { this.queue_capture(true); } });
@@ -975,6 +1020,7 @@ export default class CodexSidebarPlugin extends Plugin
 	clear_context(): void
 	{
 		this.cancel_pdf_box();
+		this.Capture.Spot.clear();
 		if(this.CaptureTimer) { clearTimeout(this.CaptureTimer); this.CaptureTimer = null; }
 		for(const {view} of this.app.workspace.getLeavesOfType(ViewType)) { if(view instanceof CodexView) { view.forget_attachment(); } }
 		this.Capture.clear(); this.refresh();
@@ -2620,7 +2666,9 @@ export default class CodexSidebarPlugin extends Plugin
 		if(this.PdfLookupTurn?.Key!==Key)
 		{
 			this.close_pdf_lookup();
-			this.PdfLookupTurn={Key,Turn,Reader:new PdfLookup(Focus,(Path,Signal)=>this.Capture.Pdf.open_lookup(Path,Signal))};
+			this.PdfLookupTurn={Key,Turn,Reader:new PdfLookup(Focus,
+				(Path,Signal)=>this.Capture.Pdf.open_lookup(Path,Signal),
+				Version=>earlier_citations(Session.Messages,Focus.Path,Version))};
 		}
 		const Operation=this.State.Sync?.Operations.find(O=>O.Id===User.OperationId);
 		const Model=(Operation?.Request as {model?:string})?.model || Session.EffectiveModel || this.State.Settings.Model;

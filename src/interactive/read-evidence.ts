@@ -1,6 +1,7 @@
 import type { SourceReference } from "../sources";
 import { text_identity } from "../markdown-blocks";
 import { interactive_output } from "./protocol";
+import { answer_labels, declarations } from "./math-labels";
 
 // Read pages live only for this driver and turn. Durable refs contain only the quoted subrange.
 export class ReadEvidence
@@ -26,16 +27,26 @@ export class ReadEvidence
 	quotes(Thread: string, Turn: string, Answer: string): SourceReference[]
 	{
 		const Pages = this.Pages.get(this.key(Thread, Turn));
-		if(!Pages?.length || !Answer?.includes("codex-ui")) { return []; }
+		if(!Pages?.length || !Answer) { return []; }
 		const Spec = interactive_output(Answer, true).Spec;
-		if(!Spec) { return []; }
-		const Quotes = new Set([
+		const Quotes = new Set(Spec ? [
 			...(Spec.focus ?? []).map(F => F.quote),
 			...(Spec.walkthroughs ?? []).flatMap(W => (W.basis ?? []).flatMap(B => B.needs.map(N => N.sourceQuote))),
 			...Spec.symbols.map(S => S.quote),
 			...(Spec.relations ?? []).flatMap(R => R.nodes.map(N => N.quote)),
 			...(Spec.walkthroughs ?? []).flatMap(W => W.steps.map(S => S.quote))
-		]);
+		] : []);
+		// Capture only mathematical declarations actually mentioned in the
+		// answer, while the exact per-turn text is still available.
+		const Wanted=answer_labels(Answer);
+		for(const Page of Pages)
+		{
+			if(!Wanted.size || Quotes.size>=23) { break; }
+			for(const Item of declarations(Page.Text,Wanted))
+			{
+				if((Item.From>0 || Page.Ref.Range?.From===0) && Quotes.size<23) { Quotes.add(Item.Quote); }
+			}
+		}
 		const Refs: SourceReference[] = [];
 		for(const Q of Quotes)
 		{

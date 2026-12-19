@@ -2,7 +2,7 @@ import { loadPdfJs, type App, type FileView, type TFile, type View } from "obsid
 import { bound_text, type ContextSnapshot } from "../prompt";
 import type { PdfReadDocument } from "./lookup";
 import { pdf_outline } from "./outline";
-import { jpeg_info, PdfImageLimit, pdf_hash, validate_region, validate_pdf, type PdfCaptureRequest, type PdfRegion } from "./types";
+import { jpeg_info, PdfImageLimit, pdf_hash, validate_region, validate_pdf, type PdfCaptureRequest, type PdfRegionInput, type PdfRegion } from "./types";
 import type { PdfImages } from "./image-store";
 import { pdf_region, pdf_selected_text, validated_pdf_target, type PdfTarget } from "./target";
 import { combine_pdf_image } from "../composer-material";
@@ -96,6 +96,39 @@ export class PdfReader
 		const Loaded=await this.document(File);
 		check();
 		const Doc=Loaded.Document;
+		const render=async(N:number, Rotation?:number, Area?:PdfRegionInput)=>
+		{
+			check();
+			const Page=await Doc.getPage(N); check();
+			const Options=Rotation===undefined ? {} : {rotation:Rotation};
+			const Base=Page.getViewport({scale:1,...Options});
+			const Width=Area?.Width??1, Height=Area?.Height??1;
+			const Scale=Math.min(20,1599/Math.max(Base.width*Width,Base.height*Height));
+			if(!Number.isFinite(Scale) || Scale<=0) { throw Error("PDF 页尺寸无效"); }
+			const Viewport=Page.getViewport({scale:Scale,...Options});
+			const Region=Area ? {...Area,PageWidth:Base.width,PageHeight:Base.height,Rotation:Base.rotation,Scale} : undefined;
+			if(Region) { validate_region(Region,true); }
+			const Canvas=document.createElement("canvas");
+			Canvas.width=Math.ceil(Viewport.width*Width); Canvas.height=Math.ceil(Viewport.height*Height);
+			try
+			{
+				const Context=Canvas.getContext("2d");
+				if(!Context) { throw Error("无法绘制 PDF 页图"); }
+				const Task=Page.render({canvasContext:Context,viewport:Viewport,background:"white",intent:"print",
+					...(Area?{transform:[1,0,0,1,-Viewport.width*Area.X,-Viewport.height*Area.Y]}:{})});
+				const Cancel=()=>Task.cancel();
+				Signal.addEventListener("abort",Cancel,{once:true});
+				const Timer=setTimeout(Cancel,15000);
+				try { await Task.promise; }
+				finally { clearTimeout(Timer); Signal.removeEventListener("abort",Cancel); }
+				check();
+				let Data=Canvas.toDataURL("image/jpeg",0.87);
+				if(Data.length>PdfImageLimit) { Data=Canvas.toDataURL("image/jpeg",0.64); }
+				jpeg_info(Data);
+				return {Url:Data,Region};
+			}
+			finally { Canvas.width=Canvas.height=0; Page.cleanup?.(); }
+		};
 		return {
 			check, Version:Loaded.Version, Pages:Doc.numPages, outline:pdf_outline(Doc),
 			text:async N=>
@@ -105,32 +138,11 @@ export class PdfReader
 				const Content=await Page.getTextContent(); check();
 				return Content.items.map((Item:any)=>typeof Item.str==="string"?Item.str+(Item.hasEOL?"\n":" "):"").join("").trim();
 			},
-			image:async N=>
+			image:async (N,Rotation)=>(await render(N,Rotation)).Url,
+			focus:async (N,Rotation,Area)=>
 			{
-				check();
-				const Page=await Doc.getPage(N); check();
-				const Base=Page.getViewport({scale:1}), Scale=1599/Math.max(Base.width,Base.height);
-				if(!Number.isFinite(Scale) || Scale<=0) { throw Error("PDF 页尺寸无效"); }
-				const Viewport=Page.getViewport({scale:Scale});
-				const Canvas=document.createElement("canvas");
-				Canvas.width=Math.ceil(Viewport.width); Canvas.height=Math.ceil(Viewport.height);
-				try
-				{
-					const Context=Canvas.getContext("2d");
-					if(!Context) { throw Error("无法绘制 PDF 页图"); }
-					const Task=Page.render({canvasContext:Context,viewport:Viewport,background:"white",intent:"print"});
-					const Cancel=()=>Task.cancel();
-					Signal.addEventListener("abort",Cancel,{once:true});
-					const Timer=setTimeout(Cancel,15000);
-					try { await Task.promise; }
-					finally { clearTimeout(Timer); Signal.removeEventListener("abort",Cancel); }
-					check();
-					let Data=Canvas.toDataURL("image/jpeg",0.87);
-					if(Data.length>PdfImageLimit) { Data=Canvas.toDataURL("image/jpeg",0.64); }
-					jpeg_info(Data);
-					return Data;
-				}
-				finally { Canvas.width=Canvas.height=0; Page.cleanup?.(); }
+				const {Url,Region}=await render(N,Rotation,Area);
+				return {Url, Region:Region!};
 			}
 		};
 	}

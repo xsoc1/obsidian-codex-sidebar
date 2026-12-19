@@ -2,7 +2,7 @@
 
 在 Obsidian 中与 Codex 对话, 随时解释笔记、追问回答, 并通过差异预览审核笔记修改.
 
-**[3.3.2 正式版](docs/releases/3.3.2.md) · 在第七章提问，回到第一章查定义。** 在 Windows 用本机 Codex，停在 PDF 的问题页，直接问「这里为什么能用这个定理？」Codex 可以自己查书签、跳到同一本书的任意页核对条件。扫描版请选支持图像的模型。[试读跨章样本的第 74 页](examples/pdf/scan-chapters.pdf)
+**[3.4.0 正式版](docs/releases/3.4.0.md) · 轻点一道公式，沿依据回查。** 同一页有好几条算式时，在 Windows 用本机 Codex 轻点想问的那一条，再问「右边这个数怎么算出来的？」不点时跟随可见区域。遇到跨章推导，点回答里标出的定义、定理或公式，可在浮窗中前后对照。[试读扫描样本第 63 页](examples/pdf/reading-spot.pdf)
 
 - **找回旧会话**：首次提问或手动绑定时才建会话。点左上角的标题，按标题或笔记路径搜索，也可以置顶。勾选「含空会话」能看到旧版保留的空记录。[会话与草稿](docs/formula-comparison-and-note-sessions.md)
 - **看清读了哪一页**：展开回答下的「本轮阅读」，能分清没补读、没有文字层、没搜到和已返回页图。点回答里带虚线的 PDF 页码可核对来源。需要补图时，把对应页附到草稿，再自行决定是否发送。[PDF 伴读](docs/pdf-support.md)
@@ -12,7 +12,7 @@ Windows 可用本机 Codex、其他本机 Agent 或 API 直连；iPad 使用 API
 
 **阅读焦点**：读到难懂的一步，点回答旁的「公式变换」「证明状态」等入口，或点带虚线的公式。可以倒着看一次代入，撤去一条假设，或者亲自选一个 N。点「返回回答」回到原处。[阅读焦点用法](docs/interactive-answers.md) · [验证与兼容性](docs/releases/2.2.0.md)
 
-用本机 Codex 时，看到「上下文 · 仅位置」就可以直接提问。侧栏只告诉模型你正在读哪份文件、哪几行或 PDF 哪一页，不附正文或页图。本机 Codex 再按问题决定是否补读。[使用与验证](docs/releases/2.1.0.md)
+用本机 Codex 时，「仅位置」只附笔记行号或 PDF 的实际页码和屏幕内的可见范围。轻点 PDF 会再附一个落点；「上下文」中能查看示意图或清除点选，滚动后重新跟随视野。Codex 按需取局部图、整页或文字。已发送问题下展开「本轮材料」可查当时的位置和历史覆盖。[PDF 伴读](docs/pdf-support.md) · [数学依据导航](docs/interactive-answers.md)
 
 点击「提问」或「生成修改预览」，输入框立即腾空，可以接着写。没发出去时，原文会恢复；如果你已经动过输入框，可在下方展开「保留的发送草稿」找回原文。
 
@@ -49,7 +49,7 @@ Windows 可用本机 Codex、其他本机 Agent 或 API 直连；iPad 使用 API
 
 `math-writing` 目前是独立私有依赖, 本仓库不提供其下载包, 也不承诺它由 OpenAI 官方供应. 已取得技能的用户按 Codex 支持目录安装启用, 再在插件设置中运行“环境检查”. 获取边界与安装说明见 [开发与依赖](docs/development.md).
 
-**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.3.2**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
+**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.4.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
 
 **手动安装**:
 

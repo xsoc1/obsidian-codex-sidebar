@@ -16,6 +16,7 @@ export interface ReadEntry
 	Partial?: boolean;
 	// Directory lookups are a form of PDF search, but never return text hits.
 	Outline?: boolean;
+	Locator?: boolean;
 	More?: boolean;
 	Ref?: string;
 }
@@ -86,10 +87,12 @@ export function entry_text(E: ReadEntry, Refs: readonly SourceReference[]): stri
 {
 	if(!E || !Object.hasOwn(Labels,E.Kind)) { return "无法核对的读取记录"; }
 	const Prefix=page(E.Page) ? `第 ${E.Page} 页 · ` : "";
-	const Title=E.Kind==="pdf-search" && E.Outline ? "PDF 目录" : Labels[E.Kind];
+	const Title=E.Kind==="pdf-search" && E.Locator ? "数学条目" : E.Kind==="pdf-search" && E.Outline ? "PDF 目录" : E.Kind==="pdf-image" && E.Partial ? "局部图" : Labels[E.Kind];
 	if(Object.hasOwn(Failures,E.Outcome)) { return Prefix+Title+"："+Failures[E.Outcome as keyof typeof Failures]; }
+	if(E.Kind==="pdf-image" && E.Partial && E.Outcome==="returned") { return Prefix+"已返回局部图"; }
 	if(E.Kind==="pdf-search")
 	{
+		if(E.Locator) { return E.Outcome==="returned" ? "已找到数学条目（仅定位）" : "没有匹配的数学条目线索"; }
 		if(E.Outline) { return E.Outcome==="returned" ? "已返回 PDF 目录（仅定位）" : "未找到匹配的 PDF 书签"; }
 		const Hits=pages(E.Hits), Empty=pages(E.Empty);
 		return (Hits.length ? "检索命中第 "+Hits.join("、")+" 页"+(E.Partial?"（含片段）":"") : E.More?"本批检索未命中":"检索未命中")+
@@ -111,10 +114,12 @@ export function reading_summary(Log:ReadingLog, IsPdf:boolean):string
 	if(IsPdf && !Pdf.length) { return Log.Omitted ? "早期记录已省略" : "未请求补读 PDF"; }
 	const Last=(IsPdf?Pdf:Log.Entries).at(-1);
 	if(!Last) { return "未请求补读"; }
-	if(Last.Outcome!=="returned" || Last.Outline) { return entry_text(Last,[]).split("；")[0]; }
+	if(Last.Outcome!=="returned" || Last.Outline || Last.Locator) { return entry_text(Last,[]).split("；")[0]; }
 	if(IsPdf && Last.Kind==="pdf-image")
 	{
-		const Count=new Set(Pdf.filter(E=>E.Kind==="pdf-image" && E.Outcome==="returned" && page(E.Page)).map(E=>E.Page)).size;
+		const Count=new Set(Pdf.filter(E=>E.Kind==="pdf-image" && !E.Partial && E.Outcome==="returned" && page(E.Page)).map(E=>E.Page)).size;
+		if(!Count) { return "已返回局部图"; }
+		if(Pdf.some(E=>E.Kind==="pdf-image" && E.Partial && E.Outcome==="returned")) { return "已返回局部图与页图"; }
 		return Count>1 && !Log.Omitted ? `已返回页图 · ${Count} 页` : "已返回页图";
 	}
 	return `${Log.Entries.length+(Log.Omitted??0)} 次补读`;

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HistoryRenderState } from "../src/history-render-state";
+import { followup_index } from "../src/history-view-state";
 import type { ChatMessage } from "../src/history";
 import { EditViewState } from "../src/edit-view-state";
 
@@ -43,6 +44,41 @@ test("completion and array replacement update navigation; resets do not retain d
 	const State = new HistoryRenderState(); State.prepare(Messages, Messages, "t"); assert.equal(State.Followups.get("root")?.LatestId, undefined);
 	Messages[2].CompletionStatus = "completed"; State.invalidate(["a"]); State.prepare(Messages, Messages, null); assert.equal(State.Followups.get("root")?.LatestId, "a");
 	const Replacement = Messages.slice(0, 1); State.prepare(Replacement, Replacement, null); assert.equal(State.Followups.has("root"), false); assert.equal(State.version("a"), 0);
+});
+
+test("only affected follow-up chains refresh; original order, legacy fallback and reassignment match a full scan", () =>
+{
+	const State = new HistoryRenderState();
+	const Messages:ChatMessage[] = Array.from({length:4000},(_,i)=>({
+		Id:"m"+i, Role:i%2 ? "assistant":"user", TurnId:"t"+Math.floor(i/2), Text:"旧消息"
+	}));
+	const Quote=(MessageId:string,RootMessageId?:string)=>({SessionId:"s", MessageId, RootMessageId,
+		SourceText:"原文",SelectedText:"原文",SelectedTruncated:false,SourceTruncated:false});
+	const compare=(turn:string|null=null)=>{
+		State.prepare(Messages,Messages.slice(-12),turn);
+		assert.deepEqual(State.Followups,followup_index(Messages,turn));
+	};
+	compare();
+	const Before = State.Stats.NavigationScans;
+	for(let i=0;i<5;i++)
+	{
+		const TurnId="new"+i;
+		Messages.push({Id:"u"+i,Role:"user",TurnId,Text:"追问",Quote:Quote(i?"a"+(i-1):"m1","m1")},
+			{Id:"c"+i,Role:"assistant",TurnId,Text:"进度",Phase:"commentary"},
+			{Id:"a"+i,Role:"assistant",TurnId,Text:"回答"});
+		compare(TurnId);
+		if(i) { Messages.at(-1)!.CompletionStatus=i===4?"failed":"completed"; }
+		compare();
+	}
+	assert.ok(State.Stats.NavigationScans-Before<250);
+	const U=Messages.find(m=>m.Id==="u1")!;
+	U.Quote=Quote("m9"); State.invalidate([U.Id]); compare();
+	U.Quote=undefined; State.invalidate([U.Id]); compare();
+	for(const I of [2,3]) { const M=Messages.find(m=>m.Id==="a"+I)!; M.CompletionStatus="cancelled";State.invalidate([M.Id]); }
+	compare();assert.equal(State.Followups.get("m1")?.LatestUnknown,true);
+	U.Quote=Quote("a3");State.invalidate([U.Id]);compare();
+	U.TurnId="moved";State.invalidate([U.Id]);compare();
+	Messages.splice(4000);compare();
 });
 
 test("an off-window immutable user checkpoint refreshes its visible answer source and turn binding", () =>

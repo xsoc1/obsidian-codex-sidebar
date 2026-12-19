@@ -1,8 +1,7 @@
 import type { ChatMessage } from "./history";
-import { followup_index } from "./history-view-state";
+import { FollowupGroups } from "./followup-groups";
 import { answer_sources, source_key, source_path, type SourceReference } from "./sources";
 
-type Followups = ReturnType<typeof followup_index>;
 interface Entry
 {
 	Index: number;
@@ -27,9 +26,10 @@ export class HistoryRenderState
 	private Turns = new Map<string, Set<string>>();
 	private Dirty = new Set<string>();
 	private Reset = true;
-	private NavigationDirty = true;
+	private NavigationDirty = new Set<string>();
+	private Groups = new FollowupGroups();
 	private ActiveTurn: string | null | undefined;
-	Followups: Followups = new Map();
+	get Followups() { return this.Groups.Links; }
 	Revision = 0;
 	readonly Stats = { ScannedMessages: 0, CheckedMessages: 0, SourceBuilds: 0, NavigationScans: 0 };
 	invalidate(Ids?: readonly string[]): void
@@ -42,7 +42,8 @@ export class HistoryRenderState
 	{
 		if(this.Reset || this.Messages !== Messages || Messages.length < this.Count)
 		{
-			this.Entries.clear(); this.Users.clear(); this.Turns.clear(); this.Count = 0; this.NavigationDirty = true; this.Reset = false;
+			this.Entries.clear(); this.Users.clear(); this.Turns.clear(); this.Count = 0; this.Reset = false;
+			this.NavigationDirty.clear(); this.Groups = new FollowupGroups();
 		}
 		this.Messages = Messages;
 		for(let I = this.Count; I < Messages.length; I++) { this.add(Messages[I], I); }
@@ -59,8 +60,12 @@ export class HistoryRenderState
 			const M = Messages[E.Index];
 			if(M?.Id !== Id) { this.Reset = true; continue; }
 			E.Message = M; const Nav = Navigation(M);
-			if(!Same(E.Navigation, Nav)) { this.NavigationDirty = true; }
 			const OldTurn = E.Values[3] as string | undefined, OldMessage = E.Values[0] as ChatMessage;
+			if(!Same(E.Navigation, Nav))
+			{
+				this.NavigationDirty.add(Id);
+				this.mark_turn(OldTurn); this.mark_turn(M.TurnId);
+			}
 			if(OldTurn !== M.TurnId)
 			{
 				if(OldTurn)
@@ -82,11 +87,20 @@ export class HistoryRenderState
 			}
 		}
 		this.Dirty.clear();
-		if(this.ActiveTurn !== ActiveTurn) { this.ActiveTurn = ActiveTurn; this.NavigationDirty = true; }
-		if(this.NavigationDirty)
+		if(this.ActiveTurn !== ActiveTurn)
 		{
-			this.Followups = followup_index(Messages, ActiveTurn); this.Stats.NavigationScans += Messages.length; this.NavigationDirty = false;
+			this.mark_turn(this.ActiveTurn); this.mark_turn(ActiveTurn);
+			this.ActiveTurn = ActiveTurn;
 		}
+		if(this.NavigationDirty.size)
+		{
+			this.Stats.NavigationScans += this.Groups.update(this.NavigationDirty, this.Entries, this.Users, ActiveTurn);
+			this.NavigationDirty.clear();
+		}
+	}
+	private mark_turn(Turn?:string|null):void
+	{
+		if(Turn) { for(const Id of this.Turns.get(Turn) ?? []) { this.NavigationDirty.add(Id); } }
 	}
 	private add(M: ChatMessage, Index: number): void
 	{
@@ -98,7 +112,8 @@ export class HistoryRenderState
 			const Turn = this.Turns.get(M.TurnId) ?? new Set<string>(); Turn.add(M.Id); this.Turns.set(M.TurnId, Turn);
 			if(M.Role === "user" && !this.Users.has(M.TurnId)) { this.Users.set(M.TurnId, M); }
 		}
-		this.NavigationDirty = true;
+		this.NavigationDirty.add(M.Id);
+		if(M.Role === "user") { this.mark_turn(M.TurnId); }
 	}
 	user(M: ChatMessage): ChatMessage | undefined { return M.Role === "user" ? M : M.TurnId ? this.Users.get(M.TurnId) : undefined; }
 	unanswered_read(M:ChatMessage):boolean

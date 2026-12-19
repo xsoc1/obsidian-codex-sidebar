@@ -693,6 +693,31 @@ function source_view(Fixture: Awaited<ReturnType<typeof mobile_fixture>>, Path: 
 	return View;
 }
 
+test("sidebar focus after closing a temporary document returns to the bound reader, never while that tab remains open",async()=>{
+	const F=await mobile_fixture(),P=F.Instance,W=P.app.workspace;
+	try
+	{
+		const File={path:"课本.pdf",extension:"pdf"}, PDF={getViewType:()=>"pdf",file:File,containerEl:{isConnected:true}};
+		const Reader={view:PDF};
+		W.activeLeaf=Reader; W.getActiveFile=()=>File; W.getActiveViewOfType=()=>null;
+		F.emit("file-open");await P.NoteSessions.flush();await P.bind_note_session();
+		const Active=P.Session.Id, Links=JSON.stringify(P.NoteSessions.Data.Links);
+		const Draft=source_view(F,"临时.md","临时");
+		F.emit("file-open");await P.NoteSessions.flush();const Temp=P.Session.Id;
+		assert.notEqual(Temp,Active);
+		const Leaves=W.getLeavesOfType.bind(W);
+		W.activeLeaf={view:{getViewType:()=>"codex-sidebar-view"}};
+		W.getMostRecentLeaf=()=>Reader;W.getActiveFile=()=>File;
+		W.getLeavesOfType=(Kind:string)=>Kind==="markdown"?[{view:Draft}]:Leaves(Kind);
+		F.emit("active-leaf-change");await P.NoteSessions.flush();assert.equal(P.Session.Id,Temp);
+		W.getLeavesOfType=Leaves;Draft.containerEl.isConnected=false;
+		F.emit("layout-change");await P.NoteSessions.flush();
+		assert.equal(P.Session.Id,Active);assert.equal(P.NoteSessions.Path,File.path);
+		assert.equal(JSON.stringify(P.NoteSessions.Data.Links),Links);
+	}
+	finally { P.onunload(); }
+});
+
 test("native note event handlers in the mobile-safe bundle switch locally without RPC, keep source/history/settings, and defer drafts and turns", async () =>
 {
 	const F = await mobile_fixture(), P = F.Instance;
@@ -823,8 +848,9 @@ function desktop_snapshot(F:Awaited<ReturnType<typeof desktop_fixture>>)
 	return {Files:new Map(F.Files),Local:new Map(F.Local)};
 }
 
-for(const [Prior,Old] of [["3.3.0",process.env.CODEX_PDF_PREVIOUS_BUNDLE],["3.3.1",process.env.CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE]] as const)
-if(Old) test("3.3.2 to "+Prior+" and back: preserve directory, long PDF receipts and page references",async()=>{
+for(const [Prior,Old] of [["3.3.0",process.env.CODEX_PDF_PREVIOUS_BUNDLE],["3.3.1",process.env.CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE],
+	["3.3.2",process.env.CODEX_READING_SPOT_PREVIOUS_BUNDLE]] as const)
+if(Old) test("3.4.0 to "+Prior+" and back: preserve focus, directory, long PDF receipts and page references",async()=>{
 	const New=process.env.CODEX_SIDEBAR_TEST_BUNDLE;
 	const {position_snapshot}=await import("../src/reading-position");
 	const Version="a".repeat(64),Path="原稿.pdf";
@@ -835,7 +861,12 @@ if(Old) test("3.3.2 to "+Prior+" and back: preserve directory, long PDF receipts
 		...Pages.flatMap(Page=>[{Kind:"pdf-text",Outcome:"empty",Page},{Kind:"pdf-image",Outcome:"returned",Page}])]};
 	const Sources=Pages.map(Page=>({Id:"page-"+Page,Kind:"pdf",Purpose:"read",Host:"desktop-read",Path,PathExact:true,
 		Page,ImageKind:"page",Version,VersionKind:"pdf-bytes",Mapping:"PDF页图",Truncated:false,CapturedAt:"2026-01-01T00:00:00Z"}));
-	const Messages=[{Id:"q",Role:"user",TurnId:"t",Text:"证明",Context:position_snapshot(Path,"阅读",{Page:13}),Reading,Sources},
+	const Region={X:0,Y:.62,Width:1,Height:.21,Scale:2,PageHeight:620,PageWidth:480,Rotation:90};
+	const Context=position_snapshot(Path,"阅读",{Page:13,View:{Left:0,Top:.51,Right:1,Bottom:.93,Rotation:90,Point:{X:.5,Y:.725}}});
+	const Messages=[{Id:"q",Role:"user",TurnId:"t",Text:"证明",Context,
+		Reading:{...Reading,Entries:[...Reading.Entries,{Kind:"pdf-image",Outcome:"returned",Page:13,Partial:true},
+			{Kind:"pdf-search",Locator:true,Outcome:"returned"}]},
+		Sources:[...Sources,{...Sources[12],Id:"p13-focus",ImageKind:"region",Region,Truncated:true}]},
 		{Id:"a",Role:"assistant",TurnId:"t",Text:"见 PDF 第 1 页和 PDF 第 74 页。",CompletionStatus:"completed"}];
 	let Saved;
 	for(const Bundle of [New,Old,New])
@@ -1019,6 +1050,48 @@ test("a PDF question uses only a physical page even when the cached file is an i
 		}
 		finally { P.onunload(); }
 	}
+});
+
+test("the real send and resend paths freeze fractional PDF focus without reading bytes until the active tool asks", async () =>
+{
+	const Calls:any[]=[], Peer=codex_peer();
+	const F=await desktop_fixture(async Params=>{ if(Params.body) { Calls.push(JSON.parse(Params.body)); } return Peer(Params); });
+	const P=F.Instance;
+	try
+	{
+		const {position_snapshot}=await import("../src/reading-position");
+		const View={Left:.2,Top:.5,Right:.85,Bottom:1,Point:{X:.67,Y:.75},Rotation:90};
+		let Current=position_snapshot("讲义.pdf","阅读",{Page:63,View}), Reads=0;
+		P.Capture.reading_position=()=>Current;
+		P.Capture.Pdf.open_lookup=async(Path:string)=>{
+			assert.equal(Path,"讲义.pdf"); Reads++;
+			return {Pages:80,Version:"d".repeat(64),check(){},
+				async focus(Page:number,Rotation:number,Area:any){
+					assert.equal(Page,63);assert.equal(Rotation,90);
+					assert.ok(Area.Y<.75 && Area.Y+Area.Height>.75);
+					return {Url:"synthetic-focus-only",Region:{...Area,PageWidth:800,PageHeight:700,Scale:1,Rotation}};
+				}};
+		};
+		assert.equal(await P.send_chat("这里怎么算出来的？",null,null,{Mode:"ask"}),true);
+		const User=P.Session.Messages.find((M:any)=>M.Role==="user");
+		const Turns=()=>Calls.filter(C=>C.method==="turn/start").map(C=>C.params.input);
+		assert.equal(Reads,0);assert.deepEqual(Turns()[0].map((I:any)=>I.type),["text","skill"]);
+		assert.match(Turns()[0][0].text,/"tap":\[0\.67,0\.75\]/);
+		Current=position_snapshot("另一本.pdf","阅读",{Page:3});
+		const Sent:any[]=[],Write=P.Connection.send;
+		P.Models[0].inputModalities=["text","image"];
+		P.Connection.send=(M:any)=>Sent.push(M);
+		await P.handle_request({id:52,method:"item/tool/call",params:{threadId:"fixture-thread",turnId:"fixture-turn",tool:"obsidian_pdf_read",arguments:{action:"focus"}}});
+		P.Connection.send=Write;
+		assert.equal(Sent[0].result.contentItems[1].imageUrl,"synthetic-focus-only");
+		assert.equal(Reads,1);assert.equal(User.Sources[0].ImageKind,"region");
+		assert.doesNotMatch(JSON.stringify(P.State),/synthetic-focus-only/);
+		P.handle_message({method:"turn/completed",params:{threadId:"fixture-thread",turn:{id:"fixture-turn",status:"completed"}}});
+		assert.equal(await P.resend_message(User.Id),true);
+		assert.equal(Turns()[0][0].text,Turns()[1][0].text);
+		assert.equal(Reads,1);
+	}
+	finally { P.onunload(); }
 });
 
 test("question actions never infer a preview from request text, including the former write-intent trigger", async () =>

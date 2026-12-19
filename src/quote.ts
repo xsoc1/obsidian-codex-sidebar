@@ -60,12 +60,14 @@ export function bind_answer_blocks(Root: HTMLElement, Markdown: string, MessageK
 	for(const B of Blocks) { if(B.Kind === "math") { MathCounts.set(B.Text, (MathCounts.get(B.Text) ?? 0) + 1); } }
 	const RepeatedMath = new Set(Blocks.filter(B => B.Kind === "math" && MathCounts.get(B.Text)! > 1).map(B => B.Id));
 	// Renderer source positions are line metadata, never DOM character offsets.
+	const Lines = new Map<number, number>();
+	for(const [Index, Block] of Blocks.entries()) { Lines.set(Block.LineStart,Index); }
 	Nodes.forEach((N, I) =>
 	{
 		const Position = N.getAttribute?.("data-sourcepos")?.match(/^(\d+):\d+-(\d+):\d+$/);
 		if(!Position) { return; }
-		const Candidates = Blocks.flatMap((B, J) => B.LineStart === Number(Position[1]) - 1 && B.LineEnd === Number(Position[2]) - 1 && compatible(N, B) ? [J] : []);
-		if(Candidates.length === 1) { Bind(I, Candidates[0]); }
+		const J=Lines.get(Number(Position[1])-1);
+		if(J!==undefined && Blocks[J].LineEnd===Number(Position[2])-1 && compatible(N,Blocks[J])) { Bind(I,J); }
 	});
 	if(Nodes.length === Blocks.length && Nodes.every((N, I) => compatible(N, Blocks[I])))
 	{
@@ -75,15 +77,40 @@ export function bind_answer_blocks(Root: HTMLElement, Markdown: string, MessageK
 	{
 		// Unique local anchors survive unknown footers/widgets/footnotes. Structural
 		// matches are safe only when both the source and rendered candidate are unique.
-		const SourceCandidates = new Map<string, number[]>(), NodeCandidates = new Map<string, number[]>();
-		Blocks.forEach((B, I) => { const Key = source_match_key(B); SourceCandidates.set(Key, [...(SourceCandidates.get(Key) ?? []), I]); });
-		Nodes.forEach((N, I) => { for(const Key of node_match_keys(N)) { NodeCandidates.set(Key, [...(NodeCandidates.get(Key) ?? []), I]); } });
+		const SourceCandidates = new Map<string, Set<number>>(), NodeCandidates = new Map<string, Set<number>>();
+		const Add = (MapValue:Map<string,Set<number>>, Key:string, Index:number) =>
+		{
+			const Group=MapValue.get(Key)??new Set<number>();
+			Group.add(Index); MapValue.set(Key,Group);
+		};
+		const Keys=Nodes.map((N,I)=>Assigned.has(I)?[]:node_match_keys(N));
+		Blocks.forEach((B,I)=>{
+			if(!Used.has(I) && !RepeatedMath.has(B.Id)) { Add(SourceCandidates,source_match_key(B),I); }
+		});
+		Keys.forEach((Group,I)=>{ for(const Key of Group) { Add(NodeCandidates,Key,I); } });
 		Nodes.forEach((N, I) =>
 		{
-			const Candidates = [...new Set(node_match_keys(N).flatMap(Key => SourceCandidates.get(Key) ?? []))].filter(J => !Used.has(J) && !RepeatedMath.has(Blocks[J].Id) && compatible(N, Blocks[J]));
-			if(Candidates.length !== 1) { return; }
-			const B = Candidates[0], Reverse = (NodeCandidates.get(source_match_key(Blocks[B])) ?? []).filter(J => !Assigned.has(J) && compatible(Nodes[J], Blocks[B]));
-			if(Reverse.length === 1) { Bind(I, B); }
+			// Two possible matches already prove ambiguity. A page of display
+			// formulas should not trigger a DOM query for every pair of blocks.
+			let B:number|undefined;
+			for(const Key of Keys[I])
+			{
+				for(const J of SourceCandidates.get(Key)??[])
+				{
+					if(!compatible(N,Blocks[J])) { continue; }
+					if(B!==undefined) { return; }
+					B=J;
+				}
+			}
+			if(B===undefined) { return; }
+			const Key=source_match_key(Blocks[B]);
+			for(const J of NodeCandidates.get(Key)??[])
+			{
+				if(J!==I && compatible(Nodes[J],Blocks[B])) { return; }
+			}
+			Bind(I,B);
+			SourceCandidates.get(Key)!.delete(B);
+			for(const Name of Keys[I]) { NodeCandidates.get(Name)!.delete(I); }
 		});
 	}
 	for(const [N, B] of Assigned)

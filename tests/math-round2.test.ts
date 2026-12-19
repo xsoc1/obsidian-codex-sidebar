@@ -42,6 +42,21 @@ function rendered(Source:string, Extra=false)
 	const Root:any={children:Nodes,dataset:{},contains:()=>true,querySelectorAll:()=>Nodes.filter(N=>N.dataset.codexAnswerBlock)};
 	return {Root,Nodes,Blocks};
 }
+test('dense formulas avoid pairwise DOM searches without guessing source anchors',()=>{
+	const Source=Array.from({length:160},(_,i)=>"第 "+i+" 步\n\n$$\nx_{"+i+"}="+i+"\n$$").join("\n\n");
+	for(const Position of [false,true])
+	{
+		const {Root,Nodes,Blocks}=rendered(Source,true);let Calls=0;
+		Nodes.forEach((N,I)=>{
+			const B=Blocks[I<3?I:I-1];
+			N.getAttribute=()=>I!==3 && Position?(B.LineStart+1)+":1-"+(B.LineEnd+1)+":3":null;
+			N.querySelector=(S:string)=>{Calls++;return N.tagName==="DIV"&&S!=="table"?{}:null;};
+		});
+		bind_answer_blocks(Root,Source);
+		assert.equal(Nodes.filter(N=>N.dataset.codexAnswerBlock).length,Position?320:160);
+		assert.ok(Calls<Nodes.length*6);
+	}
+});
 test('49k answer tail formulas survive HR and unknown nodes without all-or-nothing mapping',()=>
 {
 	const Prefix=Array.from({length:90},(_,I)=>I+' '+'完整论证说明'.repeat(90)).join('\n\n'),Formula='$$\n\\int_0^1 x^2\\,dx=\\frac13\n$$';

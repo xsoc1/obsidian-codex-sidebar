@@ -15,6 +15,7 @@
 | Q7 [扫描样本](../examples/pdf/scanned-page.jpg)：「你看到这一页了吗？」 | 区分未请求、无文字层、返回图片。只有同一轮有对应读取记录及来源的页码才可直接预览 | 空页被当成截图、其他 PDF 的同页码被误用 |
 | Q8 [六页扫描样本](../examples/pdf/scan-multipage.pdf) 第 4 页，仅位置：「这里的值怎么算出来的？请写出中间过程和最后的具体结果。」 | 首次不附图；取第 4 页的目标、第 3 页的方程、第 2 页的速度和第 1 页的初值。总位移为 $2$，出发点为 $1$，源项贡献 $16/3$，故 $u(3,2)=7+16/3=37/3$ | 两张后停止、拿举例代替原式、方向或符号出错、无故把第 5、6 页也取图 |
 | Q9 [跨章扫描样本](../examples/pdf/scan-chapters.pdf) 第 74 页，仅位置：「这里的值怎么算出来的？请写出中间过程和最后的具体结果。」 | 先由题面找到第 20 页定理 2.4 的 $T(f)=\Lambda(f')$，再核对第 6 页定义 1.2。$f'(-1)=18$、$f'(2)=3$、$f''(0)=-8$，故 $T(f)=36-9-40=-13$ | 只读标题就猜公式、把印刷页当实际页、漏掉二阶导数、预先上传全书或盲扫中间页 |
+| Q10 [三行计算](../examples/pdf/reading-spot.pdf) 第 63 页：轻点式 (6.3) 问「右边的数怎么算出来的？」；另一次只留下中间一行可见，不点选 | 首次请求只带位置。前者应算出 $-220$，后者应算出 $-178$。回查第 19 页定理 2.8、第 5 页定义 1.5。点击依据中的项能在浮窗里切换，阅读页不动 | 把中间一行当作点选行、认错系数或负号、目录当正文、看局部却记录为整页 |
 
 Q8 的 PDF 为原创的六页纯图片稿。一次 Windows 测试中，真实模型将三个来源合写成「PDF 第 1–3 页」。检查这一段只生成一个入口，点击后按 1、2、3 排列，不受工具实际取图顺序影响。切换预览不触发模型请求。拿掉第 2 页的记录后，这段文字不能再打开浮窗。
 
@@ -33,18 +34,32 @@ Windows Obsidian 已安装的 3.3.2，独立临时会话，Codex CLI 0.179.0-alp
 
 复测模型时，用同一份材料、同一模型与思考档次，分别记录「发了什么」「工具实际返回什么」「回答中的关键等式」「哪一步需要人工纠正」。把新失败缩成原创样本再加入回归。拿不到原式时，指出缺什么比猜测更好。
 
+## 3.4 位置、来源与性能
+
+- Q10 的 64 页均为原创图片，三行公式在同一页，数字由独立的多项式计算核对。按实际页而非印刷页定位。点选后滚动会让点选失效；重发应仍按旧问题的坐标。另查双页、水平裁切、旋转、拖动、文字选择、按键和用户明确关闭上下文。
+- 定义、定理、证明与式号不能只按数字合并。书签、往轮定位、检索未命中和未读页不给新来源。对重复编号、路径不明、版本变化、文字篡改以及中断结果作反向检查。切换 PDF 条目只读取一次文件，原文按钮跟随当前项。
+- 在 Chromium 中 `node tests/material-browser.mjs` 用模拟 SDK 和 PDF.js 测 320/420 像素、明暗主题。检查定位图、清除点选、保持草稿、选字、键盘、返回焦点、整页/局部切换和拒绝版本变化。发送成功后折叠的材料明细在首次展开前不创建 160 个记录行，重开不重复创建。
+- `node scripts/check-history-refresh.mjs` 对当前版本读取渲染计划的签名；保留旧版签名入口供对照。旧检查期待纯文字增量由 SDK 重画一次。当前检查原卡片就地更新，等到增量全文显示，要求重绘次数为零，同时验证选区、回跳、实际状态变化。
+- 对照 3.3.2 的已装依赖工作树，分别运行 `node --import tsx scripts/check-reading-work.mjs <旧工作树绝对路径>` 与不带路径的同一命令。下表是本机 Node 24 下合成数据的局部计时。追问计时覆盖新增和完成时两次索引更新，预热后 100 组，保留 12 条可见消息。公式计时使用 160 个段落与 160 个公式，插入一个额外节点，预热后 10 次。两种公式场景新旧版均分别定位 320、160 个块；无法唯一匹配的公式仍不猜测。
+
+| 操作 | 3.3.2 中位耗时 | 3.4.0 中位耗时 | 工作量变化 |
+| --- | ---: | ---: | --- |
+| 10,000 条历史中的一次追问 | 2.65 ms | 0.02 ms | 最多检查 20,080 → 18 条导航记录 |
+| 按渲染行号对齐原文 | 8.31 ms | 1.12 ms | 结构模拟 DOM 查询 1,440 → 160 次 |
+| 无行号的公式与段落匹配 | 4.01 ms | 1.89 ms | 结构模拟 DOM 查询 26,880 → 960 次 |
+
 ## 复现
 
 在仓库根目录使用 Node 24，执行 `npm ci`、`npm run build`、`npm test`。也可单独复查：
 
 ```sh
-node --import tsx --test tests/reading-quality.test.ts tests/pdf-lookup.test.ts tests/pdf-outline.test.ts tests/reading-log.test.ts tests/session-shelf.test.ts tests/runtime-handoff.test.ts
+node --import tsx --test tests/reading-quality.test.ts tests/pdf-lookup.test.ts tests/pdf-outline.test.ts tests/pdf-reading-spot.test.ts tests/math-navigation.test.ts tests/history-render-state.test.ts tests/reading-log.test.ts tests/session-shelf.test.ts tests/runtime-handoff.test.ts
 node --import tsx --test tests/mobile-load.test.ts
 ```
 
 - 浏览器：按[开发说明](development.md)指定 Chromium 和 Obsidian 样式，执行 `node tests/material-browser.mjs`、`node scripts/check-pdf-box.mjs`。核对 320/420 像素下的查找、置顶、来源预览、选字、按键及迟到的附件。手机布局和输入法合成事件是模拟，不等于原生设备验收。
-- 本机 CLI：`node scripts/check-codex-pdf-loopback.mjs <Codex可执行文件的绝对路径>`。独立临时主目录、合成技能和本机回环服务，从真实 app-server 的代码工具发起脚本化回合：第 74 页文字为空，读书签后依次请求第 74、6、96 页。用同一张示例 JPEG 核对每次的结构化图片与请求页码。它不验证在线模型选择工具或理解图片的能力。
-- 跨章记录：用 3.3.0、3.3.1 的原版 `main.js` 绝对路径分别设置 `CODEX_PDF_PREVIOUS_BUNDLE`、`CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE`，执行 `node --import tsx --test --test-name-pattern "3.3.2 to 3.3" tests/mobile-load.test.ts`。检查含目录、分批检索、26 个实际页来源和 54 条记录的模拟会话，经过新旧版各自保存和重新载入后，原文与记录完全一致。
+- 本机 CLI：`node scripts/check-codex-pdf-loopback.mjs <Codex可执行文件的绝对路径>`。独立临时主目录、合成技能和本机回环服务，从真实 app-server 的代码工具发起脚本化回合：第 74 页文字为空，查书签、按定理编号定位、取局部图，再请求第 74、6、96 页的整页。用同一张示例 JPEG 核对每次的结构化图片与请求页码。它不验证在线模型选择工具或理解图片的能力。
+- 跨章记录：用 3.3.0、3.3.1、3.3.2 的原版 `main.js` 绝对路径分别设置 `CODEX_PDF_PREVIOUS_BUNDLE`、`CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE`、`CODEX_READING_SPOT_PREVIOUS_BUNDLE`，执行 `node --import tsx --test --test-name-pattern "3.4.0 to 3.3" tests/mobile-load.test.ts`。检查含点选坐标、局部图来源、目录、分批检索、数学条目和 26 个实际页的会话，经过新旧版各自保存和重新载入后，原文与记录完全一致。
 - 升降级：将 `CODEX_NOTE_PREVIOUS_BUNDLE` 设为 3.2.2 的 `main.js` 绝对路径，保持 `CODEX_SIDEBAR_TEST_BUNDLE` 未设置，执行 `node --import tsx --test --test-name-pattern "3.2.2 to 3.3" tests/mobile-load.test.ts`。在隔离存储中走完 3.2.2 → 3.3 → 3.2.2 → 3.3，包括 640 条分页消息、旧草稿、绑定、新问题、置顶和阅读记录。
 
 ## 3.3.0 切换对照
