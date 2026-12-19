@@ -1,4 +1,24 @@
 // Compiled view + actual storage clients in Chrome, using original data only.
+// Only the SDK modal shell and PDF.js are simulated. The range resolver,
+// version check, page picker, canvas lifecycle and opening action are real.
+const hostRequire=window.require;
+window.require=Name=>{
+	const SDK=hostRequire(Name);
+	if(Name!=="obsidian") { return SDK; }
+	return {...SDK,loadPdfJs:async()=>window.previewPdf,Modal:class {
+		constructor(){
+			this.container=document.body.createDiv({cls:"modal-container"});
+			this.container.createDiv({cls:"modal-bg"});
+			this.modalEl=this.container.createDiv({cls:"modal"});
+			this.title=this.modalEl.createDiv({cls:"modal-title"});
+			this.contentEl=this.modalEl.createDiv({cls:"modal-content"});
+		}
+		setTitle(t){this.title.setText(t);}
+		open(){this.ready=this.onOpen();}
+		close(){this.onClose();this.container.remove();}
+	}};
+};
+
 window.reading_case=async function(Width)
 {
 	const Root=document.body.createDiv();Root.style.cssText="width:"+Width+"px;height:720px";Root.id="reading-fixture";
@@ -108,6 +128,50 @@ window.reading_case=async function(Width)
 			return {MultiPreview:Opened.join(",")==="4,3,2,1",PageLabelsFit:Anchors.every(A=>A.getClientRects().length===1),
 				MultiSummary:Summary.textContent.includes("4 页")&&
 				Summary.scrollWidth<=Summary.clientWidth+1&&Root.scrollWidth<=Width+1,NoRepeat:!find(".codex-reading-log button")};
+		},
+		range:async()=>{
+			const bytes=new TextEncoder().encode("original six-page scan");
+			const digest=await crypto.subtle.digest("SHA-256",bytes);
+			const Version=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+			User.Sources=User.Sources.map(S=>({...S,Version}));
+			User.Reading={...User.Reading,PdfVersion:Version};
+			Answer.Text="根据 PDF 第 1–3 页的条件，回到 PDF 第 4 页。PDF 第 1-3 页是重复引用。PDF 第 2–5 页没有完整依据。";
+			const file={path:Path,basename:"特征线",extension:"pdf",stat:{size:bytes.length,mtime:1}};
+			const draws=[],opens=[];let reads=0,closed=0,changed=false;
+			window.previewPdf={getDocument:()=>({destroy:async()=>{closed++;},promise:Promise.resolve({
+				numPages:6,getPage:async n=>({getViewport:()=>({width:440,height:240}),render:({canvasContext:c})=>({
+					promise:wait().then(()=>{
+						draws.push(n);c.fillStyle="white";c.fillRect(0,0,440,240);c.fillStyle="#171717";
+						c.font="20px sans-serif";c.fillText(["初始分布","速度","带源项的输运方程"][n-1],30,60);
+						c.font="24px serif";c.fillText(["g(y) = 3y² − 7y + 11","a(t) = 4t − 3","uₜ + a(t)uₓ = 5t² − 4"][n-1],60,140);
+					})
+				})})
+			})})};
+			const Preview=View.LinkPreview;
+			delete Preview.source;
+			Preview.AppValue={vault:{getFileByPath:p=>p===Path?file:null,readBinary:async()=>{
+				reads++;return changed?new ArrayBuffer(bytes.length):bytes.slice().buffer;
+			}},workspace:{openLinkText:async p=>opens.push(p)}};
+			View.refresh();await View.render_messages();await wait();
+			const Anchors=Array.from(Root.querySelectorAll(".codex-read-page-link")),A=Anchors[0];
+			const Qualified=Anchors.length===2&&A.textContent==="PDF 第 1–3 页"&&A.parentElement.textContent===Answer.Text;
+			A.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}));await Preview.Active.ready;
+			const D=Preview.Active.contentEl,Picker=D.querySelector("select"),Canvas=D.querySelector("canvas");
+			const change=n=>{Picker.selectedIndex=n-1;Picker.dispatchEvent(new Event("change"));};
+			change(2);change(3);
+			for(let i=0;i<12&&D.querySelector("[aria-busy]");i++) { await wait(); }
+			const Selected=Picker.options.length===3&&Picker.selectedIndex===2&&!Canvas.style.visibility&&
+				Canvas.getAttribute("aria-label")==="PDF 第 3 页"&&draws.join()==="1,2,3"&&reads===1&&!opens.length;
+			const Fits=D.scrollWidth<=D.clientWidth+1&&!Picker.hasAttribute("aria-label")&&Picker.labels.length===1;
+			window.finishRange=async()=>{
+				D.querySelector(".mod-cta").click();await wait();
+				const Exact=opens.join()===Path+"#page=3"&&closed===1&&document.activeElement!==A;
+				changed=true;A.click();await Preview.Active.ready;
+				const Stale=Preview.Active.contentEl.textContent.includes("版本已变化")&&draws.length===3;
+				Preview.close();await wait();
+				return {Exact,Stale,Restored:document.activeElement===A};
+			};
+			return {Qualified,Selected,Fits};
 		},
 		interrupt:async()=>{
 			User.CompletionStatus="interrupted";Session.Messages=[User];View.refresh();await View.render_messages();await wait();

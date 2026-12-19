@@ -74,13 +74,14 @@ try
 			const Out=await call("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});
 			assert.ok(!Out.exceptionDetails,JSON.stringify(Out.exceptionDetails));return Out.result.value;
 		}
-		for(const [Name,Expression] of [["navigation","reading_case("+Width+")"],["receipt","reading_test.open()"],["reattached","reading_test.attach()"],["evidence","reading_test.links()"],["scans","reading_test.scans()"]])
+		for(const [Name,Expression] of [["navigation","reading_case("+Width+")"],["receipt","reading_test.open()"],["reattached","reading_test.attach()"],["evidence","reading_test.links()"],["scans","reading_test.scans()"],["range","reading_test.range()"]])
 		{
 			const Result=await run(Expression);
 			if(Result) { Report.push({Width,...Result}); }
 			const Shot=await call("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:Width,height:720,scale:1}});
 			writeFileSync(join(Directory,Name+"-"+Width+".png"),Buffer.from(Shot.data,"base64"));
 		}
+		Report.push({Width,...await run("finishRange()")});
 		Report.push({Width,...await run("reading_test.interrupt()")});
 		await run("reading_test.View.onClose().then(()=>reading_test.Root.remove())");
 	}

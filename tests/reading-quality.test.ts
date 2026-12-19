@@ -10,7 +10,7 @@ import { position_snapshot } from "../src/reading-position";
 import { build_prompt } from "../src/prompt";
 import { PdfLookup, pdf_focus } from "../src/pdf/lookup";
 import { record_read, reading_summary } from "../src/reading-log";
-import { returned_pages } from "../src/interactive/pdf-reading";
+import { cited_pages, returned_pages } from "../src/interactive/pdf-reading";
 import { make_task } from "../src/edit/task";
 import { parse_edit, edit_plan } from "../src/edit/protocol";
 import { search_window } from "../src/edit/range";
@@ -131,4 +131,19 @@ test("Q7. Neither an unsent location nor a blank page can authorize a citation",
 	assert.equal(returned_pages(U,[...U.Sources,{...U.Sources[0],Path:"B.pdf"}]).size,0);
 	assert.equal(returned_pages(U,[{...U.Sources[0],Version:"b".repeat(64)}]).size,0);
 	assert.equal(returned_pages({...U,Sources:[]},U.Sources).size,0);
+});
+
+test("Q8. A range links only the continuous pages actually returned, in reading order",()=>{
+	const U:ChatMessage={Id:"q8",Role:"user",Text:"这里的值怎么算出来的？",Reading:{schemaVersion:1,Mode:"local",Entries:[]}};
+	const Version="b".repeat(64);
+	U.Sources=[4,3,2,1].map(Page=>({Id:"r-"+Page,Kind:"pdf",Host:"desktop-read",Purpose:"read",Path:"scan.pdf",PathExact:true,Page,
+		Mapping:"PDF页图",ImageKind:"page",Truncated:false,CapturedAt:"2026-01-01T00:00:00Z",VersionKind:"pdf-bytes",Version}));
+	for(const Page of [4,3,1]) { record_read(U,{Kind:"pdf-image",Page,Outcome:"returned"},Version); }
+	const Incomplete=returned_pages(U,U.Sources);
+	assert.deepEqual(cited_pages(Incomplete,1,3),[]);
+	record_read(U,{Kind:"pdf-image",Page:2,Outcome:"returned"},Version);
+	const Pages=returned_pages(U,U.Sources);
+	assert.deepEqual(cited_pages(Pages,1,3).map(R=>R.Page),[1,2,3]);
+	assert.deepEqual(cited_pages(Pages,4).map(R=>R.Page),[4]);
+	for(const [Start,End] of [[2,5],[3,1],[0,1],[1,99999],[1,2.5]]) { assert.deepEqual(cited_pages(Pages,Start,End),[]); }
 });

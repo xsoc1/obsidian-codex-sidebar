@@ -28,10 +28,25 @@ export function returned_pages(User:ChatMessage, Refs:readonly SourceReference[]
 	return Pages;
 }
 
-export function bind_pdf_pages(Root:HTMLElement, User:ChatMessage, Refs:readonly SourceReference[],
-	Preview:(Ref:SourceReference, Trigger:HTMLElement)=>void):void
+// A range is evidence only when the host returned *every* page in it.
+// Never expand a pair of model-supplied numbers into unverified file access.
+export function cited_pages(Pages:ReadonlyMap<number,SourceReference>, First:number, Last=First):SourceReference[]
 {
-	const Pages=returned_pages(User,Refs);
+	if(!Number.isSafeInteger(First) || !Number.isSafeInteger(Last) || First<1 || Last<First || Last>10000 || Last-First>=Pages.size) { return []; }
+	const Found:SourceReference[]=[];
+	for(let Page=First;Page<=Last;Page++)
+	{
+		const Ref=Pages.get(Page);
+		if(!Ref) { return []; }
+		Found.push(Ref);
+	}
+	return Found;
+}
+
+export function bind_pdf_pages(Root:HTMLElement, User:ChatMessage, Refs:readonly SourceReference[],
+	Preview:(Ref:SourceReference, Trigger:HTMLElement, Range?:readonly SourceReference[])=>void):void
+{
+	const Pages=returned_pages(User,Refs), Linked=new Set<string>();
 	if(!Pages.size) { return; }
 	// Preserve the original Markdown, textContent, block markers and selection.
 	// Do not parse arbitrary addresses or use a page from an unrelated document.
@@ -47,26 +62,28 @@ export function bind_pdf_pages(Root:HTMLElement, User:ChatMessage, Refs:readonly
 	{
 		let Start=0;
 		const Replacements:Node[]=[];
-		for(const M of T.data.matchAll(/\bPDF[ \u00a0]*第[ \u00a0]*([1-9]\d{0,4})[ \u00a0]*页/g))
+		for(const M of T.data.matchAll(/\bPDF[ \u00a0]*第[ \u00a0]*([1-9]\d{0,4})(?:[ \u00a0]*[-–—~～至到][ \u00a0]*([1-9]\d{0,4}))?[ \u00a0]*页/g))
 		{
-			const Page=Number(M[1]), Ref=Pages.get(Page);
-			if(!Ref) { continue; }
-			Pages.delete(Page);
+			const First=Number(M[1]), Last=Number(M[2]??M[1]), Key=First+":"+Last;
+			if(Linked.has(Key)) { continue; }
+			const Group=cited_pages(Pages,First,Last);
+			if(!Group.length) { continue; }
+			Linked.add(Key);
 			const Link=Doc.createElement("span");
 			Link.textContent=M[0];Link.className="codex-read-page-link";Link.tabIndex=0;
 			Link.setAttribute("role","button");Link.setAttribute("aria-haspopup","dialog");
+			const Open=()=>Preview(Group[0],Link,Group.length>1?Group:undefined);
 			Link.addEventListener("click",()=>{
 				const Selection=Doc.getSelection();
 				if(Selection && !Selection.isCollapsed && Selection.containsNode(Link,true)) { return; }
-				Preview(Ref,Link);
+				Open();
 			});
 			Link.addEventListener("keydown",E=>{
-				if(!E.isComposing && (E.key==="Enter" || E.key===" ")) { E.preventDefault();E.stopPropagation();Preview(Ref,Link); }
+				if(!E.isComposing && (E.key==="Enter" || E.key===" ")) { E.preventDefault();E.stopPropagation();Open(); }
 			});
 			Replacements.push(Doc.createTextNode(T.data.slice(Start,M.index)),Link);
 			Start=M.index+M[0].length;
 		}
 		if(Replacements.length) { T.replaceWith(...Replacements,Doc.createTextNode(T.data.slice(Start))); }
-		if(!Pages.size) { break; }
 	}
 }

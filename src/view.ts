@@ -1463,8 +1463,8 @@ export class CodexView extends ItemView
 						}
 						if(WorkUser?.Reading && !WorkTask && Message.CompletionStatus==="completed" && Message.Phase!=="commentary")
 						{
-							bind_pdf_pages(Body,WorkUser,Source?.Sources ?? answer_sources(Messages,Message),(Ref,Trigger)=>{
-								if(Active()) { this.LinkPreview.source(Ref,Trigger); }
+							bind_pdf_pages(Body,WorkUser,Source?.Sources ?? answer_sources(Messages,Message),(Ref,Trigger,Range)=>{
+								if(Active()) { this.LinkPreview.source(Ref,Trigger,Range); }
 							});
 						}
 					}

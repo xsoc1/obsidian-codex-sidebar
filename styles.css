@@ -255,6 +255,8 @@
 .codex-link-preview .modal-title { overflow-wrap: anywhere; }
 .codex-link-preview .modal-content { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden; }
 .codex-link-preview-path, .codex-link-preview-status { font-size: var(--font-ui-small); color: var(--text-muted); overflow-wrap: anywhere; }
+.codex-preview-range { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.codex-preview-range label { flex: none; }
 .codex-link-preview-status:empty, .codex-link-preview-path:empty, .codex-link-preview-footer:empty { display: none; }
 .codex-link-preview-body { min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; padding-inline: 3px; }
 .codex-link-preview-body > :first-child { margin-top: 0; }

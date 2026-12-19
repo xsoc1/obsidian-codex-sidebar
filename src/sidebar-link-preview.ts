@@ -2,7 +2,7 @@ import { Component, MarkdownRenderer, Modal, parseLinktext, resolveSubpath, type
 import { markdown_blocks } from "./markdown-blocks";
 import { locate_source, open_source, safe_source_path, type SourceReference } from "./sources";
 import { error_text } from "./ui-helpers";
-import { render_pdf_page } from "./pdf/page-preview";
+import { open_pdf_preview, render_pdf_page } from "./pdf/page-preview";
 
 interface PreviewTarget
 {
@@ -12,7 +12,8 @@ interface PreviewTarget
 	Line?: number;
 	LastLine?: number;
 	Note?: string;
-	Open: () => Promise<unknown>;
+	PdfRange?: readonly SourceReference[];
+	Open: (PageIndex?: number) => Promise<unknown>;
 }
 
 export function bind_sidebar_links(Body: HTMLElement, ComponentValue: Component, Preview: SidebarLinkPreview, SourcePath: string, Unreliable = false): void
@@ -102,10 +103,22 @@ export class SidebarLinkPreview
 		});
 	}
 
-	source(Ref: SourceReference, Trigger?: HTMLElement): void
+	source(Ref: SourceReference, Trigger?: HTMLElement, Range?: readonly SourceReference[]): void
 	{
 		this.show("来源预览", Trigger, async () =>
 		{
+			if(Range)
+			{
+				// Use only the exact host receipts selected by bind_pdf_pages. Verify
+				// the bytes we actually render, and resolve again on "open original".
+				const Path = safe_source_path(Ref.CurrentPath ?? Ref.Path);
+				const File = this.AppValue.vault.getFileByPath(Path);
+				if(!File || File.extension.toLowerCase() !== "pdf" || !Ref.Version || !Ref.Page || Range[0] !== Ref ||
+					Range.some((R,I) => R.Kind !== "pdf" || R.Purpose !== "read" || R.Host !== "desktop-read" || !R.PathExact ||
+						R.VersionKind !== "pdf-bytes" || R.Version !== Ref.Version || (R.CurrentPath ?? R.Path) !== Path || R.Page !== Ref.Page!+I))
+				{ throw Error("无法核对连续页的来源"); }
+				return { File, PdfRange:Range, Open:(Index=0)=>open_source(this.AppValue,Range[Index]) };
+			}
 			let Markdown: string | undefined;
 			const Target = await locate_source(this.AppValue, Ref, Text => { Markdown = Text; });
 			const File = this.AppValue.vault.getFileByPath(Target.Path);
@@ -144,11 +157,12 @@ export class SidebarLinkPreview
 				const { File, Subpath } = Target, Type = File.extension.toLowerCase();
 				Dialog.setTitle(File.basename);
 				Detail.setText(File.path);
+				let PageIndex = 0;
 				const Open = Footer.createEl("button", { text: "打开原文", cls: "mod-cta", attr: { type: "button" } });
 				Open.addEventListener("click", async () =>
 				{
 					Open.disabled = true;
-					try { await Target.Open(); OpenedOriginal = true; if(this.Active === Dialog) { Dialog.close(); } }
+					try { await Target.Open(PageIndex); OpenedOriginal = true; if(this.Active === Dialog) { Dialog.close(); } }
 					catch(ErrorValue) { if(this.Active === Dialog) { Status.setText(error_text(ErrorValue)); Open.disabled = false; } }
 				});
 				Status.setText(Target.Note ?? "");
@@ -160,6 +174,50 @@ export class SidebarLinkPreview
 					if(this.Active !== Dialog) { return; }
 					if(Excerpt.Limited) { Status.setText([Target.Note, "仅预览开头"].filter(Boolean).join(" · ")); }
 					bind_sidebar_links(Body, Render, this, File.path);
+				}
+				else if(Target.PdfRange)
+				{
+					const Pages = Target.PdfRange;
+					Detail.addClass("codex-preview-range");
+					const Picker = Detail.createEl("label", { text: "预览 " }).createEl("select");
+					for(const Ref of Pages) { Picker.createEl("option", { text: `第 ${Ref.Page} 页` }); }
+					Picker.disabled = Open.disabled = true;
+					Status.setText("正在核对 PDF 版本…");
+					const Pdf = await open_pdf_preview(this.AppValue, File, Abort.signal, Pages[0].Version);
+					if(this.Active !== Dialog) { return; }
+					const Canvas = Body.createEl("canvas", { cls: "codex-link-preview-pdf", attr: { role: "img" } });
+					let Drawing = false;
+					const Draw = async () =>
+					{
+						const Index = Picker.selectedIndex, Page = Pages[Index]?.Page;
+						if(Drawing || !Page || this.Active !== Dialog) { return; }
+						Drawing = Open.disabled = true;
+						// Keep the previous canvas footprint while paging, without
+						// showing a page under another page's selected label.
+						Canvas.style.visibility = "hidden";
+						Body.setAttribute("aria-busy", "true");
+						try
+						{
+							await Pdf.draw(Page, Canvas);
+							if(this.Active !== Dialog || Picker.selectedIndex !== Index) { return; }
+							PageIndex = Index;
+							Canvas.setAttribute("aria-label", `PDF 第 ${Page} 页`);
+							Canvas.style.visibility = "";
+							Open.disabled = false;
+							Body.scrollTop = 0;
+							Status.setText("");
+						}
+						catch(E) { if(this.Active === Dialog) { Status.setText(error_text(E)); } }
+						finally
+						{
+							Drawing = false;
+							if(Picker.selectedIndex !== Index) { void Draw(); }
+							else { Body.removeAttribute("aria-busy"); }
+						}
+					};
+					Picker.disabled = false;
+					Picker.addEventListener("change", Draw);
+					await Draw();
 				}
 				else if(Type === "pdf")
 				{
