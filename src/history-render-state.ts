@@ -12,7 +12,7 @@ interface Entry
 	Revision: number;
 	Source?: { Path: string; Sources: SourceReference[]; Key: string };
 }
-const Values = (M: ChatMessage) => [M, M.Role, M.Text, M.TurnId, M.ContextLabel, M.Context, M.Quote, M.Task, M.Sources, M.CompletionStatus, M.Phase, M.OperationId, M.SyncVersion];
+const Values = (M: ChatMessage) => [M, M.Role, M.Text, M.TurnId, M.ContextLabel, M.Context, M.Quote, M.Task, M.Sources, M.CompletionStatus, M.Phase, M.OperationId, M.SyncVersion, M.Reading];
 const Navigation = (M: ChatMessage) => [M.Role, M.TurnId, !!M.Text.trim(), M.Quote?.MessageId, M.Quote?.RootMessageId, M.Phase, M.CompletionStatus, M.OperationId];
 const Same = (A: unknown[], B: unknown[]) => A.length === B.length && A.every((V, I) => V === B[I]);
 
@@ -101,6 +101,16 @@ export class HistoryRenderState
 		this.NavigationDirty = true;
 	}
 	user(M: ChatMessage): ChatMessage | undefined { return M.Role === "user" ? M : M.TurnId ? this.Users.get(M.TurnId) : undefined; }
+	unanswered_read(M:ChatMessage):boolean
+	{
+		if(M.Role!=="user" || !M.Reading || !M.CompletionStatus || !M.TurnId) { return false; }
+		for(const Id of this.Turns.get(M.TurnId)??[])
+		{
+			const Item=this.Entries.get(Id)?.Message;
+			if(Item?.Role==="assistant" && Item.Phase!=="commentary") { return false; }
+		}
+		return true;
+	}
 	version(Id: string): number { return this.Entries.get(Id)?.Revision ?? 0; }
 	source(M: ChatMessage): { Path: string; Sources: SourceReference[]; Key: string }
 	{

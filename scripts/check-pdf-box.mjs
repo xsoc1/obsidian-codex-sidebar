@@ -120,10 +120,17 @@ try
 	const Touch = (type, X, Y) => call("Input.dispatchTouchEvent", { type, touchPoints: X === undefined ? [] : [{ x: X, y: Y, id: 1 }] });
 	await Touch("touchStart", P.x + 32, P.y + 70); await Touch("touchMove", P.x + 182, P.y + 155); await Touch("touchCancel");
 	assert.equal(await evaluate("results.length"), 1);
+	// Chromium may convert a CDP touch coordinate like 240 to 240.000015.
+	// Check both the gesture delivered to the plugin and the exact transform
+	// of those coordinates, without rounding a real crop to whole points.
+	await evaluate("window.gesture=[];for(const t of ['pointerdown','pointerup'])window.addEventListener(t,e=>gesture.push([e.clientX,e.clientY]),{capture:true,once:true})");
 	await Touch("touchStart", P.x + 32, P.y + 70); await Touch("touchMove", P.x + 182, P.y + 155);
 	writeFileSync(join(Dir, "touch-drag.png"), Buffer.from((await call("Page.captureScreenshot", { format: "png" })).data, "base64"));
 	await Touch("touchEnd");
-	assert.deepEqual((await evaluate("results")).at(-1), { Target: { Page: 1, Kind: "rect", Values: [32, 245, 182, 330] }, Rotation: 0 });
+	const [[x0,y0],[x1,y1]]=await evaluate("gesture");
+	const Expected=[x0-P.x,400-(y1-P.y),x1-P.x,400-(y0-P.y)];
+	assert.ok(Expected.every((x,i)=>Math.abs(x-[32,245,182,330][i])<0.00005),JSON.stringify(Expected));
+	assert.deepEqual((await evaluate("results")).at(-1), { Target: { Page: 1, Kind: "rect", Values: Expected.map(n=>Math.round(n*1e6)/1e6) }, Rotation: 0 });
 	assert.equal(await evaluate("!!document.querySelector('.codex-pdf-box')"), false);
 	assert.ok(await evaluate("toolbar.dispose(); !action()"));
 	console.log(JSON.stringify({ directory: Dir, mouse: true, touch: true, cancellation: true, pageBoundsAndScroll: true, mobileWidth: 320, tier: "Chromium input with native-shaped fixture, no PDF++" }));

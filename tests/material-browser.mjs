@@ -10,8 +10,8 @@ import assert from "node:assert/strict";
 const Browser = process.env.CODEX_LAYOUT_BROWSER, Css = process.env.CODEX_LAYOUT_APP_CSS;
 if(!Browser || !Css) { throw Error("Set CODEX_LAYOUT_BROWSER and CODEX_LAYOUT_APP_CSS"); }
 const Directory = mkdtempSync(join(tmpdir(), "codex-material-browser-"));
-await build({ stdin: { contents: 'export { CodexView } from "./src/view"; export { context_window } from "./src/markdown-blocks"; export { answer_quote } from "./src/quote";', resolveDir: process.cwd(), loader: "ts" }, bundle: true, external: ["obsidian"], platform: "browser", format: "iife", globalName: "Sidebar", outfile: join(Directory, "view.js") });
-const Fixture = readFileSync("scripts/fixtures/stream-render.js", "utf8");
+await build({ stdin: { contents: 'export { SessionShelf } from "./src/session-shelf"; export { ComposerDraftStore } from "./src/composer-draft"; export { position_snapshot } from "./src/reading-position"; export { CodexView } from "./src/view"; export { context_window } from "./src/markdown-blocks"; export { answer_quote } from "./src/quote";', resolveDir: process.cwd(), loader: "ts" }, bundle: true, external: ["obsidian"], platform: "browser", format: "iife", globalName: "Sidebar", outfile: join(Directory, "view.js") });
+const Fixture = readFileSync("scripts/fixtures/stream-render.js", "utf8") + "\n" + readFileSync("scripts/fixtures/reading-receipt.js","utf8");
 const Image = "data:image/jpeg;base64," + readFileSync("examples/pdf/scanned-page.jpg").toString("base64");
 const Case = `
 window.material_case = async Width => {
@@ -69,6 +69,20 @@ try
 		const Reading = await call("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width: Width, height: 720, scale: 1 } });
 		writeFileSync(join(Directory, `reading-${Width}.png`), Buffer.from(Reading.data, "base64"));
 		await call("Runtime.evaluate", { expression: "material_view.onClose().then(()=>document.getElementById('material-fixture').remove())", awaitPromise: true });
+		async function run(expression)
+		{
+			const Out=await call("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});
+			assert.ok(!Out.exceptionDetails,JSON.stringify(Out.exceptionDetails));return Out.result.value;
+		}
+		for(const [Name,Expression] of [["navigation","reading_case("+Width+")"],["receipt","reading_test.open()"],["reattached","reading_test.attach()"],["evidence","reading_test.links()"]])
+		{
+			const Result=await run(Expression);
+			if(Result) { Report.push({Width,...Result}); }
+			const Shot=await call("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:Width,height:720,scale:1}});
+			writeFileSync(join(Directory,Name+"-"+Width+".png"),Buffer.from(Shot.data,"base64"));
+		}
+		Report.push({Width,...await run("reading_test.interrupt()")});
+		await run("reading_test.View.onClose().then(()=>reading_test.Root.remove())");
 	}
 	writeFileSync(join(Directory, "report.json"), JSON.stringify(Report, null, 2));
 	console.log(JSON.stringify({ Directory, Report }));

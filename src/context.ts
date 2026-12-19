@@ -296,6 +296,26 @@ export class ContextCapture
 		return this.Snapshot;
 	}
 
+	// A request from an old answer must not move the reader, replace a selection
+	// or win a race with an explicit capture. The caller commits to a live draft.
+	async draft_page(Path:string, Page:number, Version:string | undefined, Owner:Document):Promise<ContextSnapshot>
+	{
+		const File=this.App.vault.getFileByPath(safe_source_path(Path)), Generation=this.Generation;
+		if(!File || File.path!==Path || File.extension.toLowerCase()!=="pdf") { throw Error("原 PDF 不在原位置，请重新选择"); }
+		const {mtime,size}=File.stat;
+		if(this.Suspended || this.PdfPending) { throw Error("请等待 PDF 操作结束后再附图"); }
+		this.PdfPending++;
+		try
+		{
+			const S=await this.Pdf.capture(File,[{Number:Page,Kind:"page",Version}],Owner,"当前位置","",false,undefined,false);
+			if(Generation!==this.Generation || File.path!==Path || S.Path!==Path || Version && S.Version!==Version ||
+				this.App.vault.getFileByPath(Path)!==File || File.stat.mtime!==mtime || File.stat.size!==size)
+			{ throw Error("原 PDF 或选区已变化，请重新选择"); }
+			return S;
+		}
+		finally { this.PdfPending--; }
+	}
+
 	async capture_pdf(File: TFile, Pages: (number | PdfCaptureRequest)[], OwnerDocument: Document, Kind: "选区" | "当前位置" = "当前位置", SelectedText = "", Truncated = false, Signal?: AbortSignal): Promise<ContextSnapshot | null>
 	{
 		return this.pdf_capture(() => this.Pdf.capture(File, Pages, OwnerDocument, Kind, SelectedText, Truncated, Signal), Signal, true);

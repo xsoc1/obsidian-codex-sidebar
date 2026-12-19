@@ -177,7 +177,7 @@ export class CodexSettings extends PluginSettingTab
 			finally { Button.setDisabled(false); }
 		}));
 		const NoteError = this.Owner.NoteSessionError || Notes?.Error;
-		new Setting(this.containerEl).setName("随笔记切换会话").setDesc(NoteError || "打开 Markdown 笔记或 PDF 时切换到对应会话. 已有会话和关联保留; 有草稿或正在回复时等待当前操作结束.")
+		new Setting(this.containerEl).setName("随笔记切换会话").setDesc(NoteError || Notes?.Shelf.Error || "打开笔记或 PDF 时回到对应会话。新笔记先临时显示，首次提问或主动绑定后建立会话。有草稿或正在回答时暂缓切换。")
 			.addToggle(Toggle => Toggle.setValue(!!Notes?.Data.Enabled).setDisabled(!Notes).onChange(async Value =>
 			{
 				try { await this.Owner.set_note_sessions(Value); }

@@ -2,6 +2,7 @@ import { SidebarUpdates, type SidebarPart } from "./runtime/sidebar-updates";
 import { LiveMarkdown } from "./live-markdown";
 import { ItemView, WorkspaceLeaf, Notice, MarkdownRenderer, Component, Platform } from "obsidian";
 import type { SidebarOwner } from "./view-owner";
+import { SessionPicker } from "./session-picker";
 import type { AnswerQuote, ContextSnapshot } from "./prompt";
 import { answer_quote, answer_status, bind_answer_blocks, quote_blocks } from "./quote";
 import { followup_summary } from "./followup";
@@ -28,6 +29,8 @@ import { HistoryWindow } from "./history-window";
 import { close_focus } from "./interactive/focus-view";
 import { recheck_read } from "./interactive/reading-link";
 import { answer_sources, open_source, source_path, render_sources } from "./sources";
+import { reading_details, type PageDraft } from "./reading-log-view";
+import { bind_pdf_pages } from "./interactive/pdf-reading";
 import { bind_sidebar_links, SidebarLinkPreview } from "./sidebar-link-preview";
 import { interactive_output } from "./interactive/protocol";
 import { render_interactive } from "./interactive/panel";
@@ -82,6 +85,10 @@ export class CodexView extends ItemView
 	private ConnectionLabel!: HTMLElement;
 	private ChoosingConnection = false;
 	private NavigationSummary: HTMLElement | null = null;
+	private NavigationKind: HTMLElement | null = null;
+	private ConnectionLight?: HTMLElement;
+	private ConnectionHealth?: HTMLElement;
+	private CheckButton?: HTMLButtonElement;
 	private ComposePanel: SidebarPanel | null = null;
 	private ContextPanel: SidebarContextPanel | null = null;
 	private PdfBoxButton!: HTMLButtonElement;
@@ -100,6 +107,7 @@ export class CodexView extends ItemView
 	private ExplanationBar: ExplanationActionBar | null = null;
 	private ComposeActions!: ComposerActions;
 	private SessionsElement!: HTMLSelectElement;
+	private Picker?: SessionPicker;
 	private DeleteSessionButton!: HTMLButtonElement;
 	private ModelElement!: HTMLSelectElement;
 	private EffortElement!: HTMLSelectElement;
@@ -179,26 +187,31 @@ export class CodexView extends ItemView
 		const Panel = (Parent: HTMLElement, ClassName: string, Label: string) => sidebar_panel(Parent, ClassName, Label, Mobile, { Storage: localStorage, Key: `codex-sidebar-folds:v1:${this.app.vault.getName()}:${ClassName}` });
 		const Toolbar = Root.createDiv({ cls: "codex-toolbar" });
 		const Navigation = Panel(Toolbar, "codex-navigation", "会话与连接");
-		this.NavigationSummary = Navigation.Summary;
+		const Summary = Navigation.Summary!;
+		Summary.empty();
+		const Title = Summary.createSpan({cls:"codex-navigation-title"});
+		this.NavigationKind = Title.createSpan({cls:"codex-navigation-kind"});
+		this.NavigationSummary = Title.createSpan();
+		this.ConnectionLight = Summary.createSpan({cls:"codex-connection-light"});
+		const Header = Navigation.Body.createDiv({ cls: "codex-header" });
+		this.button(Header, "新会话", () => void this.Owner.choose_session());
+		this.CheckButton = this.button(Header, "环境检查", () => void this.Owner.diagnose_environment());
+		this.ReconnectButton = this.button(Header, "手动重连", () => void this.Owner.reconnect());
 		this.ConnectionRow = Navigation.Body.createDiv({ cls: "codex-connection-picker" });
 		const ConnectionCaption = this.ConnectionRow.createEl("label", { text: "连接", attr: { id: `codex-connection-${crypto.randomUUID()}` } });
 		this.ConnectionSelect = this.ConnectionRow.createEl("select", { cls: "codex-sessions", attr: { "aria-labelledby": ConnectionCaption.id } });
 		this.ConnectionLabel = this.ConnectionRow.createDiv({ cls: "codex-message-context" });
 		this.ConnectionSelect.addEventListener("change", () => void this.choose_connection(this.ConnectionSelect.value));
-		const Header = Navigation.Body.createDiv({ cls: "codex-header" });
-		Header.createEl("strong", { text: "Codex" });
-		this.button(Header, "新会话", () => void this.Owner.choose_session());
-		this.ReconnectButton = this.button(Header, "重连", () => void this.Owner.reconnect());
-		const SessionRow = Navigation.Body.createDiv({ cls: "codex-session-row" });
-		this.SessionsElement = SessionRow.createEl("select", { cls: "codex-sessions" });
-		accessible_name(this.SessionsElement, "Codex 会话");
-		this.SessionsElement.addEventListener("change", () => void this.Owner.choose_session(this.SessionsElement.value));
+		this.ConnectionHealth = Navigation.Body.createDiv({cls:"codex-connection-health"});
+		this.Picker = new SessionPicker(Navigation.Body,this.Owner,Navigation.Details);
+		this.SessionsElement = this.Picker.Select;
+		const SessionRow = Navigation.Body.createDiv({ cls: "codex-session-row codex-session-actions" });
+		this.NoteSessionBind = this.button(SessionRow, "绑定当前笔记", async () =>
+		{
+			try { await this.Owner.bind_note_session(); } catch(ErrorValue) { this.Owner.NoteSessionError = error_text(ErrorValue); this.Owner.refresh(); new Notice(error_text(ErrorValue)); }
+		});
 		this.DeleteSessionButton = this.button(SessionRow, "删除会话", () => this.Owner.open_delete_session());
 		this.DeleteSessionButton.addClass("codex-session-delete");
-		this.NoteSessionBind = this.button(Navigation.Body, "将当前会话绑定此笔记", () =>
-		{
-			try { this.Owner.bind_note_session(); } catch(ErrorValue) { this.Owner.NoteSessionError = error_text(ErrorValue); this.Owner.refresh(); new Notice(error_text(ErrorValue)); }
-		});
 		this.ConflictsElement = Navigation.Body.createDiv({ cls: "codex-sync-conflicts" });
 		this.StatusElement = Root.createDiv({ cls: "codex-status" });
 		this.SelectionPreview = new SelectionPreview(Root, () => this.clear_material());
@@ -504,7 +517,12 @@ export class CodexView extends ItemView
 	}
 	private refresh_connections(): void
 	{
-		if(this.ReconnectButton) { this.ReconnectButton.setText(this.Owner.needs_api_setup ? "配置 API" : "重连"); }
+		if(this.ReconnectButton)
+		{
+			this.ReconnectButton.setText(this.Owner.needs_api_setup ? "配置 API" : "手动重连");
+			this.ReconnectButton.disabled=this.input_blocked() && this.Owner.RuntimeState?.Stage!=="submission-unknown" || this.Owner.Busy;
+		}
+		if(this.CheckButton) { this.CheckButton.disabled=this.input_blocked() || this.Owner.needs_api_setup; }
 		if(!this.ConnectionRow) { return; }
 		const Owner = this.connection_owner(), Choices = Owner.connection_choices?.() ?? [];
 		this.ConnectionRow.hidden = Choices.length === 0;
@@ -577,6 +595,25 @@ export class CodexView extends ItemView
 		return true;
 	}
 	forget_attachment(): void { this.Attachment = null; }
+	private async attach_read_page(User:ChatMessage, Target:PageDraft, Scope:string, Id:string):Promise<void>
+	{
+		const Owner=this.Owner, Store=this.DraftStore;
+		const Check=()=>{
+			if(!this.Opened || Scope!==this.draft_scope() || Owner.Session.Id!==Id || Store!==this.DraftStore ||
+				!Owner.Session.Messages.some(M=>M.Id===User.Id && M.TurnId===User.TurnId && M.Role==="user"))
+			{ throw Error("会话或原提问已变化，未附图"); }
+			if(this.input_blocked() || Owner.BackendSaveBlocked || this.SendingDraft || this.DraftBlocked || this.DraftError)
+			{ throw Error("请先完成当前操作，再附图"); }
+			if(this.DraftRestore || Owner.AnswerQuote || this.material_snapshot())
+			{ throw Error("草稿已有材料，请先核对或移除附件和引用"); }
+		};
+		Check();
+		const Snapshot=await Owner.Capture.draft_page(Target.Path,Target.Page,Target.Version,this.contentEl.ownerDocument);
+		Check();
+		if(!this.accept_attachment(Snapshot,Scope,Id)) { throw Error("会话已切换，未附图"); }
+		if(this.ComposePanel) { reveal_sidebar_panel(this.ComposePanel); }
+		this.Input.focus();
+	}
 	private restore_material(Material: ComposerMaterial): void
 	{
 		const Restored = structuredClone(Material.Context);
@@ -693,8 +730,14 @@ export class CodexView extends ItemView
 			const Matches = this.DraftStore.Key === this.draft_key();
 			if(UseCurrent && !Matches) { throw Error("输入仍属于上一会话, 草稿未安全切换; 请先复制输入并处理保存错误"); }
 			if(Matches && (UseCurrent || !this.DraftRestore)) { this.DraftMaterial = this.current_material(); }
+			const Shelf = Matches ? this.Owner.NoteSessions?.Shelf : undefined;
+			const Before=Shelf?.Data;
+			const Keep = !!this.Input.value || !!this.DraftMaterial.Quote || this.DraftMaterial.ContextOrigin==="explicit" || !!this.SendingDraft || !!this.HeldDrafts.length;
+			if(Keep) { Shelf?.draft(this.DraftStore.SessionId,true); }
 			const Saved = this.DraftStore.save(this.Input.value, this.DraftMaterial, this.DraftRevision);
 			this.DraftRevision = Saved?.Revision ?? 0; this.DraftError = "";
+			if(!Keep) { Shelf?.draft(this.DraftStore.SessionId,false); }
+			if(Before!==Shelf?.Data) { this.Picker?.refresh(this.SessionRevision,this.input_blocked()); }
 			if(UseCurrent) { this.DraftRestore = false; }
 			return true;
 		}
@@ -867,6 +910,14 @@ export class CodexView extends ItemView
 	private refresh_status(): void
 	{
 		const Session = this.Owner.Session;
+		const Health = this.Owner.ConnectionState;
+		if(this.ConnectionLight && this.ConnectionHealth && Health)
+		{
+			if(this.ConnectionLight.textContent!==Health.Label) { this.ConnectionLight.setText(Health.Label); }
+			if(this.ConnectionLight.dataset.tone!==Health.Tone) { this.ConnectionLight.dataset.tone=Health.Tone; }
+			const Detail = `工具：${Health.Tools}　请求：${Health.Request}`;
+			if(this.ConnectionHealth.textContent!==Detail) { this.ConnectionHealth.setText(Detail); }
+		}
 		this.RenderStatus = this.Owner.Status; this.RenderActivity = this.Owner.Activity;
 		const Effective = [Session.EffectiveModel, Session.EffectiveEffort, tier_label(Session.EffectiveTier)].filter(Boolean).join(" / ");
 		const Text = `${this.Owner.Status}${Effective ? ` | 最近请求: ${Effective}` : ""} | ${this.Owner.SkillStatus}`;
@@ -886,7 +937,8 @@ export class CodexView extends ItemView
 		if(ReadingKey !== this.FocusOwner) { close_focus(this.MessagesElement?.parentElement); this.FocusOwner = ReadingKey; }
 		this.ReadingNavigation.enter(ReadingKey);
 		this.sync_draft(); this.refresh_draft_status();
-		if(this.SessionOptionsSource !== this.Owner.State.Sessions || this.SessionOptionsCount !== this.Owner.State.Sessions.length || this.SessionLabels.get(Session.Id) !== Session.Title)
+		if(this.SessionOptionsSource !== this.Owner.State.Sessions || this.SessionOptionsCount !== this.Owner.State.Sessions.length ||
+			!this.Owner.NoteSessions?.Shelf?.Preview && this.SessionLabels.get(Session.Id) !== Session.Title)
 		{
 			this.SessionOptionsSource = this.Owner.State.Sessions; this.SessionOptionsCount = this.Owner.State.Sessions.length; this.SessionRevision++;
 			this.SessionLabels = new Map(this.Owner.State.Sessions.map(S=>[S.Id,S.Title]));
@@ -904,28 +956,27 @@ export class CodexView extends ItemView
 			this.ConflictsKey = ConflictKey; this.DisplayedConflicts = Conflicts;
 			render_sync_conflicts(this.ConflictsElement, Conflicts, this.Owner.State, (Key, Choice) => this.Owner.resolve_message_conflict(Key, Choice));
 		}
-		this.NavigationSummary?.setText(`会话与连接 · ${Session.Title}`);
+		const Temporary=!!this.Owner.NoteSessions?.Shelf?.Preview;
+		if(this.NavigationKind)
+		{
+			const Kind=Temporary?"临时 · ":"会话 · ";
+			if(this.NavigationKind.textContent!==Kind)
+			{
+				this.NavigationKind.setText(Kind);
+				this.NavigationKind.classList.toggle("is-temporary",Temporary);
+			}
+		}
+		if(this.NavigationSummary && this.NavigationSummary.textContent!==Session.Title) { this.NavigationSummary.setText(Session.Title); }
 		this.refresh_status();
 		const Notes = this.Owner.NoteSessions;
 		this.NoteSessionBind.disabled = !Notes?.Path || this.input_blocked();
-		if(this.DeleteSessionButton) { this.DeleteSessionButton.disabled = this.input_blocked(); }
+		if(this.DeleteSessionButton) { this.DeleteSessionButton.disabled = this.input_blocked() || !!Notes?.Shelf?.Preview; }
 		this.refresh_controls();
 		this.refresh_connections();
 		this.refresh_completion();
 		this.refresh_quote();
 		this.refresh_pending_save_statuses();
-		const Options = String(this.SessionRevision);
-		if(this.SessionsElement.dataset.options !== Options)
-		{
-			this.SessionsElement.empty();
-			for(const Value of this.Owner.State.Sessions.slice().reverse())
-			{
-				this.SessionsElement.createEl("option", { text: Value.Title, value: Value.Id });
-			}
-			this.SessionsElement.dataset.options = Options;
-		}
-		this.SessionsElement.value = Session.Id;
-		this.SessionsElement.disabled = this.input_blocked();
+		this.Picker?.refresh(this.SessionRevision,this.input_blocked());
 		const Snapshot = this.material_snapshot(), Material = this.current_material();
 		this.PdfBoxButton.hidden = !this.Owner.can_capture_pdf_box();
 		this.SelectionPreview.update(Snapshot, !!Material.Context);
@@ -959,12 +1010,18 @@ export class CodexView extends ItemView
 					this.save_draft(true); this.refresh();
 					void this.Owner.persist();
 				});
-				Label.createSpan({ text: Reading ? "仅附阅读位置" : "附带到提问" });
+				Label.createSpan({ text: Reading ? "仅附阅读位置" : Snapshot?.Pair ? "附上对读材料" :
+					Snapshot?.Pdf ? "附上 PDF 页图" : Snapshot?.Kind==="选区" ? "附上选区" : "附上捕获的正文" });
 				if(Snapshot) { this.button(Attachment, "移除附件", () => this.clear_material()); }
 			}
 			if(Reading)
 			{
 				this.ContextElement.createDiv({ text: Reading, cls: "codex-message-context" });
+				if(this.Owner.State.Settings.AttachContext)
+				{
+					this.ContextElement.createDiv({cls:"codex-reading-hint",text:this.Owner.Backend ?
+						"此连接不会自行读取正文。要问原文，请选段或附图。" : "不预发正文。Codex 可从这里按需补读。"});
+				}
 			}
 			else if(Snapshot && Attachment)
 			{
@@ -1019,7 +1076,14 @@ export class CodexView extends ItemView
 	private describe_context(Reading: string | null): void
 	{
 		const Material = this.current_material(), Snapshot = Material.Context;
-		this.ContextPanel?.describe([Material.Quote ? "引用" : "", Snapshot?.Pair ? ({pin:"已留甲段",manual:"甲乙对读",agent:"跨文件候选"}[Snapshot.Pair.Mode]) : Snapshot ? `${Snapshot.Kind}${Snapshot.Pdf ? ` · ${Snapshot.Pdf.Pages.length}/2 图` : ""}` : ""].filter(Boolean).join(" + ") || (Reading && this.Owner.State.Settings.AttachContext ? "仅位置" : "未附带"));
+		const Pages=Snapshot?.Pdf?.Pages;
+		const Attachment=Snapshot?.Pair ? ({pin:"已留甲段",manual:"甲乙对读",agent:"跨文件候选"}[Snapshot.Pair.Mode]) :
+			Pages?.length ? Snapshot?.PdfTarget?.Kind==="text" ? "选文+图" :
+				Pages.some(P=>P.Kind==="region") ? "框选 "+Pages.length+" 图" :
+				Pages.length===1 ? "第"+Pages[0].Number+"页图" : "2 张页图" :
+			Snapshot?.PdfTarget?.Kind==="text" ? "PDF 选文" : Snapshot?.Kind;
+		this.ContextPanel?.describe([Material.Quote ? "引用" : "",Attachment].filter(Boolean).join(" + ") ||
+			(Reading && this.Owner.State.Settings.AttachContext ? "仅位置" : "未附带"));
 	}
 
 	reveal_pdf_context(): void { this.ContextPanel?.show(true); }
@@ -1075,7 +1139,8 @@ export class CodexView extends ItemView
 			let LedgerKey: number | undefined;
 			if(Message.InputLedger) { LedgerKey = this.LedgerKeys.get(Message.InputLedger); if(LedgerKey === undefined) { LedgerKey = ++this.NextLedgerKey; this.LedgerKeys.set(Message.InputLedger, LedgerKey); } }
 			const Live = this.Owner.Busy && !!Message.TurnId && Message.TurnId===this.Owner.TurnId && !Message.ArchivedOnly && (!User?.Task || User.Task.Action === "edit") && !Message.BackendResult && !Message.CompletionStatus && (Message.Role==="assistant" || Message.Role==="reasoning");
-			return { Id: Message.Id, ...(Live?{ StreamRevision: State!.version(Message.Id), StreamSource:Current }:{}), Key: JSON.stringify([this.draft_scope(), Live?["live",Message.Role,Message.TurnId,Message.Phase,Message.OperationId]:State!.version(Message.Id), Source.Key, Followups.get(Message.Id), OperationKey, Message.Role === "user" ? [this.input_blocked(), this.EditingId === Message.Id, LedgerKey] : null, EditState]), Render: () => this.render_card(Message, Bound, Followups, Source, Context + ":" + Message.Id, Live) };
+			const Unanswered=State!.unanswered_read(Message);
+			return { Id: Message.Id, ...(Live?{ StreamRevision: State!.version(Message.Id), StreamSource:Current }:{}), Key: JSON.stringify([this.draft_scope(), Live?["live",Message.Role,Message.TurnId,Message.Phase,Message.OperationId]:State!.version(Message.Id), Source.Key, Followups.get(Message.Id), OperationKey, Message.Role === "user" ? [this.input_blocked(), this.EditingId === Message.Id, LedgerKey, Unanswered] : null, EditState]), Render: () => this.render_card(Message, Bound, Followups, Source, Context + ":" + Message.Id, Live, Unanswered) };
 		});
 		const Pending = this.Owner.PendingBackendSaves ?? [], Keep = new Set(Pending.map(P => P.Key));
 		for(const Id of this.PendingSaveKeys.keys()) { if(!Keep.has(Id)) { this.PendingSaveKeys.delete(Id); } }
@@ -1146,7 +1211,10 @@ export class CodexView extends ItemView
 				Items.push({ Id: "welcome", Key: "welcome", Render: async () =>
 				{
 					const Element = this.MessagesElement.ownerDocument.createElement("div"); Element.className = "codex-welcome";
-					Element.textContent = HistoryState === "unloaded" ? "当前会话的原始记录尚未加载, 正在核对; 不会把未加载内容当作空历史." : "可以直接提问, 或选中笔记内容后点击解释选区 / 检查证明. 阅读模式会附带原始 Markdown 源块.";
+					Element.textContent = HistoryState === "unloaded" ? "当前会话的原始记录尚未加载, 正在核对; 不会把未加载内容当作空历史." :
+						this.Owner.needs_api_setup ? "展开「会话」，配置 API 后即可提问。" :
+						this.Owner.Backend ? "问到原文时，请先选段或附上 PDF 页图。" :
+						"选中原文提问，或在阅读处直接问。仅附位置时，Codex 可按需补读。";
 					return { Element, Dispose: () => {} };
 				} });
 			}
@@ -1162,7 +1230,7 @@ export class CodexView extends ItemView
 		}
 	}
 
-	private async render_card(Message: ChatMessage, Messages: ChatMessage[], Followups = followup_index(Messages), Source?: ReturnType<HistoryRenderState["source"]>, MessageKey?: string, Live = false): Promise<MessageNode>
+	private async render_card(Message: ChatMessage, Messages: ChatMessage[], Followups = followup_index(Messages), Source?: ReturnType<HistoryRenderState["source"]>, MessageKey?: string, Live = false, Unanswered = false): Promise<MessageNode>
 	{
 		let Stream:LiveMarkdown|undefined;
 		const RenderComponent = new Component(); RenderComponent.load();
@@ -1393,6 +1461,12 @@ export class CodexView extends ItemView
 							});
 							RenderComponent.register(Dispose);
 						}
+						if(WorkUser?.Reading && !WorkTask && Message.CompletionStatus==="completed" && Message.Phase!=="commentary")
+						{
+							bind_pdf_pages(Body,WorkUser,Source?.Sources ?? answer_sources(Messages,Message),(Ref,Trigger)=>{
+								if(Active()) { this.LinkPreview.source(Ref,Trigger); }
+							});
+						}
 					}
 				}
 			}
@@ -1400,9 +1474,19 @@ export class CodexView extends ItemView
 			{
 				Body.setText(Message.Task ? question_label(Message.Task) : Message.Text);
 			}
+			if(Unanswered)
+			{
+				const Refs=Source?.Sources ?? answer_sources(Messages, Message);
+				const Reading=reading_details(Message,Refs,T=>this.attach_read_page(Message,T,RenderScope,RenderSessionId));
+				if(Reading) { render_sources(this.app,Card,Refs,(Ref,Button)=>this.LinkPreview.source(Ref,Button),Reading); }
+			}
 			if(Message.Role === "assistant")
 			{
-				render_sources(this.app, Card, Source?.Sources ?? answer_sources(Messages, Message), (Ref, Button) => this.LinkPreview.source(Ref, Button));
+				const Refs=Source?.Sources ?? answer_sources(Messages, Message);
+				const User=!Live && Message.Phase!=="commentary" && Message.TurnId ?
+					Messages.find(M=>M.Role==="user" && M.TurnId===Message.TurnId) : undefined;
+				const Reading=User ? reading_details(User,Refs,T=>this.attach_read_page(User,T,RenderScope,RenderSessionId)) : undefined;
+				render_sources(this.app,Card,Refs,(Ref,Button)=>this.LinkPreview.source(Ref,Button),Reading);
 				const Related = Followups.get(Message.Id);
 				if(Related)
 				{

@@ -1,3 +1,5 @@
+import { SessionShelf } from "./session-shelf";
+
 export interface NoteSessionData
 {
 	schemaVersion: 1;
@@ -24,7 +26,7 @@ function valid_path(Path: unknown): Path is string
 }
 function validate(Data: NoteSessionData): void
 {
-	if(!Data || Object.keys(Data).some(Key => !["schemaVersion", "Enabled", "Links"].includes(Key)) || Data.schemaVersion !== 1 || typeof Data.Enabled !== "boolean" || !Array.isArray(Data.Links) || Data.Links.length > 2000) { throw new Error("笔记会话关联版本不支持或损坏, 原数据保留"); }
+	if(!Data || Object.keys(Data).some(Key => !["schemaVersion", "Enabled", "Links"].includes(Key)) || Data.schemaVersion !== 1 || typeof Data.Enabled !== "boolean" || !Array.isArray(Data.Links)) { throw new Error("笔记会话关联版本不支持或损坏, 原数据保留"); }
 	const Paths = new Set<string>(), Ids = new Set<string>();
 	for(const Link of Data.Links)
 	{
@@ -36,6 +38,7 @@ function validate(Data: NoteSessionData): void
 export class NoteSessions
 {
 	readonly Key: string;
+	readonly Shelf: SessionShelf;
 	Data: NoteSessionData;
 	Path: string | null = null;
 	Pending: string | null = null;
@@ -48,6 +51,7 @@ export class NoteSessions
 	constructor(private Storage: StorageLike, Vault: string, Scope: string, private Host: NoteSessionHost)
 	{
 		this.Key = `codex-sidebar-note-sessions:v1:${Vault}:${Scope}`;
+		this.Shelf = new SessionShelf(Storage, this.Key + ":shelf");
 		const Raw = Storage.getItem(this.Key);
 		this.Data = Raw ? JSON.parse(Raw) : { schemaVersion: 1, Enabled: true, Links: [] }; validate(this.Data);
 	}
@@ -76,11 +80,20 @@ export class NoteSessions
 		this.save({ ...this.Data, Links: [...this.Data.Links.filter(Link => Link.Path !== this.Path && Link.SessionId !== Id), { Path: this.Path, SessionId: Id }] });
 		this.Manual = false; this.Pending = null; this.Error = ""; this.Host.changed();
 	}
+	// A delayed first send belongs to the original note, not the file that
+	// might have gained focus during preparation or while a draft was held.
+	link_new(Path: string, Id: string): void
+	{
+		const Old = this.Data.Links.find(L=>L.Path===Path);
+		if(Old?.SessionId===Id || Old && this.Host.exists(Old.SessionId)) { return; }
+		this.save({...this.Data, Links:[...this.Data.Links.filter(L=>L.Path!==Path),{Path,SessionId:Id}]});
+	}
 	flush(): Promise<void>
 	{
 		if(this.Switching) { return this.Work ?? Promise.resolve(); }
 		if(this.Closed || !this.Data.Enabled || this.Manual || this.Error) { return Promise.resolve(); }
-		if(!this.Pending && this.Path && this.Data.Links.some(Link => Link.Path === this.Path && !this.Host.exists(Link.SessionId))) { this.Pending = this.Path; }
+		if(!this.Pending && this.Path && this.Shelf.Preview?.Note.Path!==this.Path &&
+			this.Data.Links.some(Link => Link.Path === this.Path && !this.Host.exists(Link.SessionId))) { this.Pending = this.Path; }
 		if(!this.Pending) { return Promise.resolve(); }
 		const Blocked = this.Host.blocked();
 		if(Blocked) { if(this.Reason !== Blocked) { this.Reason = Blocked; this.Host.changed(); } return Promise.resolve(); }
@@ -92,9 +105,14 @@ export class NoteSessions
 		try
 		{
 			if(this.Closed || !this.Data.Enabled || this.Manual || this.Path !== Path) { return; }
-			const Old = this.Data.Links.find(Link => Link.Path === Path), Id = Old && this.Host.exists(Old.SessionId) ? Old.SessionId : crypto.randomUUID();
-			if(Id !== Old?.SessionId) { this.save({ ...this.Data, Links: [...this.Data.Links.filter(Link => Link.Path !== Path), { Path, SessionId: Id }] }); }
-			if(!this.Closed) { await this.Host.activate(Id, Path); }
+			const Old = this.Data.Links.find(Link => Link.Path === Path);
+			const Draft = this.Shelf.Data.Drafts.find(D=>D.Path===Path && !this.Host.exists(D.Id));
+			const Id = Old && this.Host.exists(Old.SessionId) ? Old.SessionId : Draft?.Id ?? crypto.randomUUID();
+			await this.Host.activate(Id, Path);
+			if(!this.Closed && this.Path===Path && this.Host.active()===Id && this.Host.exists(Id) && Id!==Old?.SessionId)
+			{
+				this.link_new(Path,Id);
+			}
 		}
 		catch(ErrorValue) { this.Error = String(ErrorValue); }
 		finally { this.Switching = false; this.Work = null; if(!this.Closed) { this.Host.changed(); } }
@@ -102,6 +120,7 @@ export class NoteSessions
 	rename(Old: string, Next: string): void
 	{
 		if(!valid_path(Old) || !valid_path(Next) || Old === Next) { return; }
+		this.Shelf.move(Old,Next);
 		const Linked = this.Data.Links.some(Link => Link.Path === Old);
 		if(!Linked && this.Path !== Old && this.Pending !== Old) { return; }
 		if(Linked)
@@ -119,6 +138,7 @@ export class NoteSessions
 	}
 	forget(Path: string): void
 	{
+		this.Shelf.move(Path,null);
 		if(this.Data.Links.some(Link => Link.Path === Path)) { this.save({ ...this.Data, Links: this.Data.Links.filter(Link => Link.Path !== Path) }); }
 		if(this.Path === Path) { this.Path = null; this.Pending = null; }
 		this.Host.changed();

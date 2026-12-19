@@ -217,12 +217,20 @@ export async function open_source(AppValue: App, Ref: SourceReference): Promise<
 	return Target;
 }
 
-export function render_sources(AppValue: App, Root: HTMLElement, Refs: readonly SourceReference[], Preview?: (Ref: SourceReference, Button: HTMLButtonElement) => void): void
+export function render_sources(AppValue: App, Root: HTMLElement, Refs: readonly SourceReference[], Preview?: (Ref: SourceReference, Button: HTMLButtonElement) => void,
+	Reading?: { Summary:string; Render(Details: HTMLElement):void }): void
 {
 	// A verified quote narrows an existing read, it is not an additional file read.
 	Refs = Refs.filter(R => R.Kind !== "tool-read" || !R.Id.startsWith("read-quote-"));
-	if(!Refs.length) { return; }
-	const Details = Root.createEl("details", { cls: "codex-answer-sources" }); Details.createEl("summary", { text: `来源 (${Refs.length})` });
+	if(!Refs.length && !Reading) { return; }
+	const Details = Root.createEl("details", { cls: "codex-answer-sources" });
+	const Summary=Details.createEl("summary",{text:Reading?"本轮阅读":`来源 (${Refs.length})`});
+	if(Reading)
+	{
+		Summary.createSpan({cls:"codex-reading-summary",text:" · "+Reading.Summary});
+		if(Refs.length) { Summary.createSpan({text:` · 来源 (${Refs.length})`}); }
+	}
+	Reading?.Render(Details);
 	const Status = Preview ? null : Details.createDiv({ attr: { role: "status" } });
 	for(const Ref of Refs)
 	{

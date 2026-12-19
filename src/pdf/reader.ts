@@ -201,7 +201,7 @@ export class PdfReader
 		};
 	}
 
-	async capture(File: TFile, Pages: (number | PdfCaptureRequest)[], OwnerDocument: Document, Kind: "选区" | "当前位置" = "当前位置", SelectedText = "", Truncated = false, Signal?: AbortSignal): Promise<ContextSnapshot>
+	async capture(File: TFile, Pages: (number | PdfCaptureRequest)[], OwnerDocument: Document, Kind: "选区" | "当前位置" = "当前位置", SelectedText = "", Truncated = false, Signal?: AbortSignal, Remember = true): Promise<ContextSnapshot>
 	{
 		if(Signal?.aborted) { throw new Error("PDF 捕获已取消"); }
 		const Path = File.path, Stamp = File.stat.mtime, Size = File.stat.size;
@@ -259,7 +259,8 @@ export class PdfReader
 		}
 		if(Signal?.aborted || this.Closed || File.path !== Path || File.stat.mtime !== Stamp || File.stat.size !== Size) { throw new Error("PDF 在捕获期间变化或已取消, 请重新捕获"); }
 		const Bounded = bound_text(Text.join("\n\n"));
-		const Pdf: NonNullable<ContextSnapshot["Pdf"]> = { schemaVersion: Regions ? 2 : 1, ReadOnly: true, PageCount: Loaded.Document.numPages, Pages: Result }; validate_pdf(Pdf); this.remember_page(File, Requests[0].Number);
+		const Pdf: NonNullable<ContextSnapshot["Pdf"]> = { schemaVersion: Regions ? 2 : 1, ReadOnly: true, PageCount: Loaded.Document.numPages, Pages: Result }; validate_pdf(Pdf);
+		if(Remember) { this.remember_page(File, Requests[0].Number); }
 		return { Path, Mode: "阅读", Kind, Text: Bounded.Text, SelectedText: bound_text(SelectedText, 12000).Text, LineStart: null, LineEnd: null, Heading: `PDF 第 ${Requests.map(R => R.Number).join(", ")} 页${Regions ? " (含局部图)" : ""}`, Mapping: Result.every(Value => Value.TextLayer) ? "PDF文本层" : "PDF页图", CapturedAt: new Date().toISOString(), Truncated: Truncated || Bounded.Truncated || SelectedText.length > 12000, SelectedTruncated: SelectedText.length > 12000, ContextTruncated: Truncated || Bounded.Truncated, Version: Loaded.Version, Pdf };
 	}
 

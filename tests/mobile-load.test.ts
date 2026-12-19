@@ -701,20 +701,22 @@ test("native note event handlers in the mobile-safe bundle switch locally withou
 		const Old = P.State.ActiveId; source_view(F, "A.md", "# A\n\n$x=1$."); F.emit("file-open");
 		assert.equal(P.NoteSessions.Data.Enabled, true); assert.equal(P.NoteSessions.Path, "A.md");
 		Object.assign(P.State.Settings, { Model: "saved-model", Effort: "xhigh", Fast: true }); const Settings = JSON.stringify(P.State.Settings);
-		await P.NoteSessions.flush(); const A = P.State.ActiveId; assert.notEqual(A, Old); assert.ok(P.State.Sessions.some((Value: any) => Value.Id === Old)); assert.equal(P.Capture.Snapshot, null);
+		await P.NoteSessions.flush(); const A = P.Session.Id; assert.notEqual(A, Old); assert.ok(P.State.Sessions.some((Value: any) => Value.Id === Old)); assert.equal(P.Capture.Snapshot, null);
+		assert.equal(P.State.ActiveId,Old); assert.equal(P.NoteSessions.Data.Links.length,0);
+		await P.bind_note_session();
 		const APosition = P.default_position();
 		assert.equal(APosition.Path, "A.md"); assert.equal(APosition.Mapping, "仅位置");
 		P.Session.Messages.push({ Id: "original", Role: "user", Text: "original question", Context: APosition });
 		P.Busy = true; source_view(F, "B.md", "# B\n\n$x=2$."); F.emit("active-leaf-change"); F.emit("file-open"); await P.NoteSessions.flush();
 		assert.equal(P.State.ActiveId, A); assert.equal(P.Session.Messages[0].Context.Path, "A.md"); assert.equal(P.Capture.Snapshot, null);
-		P.Busy = false; await P.NoteSessions.flush(); const B = P.State.ActiveId; assert.notEqual(A, B); assert.equal(P.default_position().Path, "B.md");
+		P.Busy = false; await P.NoteSessions.flush(); const B = P.Session.Id; assert.notEqual(A, B); assert.equal(P.default_position().Path, "B.md");
 		assert.equal(P.State.Sessions.find((Value: any) => Value.Id === A).Messages[0].Context.Path, "A.md");
 		const Sidebar = F.Views.get("codex-sidebar-view")!({}); Sidebar.Input = { value: "中文草稿" };
 		P.app.workspace.getLeavesOfType = (Type: string) => Type === "codex-sidebar-view" ? [{ view: Sidebar }] : [];
-		source_view(F, "A.md", "# A\n\n$x=1$."); F.emit("file-open"); await P.NoteSessions.flush(); assert.equal(P.State.ActiveId, B);
+		source_view(F, "A.md", "# A\n\n$x=1$."); F.emit("file-open"); await P.NoteSessions.flush(); assert.equal(P.Session.Id, B);
 		Sidebar.Input.value = ""; await P.NoteSessions.flush(); assert.equal(P.State.ActiveId, A);
 		P.app.workspace.activeLeaf = { view: { getViewType: () => "codex-sidebar-view" } }; F.emit("active-leaf-change"); assert.equal(P.State.ActiveId, A);
-		assert.equal(JSON.stringify(P.State.Settings), Settings); assert.equal(P.State.Sessions.length, 3); assert.equal(F.browser_requests(), 0); assert.equal(P.NoteSessions.Error, "");
+		assert.equal(JSON.stringify(P.State.Settings), Settings); assert.equal(P.State.Sessions.length, 2); assert.equal(F.browser_requests(), 0); assert.equal(P.NoteSessions.Error, "");
 		assert.equal(JSON.stringify(P.State).includes("codex-sidebar-note-sessions"), false);
 		P.State.Settings.AutoCapture = false; source_view(F, "C.md", "# Private capture opt-out"); F.emit("file-open"); await P.NoteSessions.flush(); assert.equal(P.Capture.Snapshot, null); assert.equal(P.default_position(), null);
 	}
@@ -727,9 +729,9 @@ test("warm note switches expose the right source before disk I/O, queued revisit
 	const visit = (Name: string) => { source_view(F, Name + ".md", "# " + Name); F.emit("file-open"); return P.NoteSessions.flush(); };
 	try
 	{
-		await visit("A"); const A = P.Session.Id;
+		await visit("A"); await P.bind_note_session(); const A = P.Session.Id;
 		P.Session.Messages.push({ Id:"a", Role:"assistant", Text:"A 的原回答" });
-		await visit("B"); const B = P.Session.Id;
+		await visit("B"); await P.bind_note_session(); const B = P.Session.Id;
 		const Before = P.Writes.Stats.coalesced;
 		const Block = P.Writes.enqueue(() => Gate.Promise);
 		for(const [Name, Id] of [["A", A], ["B", B], ["A", A]])
@@ -748,11 +750,11 @@ test("warm note switches expose the right source before disk I/O, queued revisit
 		const NewGate=deferred(), Hold=P.Writes.enqueue(()=>NewGate.Promise);
 		const Cold=visit("C");
 		try {
-			await wait_until(()=>P.Session.Id!==A,"first local session selected");
-			assert.equal(P.NoteSessions.Switching,true);
+			await wait_until(()=>P.Session.Id!==A && !P.NoteSessions.Switching,"unbound note needs no disk write");
+			assert.equal(P.State.ActiveId,A); assert.equal(P.State.Sessions.length,3);
 		} finally { NewGate.resolve(); }
 		await Hold; await Cold;
-		assert.equal(JSON.parse(F.Files.get(P.state_path())!).ActiveId,P.Session.Id);
+		assert.equal(JSON.parse(F.Files.get(P.state_path())!).ActiveId,A);
 		assert.equal(F.browser_requests(),0);
 	}
 	finally { Gate.resolve(); P.onunload(); }
@@ -764,7 +766,7 @@ for(const Fails of [false, true]) test("obsolete history load cannot select or b
 	const visit = (Name:string) => { source_view(F,Name+".md","# "+Name); F.emit("file-open"); return P.NoteSessions.flush(); };
 	try
 	{
-		await visit("A"); const A = P.Session.Id; await visit("B"); const B = P.Session.Id;
+		await visit("A"); await P.bind_note_session(); const A = P.Session.Id; await visit("B"); await P.bind_note_session(); const B = P.Session.Id;
 		await visit("C"); const seen:string[] = [], refresh = P.refresh.bind(P), load=P.ensure_session_history.bind(P);
 		P.refresh=()=>{seen.push(P.Session.Id);refresh();};
 		P.ensure_session_history=async(id:string)=>{if(id===A){Enter.resolve();await Release.Promise;if(Fails)throw Error("obsolete load failed");}return load(id);};
@@ -772,6 +774,154 @@ for(const Fails of [false, true]) test("obsolete history load cannot select or b
 		assert.equal(P.Session.Id,B);assert.ok(!seen.includes(A));assert.equal(P.default_position().Path,"B.md");
 	}
 	finally { Release.resolve(); P.onunload(); }
+});
+
+if(process.env.CODEX_NOTE_BENCH==="1") test("note switching benchmark on the selected compiled plugin",async()=>{
+	const F=await desktop_fixture(codex_peer()), P=F.Instance;
+	try
+	{
+		for(let I=1;I<356;I++)
+		{
+			P.State.Sessions.push({Id:"course-"+I,Title:"讲义 "+I,ThreadId:null,
+				Messages:I>20?[]:[{Id:"q-"+I,Role:"user",Text:"说明条件的用途。"}]});
+		}
+		const MapData=P.NoteSessions.Data;
+		MapData.Links=P.State.Sessions.slice(1,349).map((S:any)=>({Path:"known/"+S.Id+".md",SessionId:S.Id}));
+		await P.persist();await P.SaveQueue;
+		const Adapter=P.app.vault.adapter, Write=Adapter.write.bind(Adapter), Before=P.Writes.Stats.submitted;
+		let Writes=0,Bytes=0;
+		Adapter.write=async(Path:string,Text:string)=>{Writes++;Bytes+=Buffer.byteLength(Text);return Write(Path,Text);};
+		const Ms:number[]=[];
+		for(let I=0;I<100;I++)
+		{
+			const Start=performance.now(),Path="extra/"+I+".md";
+			source_view(F,Path,"示例");F.emit("file-open");await P.NoteSessions.flush();
+			assert.equal(P.NoteSessions.Path,Path);assert.equal(P.Session.Title,String(I));
+			Ms.push(performance.now()-Start);
+		}
+		await P.SaveQueue;Ms.sort((a,b)=>a-b);
+		console.log("NOTE_BENCH",JSON.stringify({visits:Ms.length,newSessions:P.State.Sessions.length-356,
+			newBindings:P.NoteSessions.Data.Links.length-348,queued:P.Writes.Stats.submitted-Before,writes:Writes,
+			adapterBytes:Bytes,medianMs:Ms[49],p95Ms:Ms[94]}));
+	}
+	finally { P.onunload();await P.SaveQueue; }
+});
+
+if(process.env.CODEX_NOTE_PREVIOUS_BUNDLE) test("3.2.2 to 3.3 and back: paged history, stored drafts, mapping and reads",async()=>{
+	const Old=process.env.CODEX_NOTE_PREVIOUS_BUNDLE, New=process.env.CODEX_SIDEBAR_TEST_BUNDLE;
+	const load=async(Bundle:string|undefined,Saved?:any)=>{
+		try
+		{
+			if(Bundle) { process.env.CODEX_SIDEBAR_TEST_BUNDLE=Bundle; } else { delete process.env.CODEX_SIDEBAR_TEST_BUNDLE; }
+			return await desktop_fixture(codex_peer(),Saved);
+		}
+		finally { if(New) { process.env.CODEX_SIDEBAR_TEST_BUNDLE=New; } else { delete process.env.CODEX_SIDEBAR_TEST_BUNDLE; } }
+	};
+	const F=await load(Old), P=F.Instance;
+	const Messages=Array.from({length:640},(_,i)=>({Role:i%2?"assistant":"user",Id:"item-"+i,Text:"示例 "+i+" $T^*$"}));
+	try
+	{
+		assert.ok(!P.NoteSessions.Shelf);
+		P.Session.Messages=structuredClone(Messages);
+		source_view(F,"A.md","示例");F.emit("file-open");await P.NoteSessions.flush();
+		const V=F.Views.get("codex-sidebar-view")!({}); V.Input={value:""}; V.sync_draft();
+		V.Input.value="尚未发送的问题";assert.equal(V.save_draft(),true);await P.persist();
+	}
+	finally { P.onunload();await P.SaveQueue; }
+	const Snapshot=(Before:any)=>({Files:new Map(Before.Files),Local:new Map(Before.Local)});
+	const G=await load(New,Snapshot(F)), Q=G.Instance;
+	let Id="";
+	try
+	{
+		assert.equal(Q.State.Sessions.length,2);assert.equal(Q.NoteSessions.Data.Links.length,1);
+		assert.deepEqual(JSON.parse(await Q.export_conversations()).Sessions[0].Messages,Messages);
+		source_view(G,"A.md","示例");G.emit("file-open");await Q.NoteSessions.flush();
+		const V=G.Views.get("codex-sidebar-view")!({}); V.Input={value:""}; V.refresh_quote=()=>{};V.sync_draft();
+		assert.equal(V.Input.value,"尚未发送的问题");assert.equal(Q.Session.Id,P.State.ActiveId);
+		source_view(G,"B.md","另一笔记");G.emit("file-open");await Q.NoteSessions.flush();Id=Q.Session.Id;
+		assert.equal(Q.State.Sessions.length,2);
+		assert.equal(await Q.send_chat("解释这一步",Q.default_position(),null),true,Q.Status);
+		Q.handle_message({method:"turn/completed",params:{threadId:"fixture-thread",turn:{id:"fixture-turn",status:"completed"}}});
+		await Q.SaveQueue;Q.NoteSessions.Shelf.pin(Id);await Q.persist();
+	}
+	finally { Q.onunload();await Q.SaveQueue; }
+	const H=await load(Old,Snapshot(G)), R=H.Instance;
+	try
+	{
+		assert.equal(R.State.Sessions.length,3);assert.equal(R.NoteSessions.Data.Links.length,2);
+		assert.deepEqual(JSON.parse(await R.export_conversations()).Sessions[0].Messages,Messages);
+		assert.equal(R.Session.Id,Id);assert.equal(R.Session.Messages[0].Reading.Mode,"local");
+		await R.persist();
+	}
+	finally { R.onunload();await R.SaveQueue; }
+	const Final=await load(New,Snapshot(H)), S=Final.Instance;
+	try
+	{
+		assert.equal(S.Session.Id,Id);assert.equal(S.NoteSessions.Shelf.Data.Pinned[0],Id);
+		assert.equal(S.Session.Messages[0].Reading.Mode,"local");
+		assert.deepEqual(JSON.parse(await S.export_conversations()).Sessions[0].Messages,Messages);
+	}
+	finally { S.onunload(); }
+});
+
+test("passive reading stays temporary across saves, a real draft and a first send survive restart", async () =>
+{
+	const F=await desktop_fixture(codex_peer()), P=F.Instance;
+	const Root=P.State.ActiveId;
+	let Id:string;
+	try
+	{
+		const Writes=P.Writes.Stats.submitted;
+		for(let i=0;i<360;i++)
+		{
+			source_view(F,`course/${i}.md`,"sample"); F.emit("file-open"); await P.NoteSessions.flush();
+		}
+		assert.equal(P.Writes.Stats.submitted,Writes);
+		assert.equal(P.State.Sessions.length,1); assert.equal(P.NoteSessions.Data.Links.length,0);
+		Id=P.Session.Id;
+		await P.reconnect(); await P.persist();
+		assert.equal(P.Session.ThreadId,null);assert.equal(P.Session.Id,Id);
+		const Saved=JSON.parse(await P.export_conversations());
+		assert.equal(Saved.ActiveId,Root);assert.equal(Saved.Sessions.length,1);
+		assert.equal(P.NoteSessions.Shelf.Data.Drafts.length,0);
+		const V=F.Views.get("codex-sidebar-view")!({});
+		V.Input={value:""}; V.sync_draft(); V.Input.value="先把条件列出来"; assert.equal(V.save_draft(),true);
+		assert.equal(P.NoteSessions.Shelf.Data.Drafts[0].Id,Id);
+		assert.equal(P.State.Sessions.length,1);
+	}
+	finally { P.onunload(); await P.SaveQueue; }
+	const R=await desktop_fixture(codex_peer(),{Files:F.Files,Local:F.Local}), Q=R.Instance;
+	try
+	{
+		source_view(R,"course/359.md","sample"); R.emit("file-open");await Q.NoteSessions.flush();
+		assert.equal(Q.Session.Id,Id);
+		const V=R.Views.get("codex-sidebar-view")!({}); V.Input={value:""}; V.refresh_quote=()=>{};V.sync_draft();
+		assert.equal(V.Input.value,"先把条件列出来");
+		await V.send_input("question"); await Q.SaveQueue;
+		assert.equal(V.Input.value,""); assert.equal(Q.State.ActiveId,Id);
+		assert.equal(Q.State.Sessions.length,2); assert.equal(Q.NoteSessions.Data.Links.length,1);
+		assert.equal(Q.NoteSessions.Data.Links[0].Path,"course/359.md"); assert.equal(Q.NoteSessions.Data.Links[0].SessionId,Id);
+		assert.equal(Q.NoteSessions.Shelf.Data.Drafts.length,0);
+		assert.equal(JSON.parse(R.Files.get(Q.state_path())!).Sessions.at(-1).Messages[0].Text,"先把条件列出来");
+	}
+	finally { Q.onunload(); }
+});
+
+test("a first preview binds the original temporary note only after a valid edit; it never writes the file",async()=>{
+	const F=await desktop_fixture(codex_peer()), P=F.Instance;
+	try
+	{
+		const Text="由 $X'=3$ 得 $X(0)=x+3t$。";
+		source_view(F,"解答.md",Text);F.emit("file-open");await P.NoteSessions.flush();const Id=P.Session.Id;
+		const Source:any={Path:"解答.md",Mode:"编辑",Kind:"选区",Text,SelectedText:Text,Selection:{From:0,To:Text.length},
+			Mapping:"源文本",Heading:"",LineStart:0,LineEnd:0,Truncated:false,CapturedAt:"test",Version:await version_of(Text)};
+		P.Edits.Host.read_current=async()=>Text;P.Edits.Host.compare_write=()=>assert.fail("unexpected write");
+		assert.equal(await P.send_chat("只核对符号",Source,null,{Mode:"edit",Scope:"captured"}),true,P.Status);
+		assert.equal(P.State.ActiveId,Id);assert.equal(P.NoteSessions.Data.Links[0].SessionId,Id);
+		assert.equal(P.Session.Messages[0].Task.Source.Path,"解答.md");assert.equal(P.Session.Messages[0].Task.Action,"edit");
+		await P.SaveQueue;
+	}
+	finally { P.onunload(); }
 });
 
 test("a normal local Codex question sends only the click-time location; replay ignores refocus and keeps the two-input skill contract", async () =>
@@ -791,6 +941,7 @@ test("a normal local Codex question sends only the click-time location; replay i
 		View.editor.getCursor = () => ({ line: 2, ch: 1 });
 		await V.send_input("question");
 		const User = P.Session.Messages.find((M:any) => M.Role === "user");
+		assert.equal(P.NoteSessions.Data.Links[0].SessionId,P.Session.Id);
 		assert.equal(User.Context.LineStart, 2); assert.equal(User.Context.Mapping, "仅位置");
 		assert.equal(User.Context.Text, ""); assert.equal(User.Sources.length, 0);
 		assert.match(User.ContextLabel, /第 3 行 · 仅位置/);
@@ -1218,7 +1369,8 @@ test("plugin settings own note routing and modification scope, persist choices, 
 		assert.equal(Restart.Instance.Session.Messages[0].Text, "原回答 $x=1$."); assert.equal(Restart.Instance.State.ActiveId, Original);
 		await Restart.Instance.set_note_sessions(true);
 		source_view(Restart, "new.md", "new note"); Restart.emit("file-open"); await Restart.Instance.NoteSessions.flush();
-		assert.notEqual(Restart.Instance.State.ActiveId, Original); assert.ok(Restart.Instance.State.Sessions.some((Value: any) => Value.Id === Original));
+		assert.notEqual(Restart.Instance.Session.Id, Original); assert.equal(Restart.Instance.State.ActiveId, Original);
+		assert.ok(Restart.Instance.State.Sessions.some((Value: any) => Value.Id === Original));
 	}
 	finally { Restart.Instance.onunload(); }
 });
@@ -2326,10 +2478,32 @@ test("unrelated vault renames stay idle; a cold quoted source follows directory 
 	finally { Q.onunload(); P.onunload(); }
 });
 
+test("connection settles without another user action; a transient model retry belongs only to the live turn",async()=>{
+	const F=await desktop_fixture(codex_peer()),p=F.Instance, paintings:string[]=[];
+	try
+	{
+		const refresh=p.refresh.bind(p);
+		p.refresh=()=>{paintings.push(p.ConnectionState.Label);refresh();};
+		await p.ensure_connection();
+		assert.ok(paintings.includes("连接中"));
+		assert.equal(paintings.at(-1),"已连接");assert.equal(p.ConnectionState.Request,"空闲");
+		assert.equal(await p.send_chat("说明线性",null,null),true,p.Status);
+		const error=(turnId:string)=>p.handle_message({method:"error",params:{threadId:"fixture-thread",turnId,willRetry:true,error:{message:"temporary"}}});
+		error("old");assert.equal(p.ConnectionState.Request,"正在回答");
+		error("fixture-turn");assert.equal(p.ConnectionState.Label,"已连接");assert.equal(p.ConnectionState.Request,"模型服务重试中");
+		p.handle_message({method:"item/agentMessage/delta",params:{threadId:"fixture-thread",turnId:"fixture-turn",itemId:"a",delta:"线性"}});
+		assert.equal(p.ConnectionState.Request,"正在回答");
+		p.handle_message({method:"turn/completed",params:{threadId:"fixture-thread",turn:{id:"fixture-turn",status:"completed"}}});
+		error("fixture-turn");assert.equal(p.ConnectionState.Request,"空闲");
+		await p.SaveQueue;
+	}
+	finally { p.onunload(); }
+});
+
 for(const crop of [false,true])test("local Codex reads the original PDF after "+(crop?"box selection":"position only")+"; evidence survives without tool payloads", async () =>
 {
 	const calls:any[]=[], replies:any[]=[];
-	const {Instance:p}=await desktop_fixture(codex_peer(async Params=>{ if(Params.body)calls.push(JSON.parse(Params.body)); }));
+	const {Instance:p,Files,Local}=await desktop_fixture(codex_peer(async Params=>{ if(Params.body)calls.push(JSON.parse(Params.body)); }));
 	try
 	{
 		const {position_snapshot}=await import("../src/reading-position");
@@ -2351,7 +2525,7 @@ for(const crop of [false,true])test("local Codex reads the original PDF after "+
 		let reads=0;
 		p.Capture.Pdf.open_lookup=async(path:string)=>{
 			assert.equal(path,"示例.pdf");reads++;
-			return {Pages:3,Version:"a".repeat(64),check(){},async text(page:number){return page===1?"v_t+3v_x=2 (4.16)":"条件";},async image(){return "mock-image-only";}};
+			return {Pages:3,Version:"a".repeat(64),check(){},async text(page:number){return page===1?"v_t+3v_x=2 (4.16)":page===2?"":"条件";},async image(){return "mock-image-only";}};
 		};
 		const run=async(args:any,turnId="fixture-turn")=>{
 			const id=replies.length;
@@ -2359,6 +2533,10 @@ for(const crop of [false,true])test("local Codex reads the original PDF after "+
 			assert.equal(replies.length,id+1);return replies[id].result;
 		};
 		assert.equal((await run({action:"read"},"wrong-turn")).success,false);assert.equal(reads,0);
+		const blank=JSON.parse((await run({action:"read"})).contentItems[0].text);
+		assert.deepEqual(blank.empty_text_pages,[2]);assert.match(blank.next_if_needed,/page:2/);
+		assert.match(blank.next_if_needed,/image\(r\.slice/);
+		assert.equal((await run({action:"search",query:"DO_NOT_SAVE_QUERY"})).success,true);
 		const text=await run({action:"search",query:"4.16"});
 		assert.equal(text.success,true,text.contentItems[0].text);
 		assert.match(text.contentItems[0].text,/3v_x/);
@@ -2369,10 +2547,25 @@ for(const crop of [false,true])test("local Codex reads the original PDF after "+
 		const user=p.Session.Messages.find((m:any)=>m.Role==="user");
 		if(crop)assert.equal(user.Sources[0].ImageKind,"region");
 		assert.deepEqual(Array.from(user.Sources.filter((s:any)=>s.Purpose==="read"),(s:any)=>s.Page),[1,2]);
-		assert.doesNotMatch(JSON.stringify(p.State),/mock-image-only|v_t\+3v_x/);
+		const trace=JSON.stringify(user.Reading);
+		assert.deepEqual(JSON.parse(trace).Entries.map((e:any)=>e.Outcome),["empty","miss","returned","returned","returned",...(crop?["limit"]:[])]);
+		assert.deepEqual(JSON.parse(trace).Entries[2].Hits,[1]);assert.equal(user.Reading.PdfVersion,"a".repeat(64));
+		assert.doesNotMatch(JSON.stringify(p.State),/mock-image-only|v_t\+3v_x|DO_NOT_SAVE_QUERY/);
+		assert.equal(calls.filter(c=>c.method==="turn/start").length,1);
+		p.handle_message({method:"item/completed",params:{threadId:"fixture-thread",turnId:"fixture-turn",item:{id:"read-final",type:"agentMessage",phase:"final_answer",text:"见上一页。"}}});
 		p.handle_message({method:"turn/completed",params:{threadId:"fixture-thread",turn:{id:"fixture-turn",status:"completed"}}});
 		assert.equal(p.PdfLookupTurn,undefined);
 		assert.equal((await run({action:"read"})).success,false);
+		assert.equal(JSON.stringify(user.Reading),trace);
+		await p.SaveQueue;
+		const R=await desktop_fixture(codex_peer(),{Files:new Map(Files),Local});
+		try
+		{
+			const Q=R.Instance.Session.Messages.find((m:any)=>m.Id===user.Id);
+			assert.deepEqual(JSON.parse(JSON.stringify(Q.Reading)),JSON.parse(trace));
+			assert.doesNotMatch(Q.Prompt,/mock-image-only|v_t\+3v_x|DO_NOT_SAVE_QUERY/);
+		}
+		finally { R.Instance.onunload(); }
 	}
 	finally {p.onunload();}
 });
@@ -2521,6 +2714,7 @@ test("no complete sibling keeps the old connection and local intent; later recov
 		const old=p.Connection;
 		Cache.complete.clear();Cache.tick();await Promise.resolve();Cache.tick();await Promise.resolve();
 		assert.equal(Notices.filter(n=>String(n).includes("运行包不完整")).length,1);
+		assert.equal(p.ConnectionState.Label,"工具缺失");
 		assert.equal(await p.send_chat("请保留",null,null),false);
 		assert.equal(p.Connection,old);
 		assert.equal(p.Session.Messages.at(-1).Text,"请保留");
@@ -2528,6 +2722,7 @@ test("no complete sibling keeps the old connection and local intent; later recov
 		await p.SaveQueue;
 		Cache.complete.add(2);Cache.tick();
 		await wait_until(()=>p.Connection!==old&&!p.Connecting,"retry on complete package");
+		assert.equal(p.ConnectionState.Label,"已连接");
 		assert.equal(turns().length,0);
 		assert.equal(p.Session.Messages.at(-1).Text,"请保留");
 	} finally {p.onunload();}

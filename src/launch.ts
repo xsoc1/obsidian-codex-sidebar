@@ -52,5 +52,5 @@ export function resolve_codex_executable(Cli: string, Host: RuntimeFiles = Files
 	if(complete_runtime(dirname(Cli), Host)) { return Cli; }
 	const Replacement = newest_complete_runtime(dirname(dirname(Cli)), Host);
 	if(Replacement) { return Replacement; }
-	throw new Error("Codex 运行包不完整，暂未找到可用的替代版本。请等待 Codex 更新完成后重连，或在插件设置中选择包含 codex-code-mode-host.exe 等配套文件的完整运行包。");
+	throw Object.assign(new Error("Codex 运行包不完整，暂未找到可用的替代版本。请等待 Codex 更新完成后重连，或在插件设置中选择包含 codex-code-mode-host.exe 等配套文件的完整运行包。"),{name:"IncompleteCodexRuntime"});
 }

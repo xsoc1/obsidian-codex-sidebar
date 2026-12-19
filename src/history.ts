@@ -25,6 +25,7 @@ export interface ChatMessage
 	OperationId?: string;
 	SyncVersion?: { Revision: number; Digest: string; Origin: string };
 	Sources?: SourceReference[];
+	Reading?: import("./reading-log").ReadingLog;
 	InputLedger?: HistoryInputLedger;
 }
 
