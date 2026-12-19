@@ -1754,7 +1754,7 @@ export default class CodexSidebarPlugin extends Plugin
 				const Prompt = Task ? task_prompt(Task) : build_prompt(Question.trim(), Context, Quote);
 				if(Prompt.length > 95000) { throw new Error("本轮输入超过已核对的协议上限, 请缩小来源或分段; 历史不删除"); }
 				Message = { Id: crypto.randomUUID(), Role: "user", ...Material, Text: Task ? question_label(Task) : Question.trim(), Prompt, Context: Context ? structuredClone(Context) : null, Quote: Quote ? structuredClone(Quote) : null, Task: PublicTask, ContextLabel: Quote ? "追问选中的回答 / 渲染选区 + 原回答 Markdown" : Context?.Mapping === "仅位置" ? position_label(Context) : Context ? `${Context.Path} / ${Context.Kind} / ${Context.Mapping}` : undefined, Sources: [...(Context ? source_reference(Context) : []), ...structuredClone(Quote?.SourceReferences??[])] };
-				const Refs = message_pdf_refs(Message); if(Refs.length > 2) { throw new Error("每轮最多两张 PDF 图片, 整页和局部图共同占用名额"); }
+				const Refs = message_pdf_refs(Message); if(Refs.length > 2) { throw new Error("手动附件最多两张 PDF 图片，整页和局部图共同计数"); }
 				Intent = await send_intent(Target.Scope, Session.Id, Message.Id, { Prompt, Context: Message.Context, Quote: Message.Quote, Task: PublicTask, ...(Message.ContinuesMessageId?{ContinuesMessageId:Message.ContinuesMessageId}:{}), ...(Message.MaterialOrigin?{MaterialOrigin:Message.MaterialOrigin}:{}), PdfRefs: Refs, Run: { Model: this.State.Settings.Model, Effort: this.State.Settings.Effort, Fast: this.State.Settings.Fast, ...(this.State.Settings.Speed === "ultrafast" ? { Speed: this.State.Settings.Speed } : {}), Scope: Target.Scope, ...(this.Backend ? { Backend: structuredClone(this.Backend) } : {}) } });
 				this.Runtime.check(Ticket);
 				this.promote_preview(Ticket.SessionId);

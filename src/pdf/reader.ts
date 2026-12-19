@@ -157,7 +157,7 @@ export class PdfReader
 	{
 		const Original = structuredClone(Selection), Page = Original.PdfTarget?.Kind === "text" ? Original.PdfTarget.Page : null;
 		if(Page === null || !Original.Version || !Requests.length || Requests.some(R => (typeof R === "number" ? R : R.Number) !== Page)) { throw new Error("补图仅限原文字选区的同一路径、内容版本与实际页码; 原选择保留"); }
-		if((Original.Pdf?.Pages.length ?? 0) + Requests.length > 2) { throw new Error("本轮整页与局部图合计最多两张; 原选择保留"); }
+		if((Original.Pdf?.Pages.length ?? 0) + Requests.length > 2) { throw new Error("手动附件中的整页与局部图合计最多两张; 原选择保留"); }
 		const File = this.App.vault.getFileByPath(Original.Path);
 		if(!File) { throw new Error("原 PDF 已不存在; 原选择保留"); }
 		const Image = await this.capture(File, Requests.map(R => ({ ...(typeof R === "number" ? { Number: R } : R), Version: Original.Version })), Owner, "当前位置", "", false, Signal);
@@ -208,7 +208,7 @@ export class PdfReader
 		const Loaded = await this.document(File);
 		const Requests: (PdfCaptureRequest & { Kind: "page" | "region" })[] = Pages.map(Value => typeof Value === "number" ? { Number: Value, Kind: "page" as const } : { ...Value, Kind: Value.Kind ?? "page" });
 		const Keys = new Set<string>(), Regions = Requests.some(R => R.Kind === "region");
-		if(!Requests.length || Requests.length > 2 || Requests.some((R, I) => !Number.isInteger(R.Number) || R.Number < 1 || R.Number > Loaded.Document.numPages || (I > 0 && R.Number < Requests[I - 1].Number) || !["page", "region"].includes(R.Kind))) { throw new Error("PDF 页码或图像数量无效, 每次最多两张图 (整页和局部图共同计数)"); }
+		if(!Requests.length || Requests.length > 2 || Requests.some((R, I) => !Number.isInteger(R.Number) || R.Number < 1 || R.Number > Loaded.Document.numPages || (I > 0 && R.Number < Requests[I - 1].Number) || !["page", "region"].includes(R.Kind))) { throw new Error("PDF 页码或图像数量无效, 手动附件最多两张图 (整页和局部图共同计数)"); }
 		for(const R of Requests)
 		{
 			if(R.Version && R.Version !== Loaded.Version) { throw new Error("PDF 在区域选择后已变化, 请重新预览并选择区域"); }

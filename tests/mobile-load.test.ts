@@ -807,17 +807,51 @@ if(process.env.CODEX_NOTE_BENCH==="1") test("note switching benchmark on the sel
 	finally { P.onunload();await P.SaveQueue; }
 });
 
-if(process.env.CODEX_NOTE_PREVIOUS_BUNDLE) test("3.2.2 to 3.3 and back: paged history, stored drafts, mapping and reads",async()=>{
-	const Old=process.env.CODEX_NOTE_PREVIOUS_BUNDLE, New=process.env.CODEX_SIDEBAR_TEST_BUNDLE;
-	const load=async(Bundle:string|undefined,Saved?:any)=>{
+async function desktop_bundle(Bundle:string|undefined,Saved?:Parameters<typeof desktop_fixture>[1])
+{
+	const Previous=process.env.CODEX_SIDEBAR_TEST_BUNDLE;
+	try
+	{
+		if(Bundle) { process.env.CODEX_SIDEBAR_TEST_BUNDLE=Bundle; } else { delete process.env.CODEX_SIDEBAR_TEST_BUNDLE; }
+		return await desktop_fixture(codex_peer(),Saved);
+	}
+	finally { if(Previous) { process.env.CODEX_SIDEBAR_TEST_BUNDLE=Previous; } else { delete process.env.CODEX_SIDEBAR_TEST_BUNDLE; } }
+}
+
+function desktop_snapshot(F:Awaited<ReturnType<typeof desktop_fixture>>)
+{
+	return {Files:new Map(F.Files),Local:new Map(F.Local)};
+}
+
+if(process.env.CODEX_PDF_PREVIOUS_BUNDLE) test("3.3.1 to 3.3.0 and back: preserve long PDF receipts and page references",async()=>{
+	const New=process.env.CODEX_SIDEBAR_TEST_BUNDLE, Old=process.env.CODEX_PDF_PREVIOUS_BUNDLE;
+	const {position_snapshot}=await import("../src/reading-position");
+	const Version="a".repeat(64),Path="原稿.pdf";
+	const Pages=Array.from({length:25},(_,i)=>i+1);
+	const Reading={schemaVersion:1,Mode:"local",PdfVersion:Version,Entries:Pages.flatMap(Page=>[
+		{Kind:"pdf-text",Outcome:"empty",Page},{Kind:"pdf-image",Outcome:"returned",Page}])};
+	const Sources=Pages.map(Page=>({Id:"page-"+Page,Kind:"pdf",Purpose:"read",Host:"desktop-read",Path,PathExact:true,
+		Page,ImageKind:"page",Version,VersionKind:"pdf-bytes",Mapping:"PDF页图",Truncated:false,CapturedAt:"2026-01-01T00:00:00Z"}));
+	const Messages=[{Id:"q",Role:"user",TurnId:"t",Text:"证明",Context:position_snapshot(Path,"阅读",{Page:13}),Reading,Sources},
+		{Id:"a",Role:"assistant",TurnId:"t",Text:"见 PDF 第 1 页和 PDF 第 25 页。",CompletionStatus:"completed"}];
+	let Saved;
+	for(const Bundle of [New,Old,New])
+	{
+		const F=await desktop_bundle(Bundle,Saved),P=F.Instance;
 		try
 		{
-			if(Bundle) { process.env.CODEX_SIDEBAR_TEST_BUNDLE=Bundle; } else { delete process.env.CODEX_SIDEBAR_TEST_BUNDLE; }
-			return await desktop_fixture(codex_peer(),Saved);
+			if(!Saved) { P.Session.Messages=structuredClone(Messages); }
+			await P.persist();
+			assert.deepEqual(JSON.parse(await P.export_conversations()).Sessions[0].Messages,Messages);
 		}
-		finally { if(New) { process.env.CODEX_SIDEBAR_TEST_BUNDLE=New; } else { delete process.env.CODEX_SIDEBAR_TEST_BUNDLE; } }
-	};
-	const F=await load(Old), P=F.Instance;
+		finally { P.onunload();await P.SaveQueue; }
+		Saved=desktop_snapshot(F);
+	}
+});
+
+if(process.env.CODEX_NOTE_PREVIOUS_BUNDLE) test("3.2.2 to 3.3 and back: paged history, stored drafts, mapping and reads",async()=>{
+	const Old=process.env.CODEX_NOTE_PREVIOUS_BUNDLE, New=process.env.CODEX_SIDEBAR_TEST_BUNDLE;
+	const F=await desktop_bundle(Old), P=F.Instance;
 	const Messages=Array.from({length:640},(_,i)=>({Role:i%2?"assistant":"user",Id:"item-"+i,Text:"示例 "+i+" $T^*$"}));
 	try
 	{
@@ -828,8 +862,7 @@ if(process.env.CODEX_NOTE_PREVIOUS_BUNDLE) test("3.2.2 to 3.3 and back: paged hi
 		V.Input.value="尚未发送的问题";assert.equal(V.save_draft(),true);await P.persist();
 	}
 	finally { P.onunload();await P.SaveQueue; }
-	const Snapshot=(Before:any)=>({Files:new Map(Before.Files),Local:new Map(Before.Local)});
-	const G=await load(New,Snapshot(F)), Q=G.Instance;
+	const G=await desktop_bundle(New,desktop_snapshot(F)), Q=G.Instance;
 	let Id="";
 	try
 	{
@@ -845,7 +878,7 @@ if(process.env.CODEX_NOTE_PREVIOUS_BUNDLE) test("3.2.2 to 3.3 and back: paged hi
 		await Q.SaveQueue;Q.NoteSessions.Shelf.pin(Id);await Q.persist();
 	}
 	finally { Q.onunload();await Q.SaveQueue; }
-	const H=await load(Old,Snapshot(G)), R=H.Instance;
+	const H=await desktop_bundle(Old,desktop_snapshot(G)), R=H.Instance;
 	try
 	{
 		assert.equal(R.State.Sessions.length,3);assert.equal(R.NoteSessions.Data.Links.length,2);
@@ -854,7 +887,7 @@ if(process.env.CODEX_NOTE_PREVIOUS_BUNDLE) test("3.2.2 to 3.3 and back: paged hi
 		await R.persist();
 	}
 	finally { R.onunload();await R.SaveQueue; }
-	const Final=await load(New,Snapshot(H)), S=Final.Instance;
+	const Final=await desktop_bundle(New,desktop_snapshot(H)), S=Final.Instance;
 	try
 	{
 		assert.equal(S.Session.Id,Id);assert.equal(S.NoteSessions.Shelf.Data.Pinned[0],Id);
@@ -2519,6 +2552,8 @@ for(const crop of [false,true])test("local Codex reads the original PDF after "+
 		const start=calls.find(c=>c.method==="thread/start").params;
 		assert.ok(start.dynamicTools.some((t:any)=>t.name==="obsidian_pdf_read"));
 		assert.match(start.developerInstructions,/obsidian_pdf_read/);
+		assert.doesNotMatch(start.developerInstructions,/每轮最多两张图|补图合计每轮最多两张/);
+		assert.match(start.developerInstructions,/手动附件不限制补读/);
 		assert.deepEqual(calls.find(c=>c.method==="turn/start").params.input.map((i:any)=>i.type),crop?["text","skill","image"]:["text","skill"]);
 		p.Connection.send=(msg:any)=>replies.push(msg);
 		p.Models[0].inputModalities=["text","image"];
@@ -2541,14 +2576,20 @@ for(const crop of [false,true])test("local Codex reads the original PDF after "+
 		assert.equal(text.success,true,text.contentItems[0].text);
 		assert.match(text.contentItems[0].text,/3v_x/);
 		assert.equal((await run({action:"read",page:1})).success,true);
-		assert.equal((await run({action:"image"})).contentItems[1]?.imageUrl,"mock-image-only");
-		if(crop)assert.equal((await run({action:"image",page:1})).success,false);
+		for(const page of [2,1,3,2])
+		{
+			const image=await run({action:"image",page});
+			assert.equal(image.contentItems[1]?.imageUrl,"mock-image-only");
+			assert.equal(JSON.parse(image.contentItems[0].text).page,page);
+		}
+		assert.equal((await run({action:"image",page:15})).success,false);
 		assert.equal(reads,1);
 		const user=p.Session.Messages.find((m:any)=>m.Role==="user");
 		if(crop)assert.equal(user.Sources[0].ImageKind,"region");
-		assert.deepEqual(Array.from(user.Sources.filter((s:any)=>s.Purpose==="read"),(s:any)=>s.Page),[1,2]);
+		assert.deepEqual(Array.from(user.Sources.filter((s:any)=>s.Purpose==="read" && !s.ImageKind),(s:any)=>s.Page),[1]);
+		assert.deepEqual(Array.from(user.Sources.filter((s:any)=>s.Purpose==="read" && s.ImageKind==="page"),(s:any)=>s.Page),[2,1,3]);
 		const trace=JSON.stringify(user.Reading);
-		assert.deepEqual(JSON.parse(trace).Entries.map((e:any)=>e.Outcome),["empty","miss","returned","returned","returned",...(crop?["limit"]:[])]);
+		assert.deepEqual(JSON.parse(trace).Entries.map((e:any)=>e.Outcome),["empty","miss","returned","returned",...Array(4).fill("returned"),"limit"]);
 		assert.deepEqual(JSON.parse(trace).Entries[2].Hits,[1]);assert.equal(user.Reading.PdfVersion,"a".repeat(64));
 		assert.doesNotMatch(JSON.stringify(p.State),/mock-image-only|v_t\+3v_x|DO_NOT_SAVE_QUERY/);
 		assert.equal(calls.filter(c=>c.method==="turn/start").length,1);
@@ -2563,6 +2604,8 @@ for(const crop of [false,true])test("local Codex reads the original PDF after "+
 		{
 			const Q=R.Instance.Session.Messages.find((m:any)=>m.Id===user.Id);
 			assert.deepEqual(JSON.parse(JSON.stringify(Q.Reading)),JSON.parse(trace));
+			assert.deepEqual(JSON.parse(JSON.stringify(Q.Sources)),JSON.parse(JSON.stringify(user.Sources)));
+			assert.doesNotMatch(JSON.stringify(Q),/mock-image-only/);
 			assert.doesNotMatch(Q.Prompt,/mock-image-only|v_t\+3v_x|DO_NOT_SAVE_QUERY/);
 		}
 		finally { R.Instance.onunload(); }

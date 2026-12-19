@@ -93,6 +93,22 @@ window.reading_case=async function(Width)
 			Log().open=true;await wait();
 			return Report;
 		},
+		scans:async()=>{
+			const Pages=[4,3,2,1];
+			const Opened=[];View.LinkPreview.source=Ref=>Opened.push(Ref.Page);
+			User.Sources=Pages.map(Page=>({Id:"scan-"+Page,Kind:"pdf",Purpose:"read",Host:"desktop-read",Path,PathExact:true,Page,
+				Version,VersionKind:"pdf-bytes",Mapping:"PDF页图",ImageKind:"page",Truncated:false,CapturedAt:"2026-01-01T00:00:00Z"}));
+			User.Reading={...User.Reading,Entries:[User.Reading.Entries[0],...Pages.map(Page=>({Kind:"pdf-image",Outcome:"returned",Page}))]};
+			Answer.Text="从 PDF 第 4 页的终点沿特征线回到初始线。方程见 PDF 第 3 页，速度见 PDF 第 2 页，初值见 PDF 第 1 页。没有用到 PDF 第 5 页。";
+			View.refresh();await View.render_messages();
+			Log().open=false;await wait();
+			const Summary=Log().querySelector("summary");
+			const Anchors=Array.from(Root.querySelectorAll(".codex-read-page-link"));
+			for(const Link of Anchors) { Link.click(); }
+			return {MultiPreview:Opened.join(",")==="4,3,2,1",PageLabelsFit:Anchors.every(A=>A.getClientRects().length===1),
+				MultiSummary:Summary.textContent.includes("4 页")&&
+				Summary.scrollWidth<=Summary.clientWidth+1&&Root.scrollWidth<=Width+1,NoRepeat:!find(".codex-reading-log button")};
+		},
 		interrupt:async()=>{
 			User.CompletionStatus="interrupted";Session.Messages=[User];View.refresh();await View.render_messages();await wait();
 			return {KeepInterrupted:!!find(".codex-user .codex-reading-log") && !find(".codex-assistant")};

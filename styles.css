@@ -245,6 +245,7 @@
 .codex-reading-log > button { justify-self: start; }
 .codex-read-page-link {
 	cursor: pointer;
+	white-space: nowrap;
 	color: var(--link-color, var(--text-accent));
 	text-decoration: underline dotted;
 	text-underline-offset: .2em;

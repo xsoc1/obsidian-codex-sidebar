@@ -110,7 +110,7 @@ export function validate_pdf(Value: PdfSnapshot): void
 			validate_image_origin({ Kind: Page.Kind!, ...(Page.Region ? { Region: Page.Region } : {}) });
 			validate_origin_image({ Kind: Page.Kind!, ...(Page.Region ? { Region: Page.Region } : {}) }, Image);
 			if(Image.Kind && (Image.Kind !== Page.Kind || ["X", "Y", "Width", "Height", "PageWidth", "PageHeight", "Scale", "Rotation"].some(Key => (Image.Region as any)?.[Key] !== (Page.Region as any)?.[Key]))) { throw new Error("PDF 图像缓存类型与来源不一致"); }
-			const Key = JSON.stringify([Page.Number, Page.Kind, Page.Region]); if(Sources.has(Key)) { throw new Error("PDF 来源重复, 总图像预算为两张"); } Sources.add(Key);
+			const Key = JSON.stringify([Page.Number, Page.Kind, Page.Region]); if(Sources.has(Key)) { throw new Error("PDF 附件重复，请选择不同的页面或区域"); } Sources.add(Key);
 		}
 		Previous = Page.Number;
 	}

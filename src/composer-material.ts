@@ -45,7 +45,7 @@ export function combine_pdf_image(Selection: ContextSnapshot, Image: ContextSnap
 	if(Selection.Pdf) { validate_pdf(Selection.Pdf); }
 	if(Selection.Pdf && Selection.Pdf.PageCount !== Image.Pdf.PageCount) { throw new Error("PDF 页数与原选择不一致; 原选择保留"); }
 	const Pages = [...(Selection.Pdf?.Pages ?? []), ...Image.Pdf.Pages].map(Page => ({ ...Page, Kind: Page.Kind ?? "page" as const }));
-	if(Pages.length > 2) { throw new Error("本轮整页图与局部图合计最多两张; 原选择和已有图片保留"); }
+	if(Pages.length > 2) { throw new Error("手动附件中的整页图与局部图合计最多两张; 原选择和已有图片保留"); }
 	const Pdf = { schemaVersion: 2 as const, ReadOnly: true as const, PageCount: Image.Pdf.PageCount, Pages };
 	validate_pdf(Pdf);
 	return { ...structuredClone(Selection), Pdf: structuredClone(Pdf) };

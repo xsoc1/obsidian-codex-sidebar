@@ -131,7 +131,7 @@ export function plan_history_input(Messages: ChatMessage[], Options: HistoryBudg
 	const Base = Options.MaxUtf8Bytes ?? Math.min(192000, Window ? Math.floor(Window * 0.8) : 96000);
 	const CurrentBytes = Options.CurrentMessage ? Bytes(derived_message_prompt(Options.CurrentMessage)) : 0;
 	const WorkReserve = Math.max(0, Options.ReservedUtf8Bytes ?? 0), CurrentImages = Options.CurrentMessage ? message_pdf_refs(Options.CurrentMessage).length : 0;
-	if(CurrentImages > 2) { throw Error("当前轮 PDF 图片超过两张, 历史图片预算不能扩大当前轮约束"); }
+	if(CurrentImages > 2) { throw Error("本次手动附带的 PDF 图片超过两张，不能借用历史图片额度"); }
 	const Budget = Math.floor(Base - WorkReserve - CurrentBytes - CurrentImages * 4096 - 8192);
 	if(!Number.isSafeInteger(Budget) || Budget < 2048) { throw new Error("当前问题与工作指令超出保守输入预算; 请缩小来源或分段提问. 原历史保留."); }
 	const Required = new Set([...(Options.RequiredMessageIds ?? []), ...(Options.UnresolvedMessageIds ?? [])]), Groups = groups(Messages), Chosen = new Set<number>(), Deferred = new Set<string>();

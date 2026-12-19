@@ -27,7 +27,7 @@ export function history_pdf_refs(Messages: ChatMessage[]): PdfImageRef[]
 
 export function image_inputs(Refs: PdfImageRef[], Urls: Map<string, string>)
 {
-	if(Refs.length > 2) { throw new Error("每轮 PDF 提问最多两张页图"); }
+	if(Refs.length > 2) { throw new Error("手动附件最多两张 PDF 页图"); }
 	return Refs.map(Ref =>
 	{
 		const Url = Urls.get(Ref.Id);

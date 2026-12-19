@@ -24,11 +24,13 @@ export interface ReadingLog
 	PdfVersion?: string;
 	Omitted?: number;
 }
-const MaxEntries=24;
+// A bound PDF can have a text and image receipt for each of 25 pages,
+// plus ten searches, continuations or retries. Keep ordinary logs unchanged.
+const max_entries=(Log:ReadingLog)=>Log.PdfVersion ? 64 : 24;
 export function valid_log(Log: ReadingLog | undefined): Log is ReadingLog
 {
 	return !!Log && Log.schemaVersion===1 && ["local","snapshot"].includes(Log.Mode) &&
-		Array.isArray(Log.Entries) && Log.Entries.length<=MaxEntries &&
+		Array.isArray(Log.Entries) && Log.Entries.length<=max_entries(Log) &&
 		Log.Entries.every(E=>E && typeof E.Kind==="string" && Object.hasOwn(Labels,E.Kind) && typeof E.Outcome==="string") &&
 		(Log.Omitted===undefined || Number.isSafeInteger(Log.Omitted) && Log.Omitted>=0) &&
 		(Log.PdfVersion===undefined || typeof Log.PdfVersion==="string" && /^[0-9a-f]{64}$/.test(Log.PdfVersion));
@@ -39,7 +41,7 @@ export function record_read(User: ChatMessage, Entry: ReadEntry, Version?: strin
 	if(!valid_log(Log) || User.Role!=="user" || User.CompletionStatus) { return; }
 	const Next={...Log,Entries:[...Log.Entries,Entry]};
 	if(Version && !Next.PdfVersion && /^[0-9a-f]{64}$/.test(Version)) { Next.PdfVersion=Version; }
-	if(Next.Entries.length>MaxEntries)
+	if(Next.Entries.length>max_entries(Next))
 	{
 		Next.Entries.shift(); Next.Omitted=(Next.Omitted??0)+1;
 	}
@@ -107,6 +109,10 @@ export function reading_summary(Log:ReadingLog, IsPdf:boolean):string
 	const Last=(IsPdf?Pdf:Log.Entries).at(-1);
 	if(!Last) { return "未请求补读"; }
 	if(Last.Outcome!=="returned") { return entry_text(Last,[]).split("；")[0]; }
-	if(IsPdf && Last.Kind==="pdf-image") { return "已返回页图"; }
+	if(IsPdf && Last.Kind==="pdf-image")
+	{
+		const Count=new Set(Pdf.filter(E=>E.Kind==="pdf-image" && E.Outcome==="returned" && page(E.Page)).map(E=>E.Page)).size;
+		return Count>1 && !Log.Omitted ? `已返回页图 · ${Count} 页` : "已返回页图";
+	}
 	return `${Log.Entries.length+(Log.Omitted??0)} 次补读`;
 }

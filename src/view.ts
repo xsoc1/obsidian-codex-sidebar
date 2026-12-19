@@ -1036,7 +1036,7 @@ export class CodexView extends ItemView
 					});
 				}
 				if(Snapshot.Pdf || Snapshot.PdfTarget) { this.button(Attachment, "替换附件", () => this.Owner.open_pdf()); }
-				if(Snapshot.Pdf) { Attachment.createDiv({ text: `本轮 ${Snapshot.Pdf.Pages.length}/2 张图 (整页与局部图共同计数)` }); }
+				if(Snapshot.Pdf) { Attachment.createDiv({ text: `手动附件 ${Snapshot.Pdf.Pages.length}/2 张图（含整页和局部图）` }); }
 				const Details = this.ContextElement.createEl("details");
 				Details.createEl("summary", { text: `${Snapshot.Path}${Snapshot.LineStart !== null ? `:${Snapshot.LineStart + 1}` : ""}` });
 				Details.createDiv({ text: Snapshot.Heading || "未定位标题", cls: "codex-context-heading" });

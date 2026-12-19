@@ -25,7 +25,9 @@ const note=position_snapshot("Demo.pdf","阅读",{Page:2});
 const reader=new PdfLookup(pdf_focus({Context:note}),async()=>({
 	Pages:3,Version:"a".repeat(64),check(){},text:async()=>"",image:async()=>jpeg
 }));
-const forward=ForwardPdfImage.replace("page:N","page:2"), entries=[];
+const pageOrder=[2,1,3], entries=[];
+const forward=page=>ForwardPdfImage.replace("page:N","page:"+page);
+const last=pageOrder.length+2; // initial text probe, one call per image, final answer
 const skill=join(root,"skills","math-writing","SKILL.md");
 mkdirSync(join(root,"skills","math-writing"),{recursive:true});
 writeFileSync(skill,"---\nname: math-writing\ndescription: Offline protocol fixture\n---\nUse the supplied page.");
@@ -41,7 +43,7 @@ const server=createServer(async(req,res)=>{
 		const buf=Buffer.concat(parts);
 		const q=JSON.parse((req.headers["content-encoding"]==="zstd"?zstdDecompressSync(buf):buf).toString());
 		const n=++count, tools=q.tools??q.input.find(i=>i.type==="additional_tools")?.tools??[];
-		assert.ok(n<=3);
+		assert.ok(n<=last);
 		if(n===1)
 		{
 			assert.ok(tools.some(t=>t.name===PdfReadTool.name ||
@@ -50,7 +52,7 @@ const server=createServer(async(req,res)=>{
 		}
 		const out=q.input.findLast(i=>["function_call_output","custom_tool_call_output"].includes(i.type))?.output;
 		if(n===2) { assert.ok(JSON.stringify(out).includes("empty_text_pages")); }
-		if(n===3)
+		if(n>=3)
 		{
 			assert.ok(Array.isArray(out) && out.some(c=>c.type==="input_image" && c.image_url===jpeg),
 				"Expected the JPEG as a structured image in the next request, not text");
@@ -58,15 +60,15 @@ const server=createServer(async(req,res)=>{
 		}
 		// Execute only the built-in example. Tool results, document content and
 		// any outside input are never treated as an executable script.
-		const id="resp_"+n, item=n<3 ?
+		const id="resp_"+n, item=n<last ?
 			{type:"custom_tool_call",id:"ct_"+n,call_id:"call_"+n,namespace:"functions",name:"exec",
-				input:n===1?'text(await tools.obsidian_pdf_read({action:"read",page:2}));':forward,status:"completed"} :
-			{type:"message",role:"assistant",id:"msg_3",content:[{type:"output_text",text:"done",annotations:[]}],status:"completed"};
+				input:n===1?'text(await tools.obsidian_pdf_read({action:"read",page:2}));':forward(pageOrder[n-2]),status:"completed"} :
+			{type:"message",role:"assistant",id:"msg_"+last,content:[{type:"output_text",text:"done",annotations:[]}],status:"completed"};
 		res.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-cache"});
 		const send=(type,fields)=>res.write("event: "+type+"\ndata: "+JSON.stringify({type,...fields})+"\n\n");
 		send("response.created",{response:{id,object:"response",status:"in_progress",output:[]}});
-		send("response.output_item.added",{output_index:0,item:{...item,status:"in_progress",...(n===3?{content:[]}:{input:""})}});
-		if(n<3) { send("response.custom_tool_call_input.delta",{item_id:item.id,output_index:0,delta:item.input}); }
+		send("response.output_item.added",{output_index:0,item:{...item,status:"in_progress",...(n===last?{content:[]}:{input:""})}});
+		if(n<last) { send("response.custom_tool_call_input.delta",{item_id:item.id,output_index:0,delta:item.input}); }
 		else { send("response.output_text.delta",{item_id:item.id,output_index:0,content_index:0,delta:"done"}); }
 		send("response.output_item.done",{output_index:0,item});
 		send("response.completed",{response:{id,object:"response",status:"completed",model,output:[item],usage:{input_tokens:100,output_tokens:8,total_tokens:108}}});
@@ -99,8 +101,8 @@ try
 			{
 				assert.equal(p.tool,PdfReadTool.name);assert.equal(p.threadId,thread);assert.equal(p.turnId,turn);
 				const a=await reader.run(p.arguments,true,()=>p.threadId===thread && p.turnId===turn);
-				entries.push([a.Entry.Kind,a.Entry.Outcome,a.Refs.length]);
-				if(p.arguments.action==="read") { assert.ok(JSON.parse(a.Result.contentItems[0].text).next_if_needed.endsWith(forward)); }
+				entries.push([a.Entry.Kind,a.Entry.Outcome,a.Refs.length,a.Entry.Page]);
+				if(p.arguments.action==="read") { assert.ok(JSON.parse(a.Result.contentItems[0].text).next_if_needed.endsWith(forward(2))); }
 				peer.send({id:msg.id,result:a.Result});
 			}
 			else if(msg.method==="turn/completed") { assert.equal(p.turn.status,"completed");done.resolve(); }
@@ -118,8 +120,8 @@ try
 	const input=skill_input("这个怎么算的？ "+position_prompt(note),{type:"skill",name:"math-writing",path:skill});
 	turn=(await peer.request("turn/start",{threadId:thread,model,input},8000)).turn.id;
 	await done.promise;
-	assert.equal(count,3);
-	assert.deepEqual(entries,[["pdf-text","empty",0],["pdf-image","returned",1]]);
+	assert.equal(count,last);
+	assert.deepEqual(entries,[["pdf-text","empty",0,2],...pageOrder.map(p=>["pdf-image","returned",1,p])]);
 	console.log(JSON.stringify({version,turns:1,loopbackRequests:count,entries,receivedImage:true}));
 }
 finally
@@ -127,7 +129,11 @@ finally
 	clearTimeout(timer);reader.close();peer?.close();server.closeAllConnections();server.close();
 	if(child?.pid && child.exitCode===null && child.signalCode===null)
 	{
-		const exit=once(child,"exit");child.stdin.end();child.kill();await exit;
+		// Allow the app-server to close its helpers and release the disposable
+		// profile on Windows. Only terminate this fixture's child if EOF stalls.
+		const closed=once(child,"close"), timer=setTimeout(()=>child.kill(),3000);
+		try { child.stdin.end();await closed; }
+		finally { clearTimeout(timer); }
 	}
-	rmSync(root,{recursive:true,force:true,maxRetries:5});
+	rmSync(root,{recursive:true,force:true,maxRetries:5,retryDelay:300});
 }

@@ -74,7 +74,7 @@ try
 			const Out=await call("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});
 			assert.ok(!Out.exceptionDetails,JSON.stringify(Out.exceptionDetails));return Out.result.value;
 		}
-		for(const [Name,Expression] of [["navigation","reading_case("+Width+")"],["receipt","reading_test.open()"],["reattached","reading_test.attach()"],["evidence","reading_test.links()"]])
+		for(const [Name,Expression] of [["navigation","reading_case("+Width+")"],["receipt","reading_test.open()"],["reattached","reading_test.attach()"],["evidence","reading_test.links()"],["scans","reading_test.scans()"]])
 		{
 			const Result=await run(Expression);
 			if(Result) { Report.push({Width,...Result}); }

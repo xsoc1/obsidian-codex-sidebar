@@ -30,6 +30,16 @@ test("compact receipts hold neither tool arguments nor bodies, images or raw err
 	assert.match(reading_summary(U.Reading!,true),/已省略/);
 });
 
+test("multi-page receipts count distinct returned scans only and still show the latest failure",()=>{
+	const U=question();
+	for(const Page of [1,2,3,1]) { record_read(U,{Kind:"pdf-image",Outcome:"returned",Page},"a".repeat(64)); }
+	assert.equal(reading_summary(U.Reading!,true),"已返回页图 · 3 页");
+	record_read(U,{Kind:"pdf-image",Outcome:"stale",Page:4});
+	assert.match(reading_summary(U.Reading!,true),/已变化/);
+	for(let i=0;i<64;i++) { record_read(U,{Kind:"lookup",Outcome:"returned"}); }
+	assert.equal(U.Reading!.Entries.length,64);assert.equal(U.Reading!.Omitted,5);
+});
+
 test("old history has no invented log; malformed rows cannot break reading or authorize actions",()=>{
 	for(const L of [undefined,{}, {schemaVersion:1,Mode:"local",Entries:[null]}, {schemaVersion:1,Mode:"local",Entries:[],PdfVersion:"bad"}])
 	{
