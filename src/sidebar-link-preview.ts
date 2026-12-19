@@ -232,7 +232,7 @@ export class SidebarLinkPreview
 				else if(Trail) { Dialog.setTitle(Trail[0].Label); }
 				if(Target.Markdown !== undefined && Type === "md")
 				{
-					const Excerpt = preview_excerpt(Target.Markdown, Target.Line);
+					const Excerpt = preview_excerpt(Target.Markdown, Target.Line, Target.LastLine);
 					if(Excerpt.Text.trim()) { await MarkdownRenderer.render(this.AppValue, Excerpt.Text, Body, File.path, Render); }
 					else { Body.setText(Excerpt.Limited ? "此段较长, 请打开原文阅读" : "此处没有正文"); }
 					if(this.Active !== Dialog) { return; }

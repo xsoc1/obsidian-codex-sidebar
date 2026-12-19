@@ -43,6 +43,8 @@ test("mathematical numbering respects the object kind, proof ownership and full 
  assert.equal(math_chain("按时间顺序：定理 2.4 → 定义 1.2"),undefined);
  const decl=declarations("~~~\n定义 1.2 假\n~~~\n# 定义 1.2 真\n\n原条件\n\n## 引理 2",new Set(["定义 1.2"]));
  assert.equal(decl.length,1);assert.match(decl[0].Quote,/真/);assert.doesNotMatch(decl[0].Quote,/引理/);
+ const crlf="## 定义 1.5\r\n \r\n原定义。";
+ assert.equal(declarations(crlf+"\r\n\r\n下一段。",new Set(["定义 1.5"]))[0].Quote,crlf);
 });
 
 test("PDF trail uses explicit dependencies and returned pages, never tool order, outline-only pages or mismatched labels",()=>{

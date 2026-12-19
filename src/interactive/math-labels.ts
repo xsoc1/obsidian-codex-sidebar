@@ -68,11 +68,11 @@ export function declarations(Text:string, Wanted:ReadonlySet<string>)
 		if(Fence || !Line) { continue; }
 		const Label=heading_label(Line);
 		if(!Label || !Wanted.has(Label)) { continue; }
-		const Quote=Text.slice(Start,Start+512).split(/\n(?=\s*(?:#{1,6}\s|> ?\[!|`{3}|~~~))/)[0]
-			.split(/\n\s*\n/).slice(0,2).join("\n\n").trimEnd();
-		// Do not reconstruct line endings or whitespace in versioned anchors.
-		const Exact=Text.startsWith(Quote,Start) ? Quote : Line.slice(0,512);
-		if(Exact.trim()) { Found.push({Label,Quote:Exact,From:Start}); }
+		// Preserve CRLF and blank-line whitespace in the exact source range.
+		const Section=Text.slice(Start,Start+512).split(/\n(?=[ \t]*(?:#{1,6}\s|> ?\[!|`{3}|~~~))/)[0];
+		const [,SecondBreak]=Section.matchAll(/\n(?:[ \t]*\r?\n)+/g);
+		const Quote=Section.slice(0,SecondBreak?.index).trimEnd();
+		if(Quote.trim()) { Found.push({Label,Quote,From:Start}); }
 		if(Found.length>=48) { break; }
 	}
 	return Found;

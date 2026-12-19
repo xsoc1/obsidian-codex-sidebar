@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildSync } from "esbuild";
+import { version_of } from "../src/edit/document";
 import { runInNewContext } from "node:vm";
 
 class Element
@@ -39,7 +40,7 @@ function fixture()
 {
 	let Last!: Modal;
 	const Export = { exports: {} as any };
-	runInNewContext(Code, { module: Export, exports: Export.exports, TextEncoder, Error, queueMicrotask, AbortController, require: () => ({
+	runInNewContext(Code, { module: Export, exports: Export.exports, TextEncoder, Error, crypto, queueMicrotask, AbortController, require: () => ({
 		Modal: class extends Modal { constructor() { super(); Last = this; } },
 		Component, parseLinktext: (D: string) => { const I = D.indexOf("#"); return I < 0 ? { path: D, subpath: "" } : { path: D.slice(0, I), subpath: D.slice(I) }; },
 		resolveSubpath: (Cache: any, Subpath: string) => Cache[Subpath],
@@ -50,7 +51,7 @@ function fixture()
 	const App = {
 		vault: { getFileByPath: (Path: string) => Path === File.path ? File : null, cachedRead: async () => Text },
 		metadataCache: { getFirstLinkpathDest: (Path: string, From: string) => { Lookup.push([Path, From]); return File; }, getFileCache: () => ({ "#Original": { start: { offset: 0 }, end: { offset: Text.indexOf("# Next") } } }) },
-		workspace: { openLinkText: async (...Args: unknown[]) => { Opens.push(Args); } }
+		workspace: { getLeavesOfType: () => [], openLinkText: async (...Args: unknown[]) => { Opens.push(Args); } }
 	};
 	return { ...Export.exports, App, File, Lookup, Opens, dialog: () => Last };
 }
@@ -112,6 +113,23 @@ test("opening a preview after its target moves does not create or navigate to a 
 	assert.deepEqual(F.Opens, []);
 	assert.match(F.dialog().contentEl.textContent, /文件已移动或不存在/);
 	assert.equal(Open.disabled, false);
+});
+
+test("a mathematical heading and its statement appear together without including the next section", async () =>
+{
+	const F=fixture(), Preview=new F.SidebarLinkPreview(F.App), Text=await F.App.vault.cachedRead(F.File);
+	const Ref={Id:"ref",Kind:"markdown",Path:F.File.path,PathExact:true,Host:"client-snapshot",
+		LineStart:0,LineEnd:2,Version:await version_of(Text),VersionKind:"file-text",Truncated:true,CapturedAt:"test"};
+	Preview.trail([{Label:"定义 1.5",Ref}],0,new Element());
+	await F.dialog().Opened;
+	assert.match(F.dialog().contentEl.textContent, /Original\n\nKeep \$x\^2\$/);
+	assert.doesNotMatch(F.dialog().contentEl.textContent, /Hide this/);
+	assert.deepEqual(F.Opens,[]);
+	F.App.vault.cachedRead=async()=>Text+" changed";
+	Preview.trail([{Label:"定义 1.5",Ref}],0,new Element());
+	await F.dialog().Opened;
+	assert.match(F.dialog().contentEl.textContent, /版本已变化/);
+	assert.doesNotMatch(F.dialog().contentEl.textContent, /Keep|打开原文/);
 });
 
 test("a source line inside display math keeps its full block; long previews do not cut a formula", () =>
