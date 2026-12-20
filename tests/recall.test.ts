@@ -6,6 +6,7 @@ import {find_concepts,ConceptIndex} from "../src/pdf/concepts";
 import {BookStore} from "../src/pdf/book-store";
 import {Bookshelf} from "../src/pdf/bookshelf";
 import {reader_phrases} from "../src/pdf/recall";
+import {topic_anchor} from "../src/math/topics";
 import {book_hints, type Location} from "../src/pdf/textbook";
 import {locate_math} from "../src/pdf/math-lookup";
 
@@ -16,6 +17,11 @@ const entries:Location[]=[
 	["闭图像定理","线性映射","有界性"],
 	["有界逆定理","完备","线性双射"]
 ].map(([Name,...terms],I)=>({Page:I+1,Via:"answer",Label:"命题 1."+(I+1),Concept:{aliases:[Name],terms}}));
+test("neighbouring concepts cannot inherit an ungrounded definition merely by sharing a generic phrase",()=>{
+	assert.equal(topic_anchor("康托定理",["概率的连续性"],["事件列","可列可加"]),"none");
+	assert.equal(topic_anchor("弱导数",["区间上的弱导数"],[]),"clue");
+	assert.equal(topic_anchor("最小二乘法",["线性标定"],["均方误差"]),"clue");
+});
 test("unfamiliar wording can combine heading, keywords and variant spellings without weakening an exact identifier",()=>{
 	const Index=new ConceptIndex<Location>();
 	for(const E of entries) { Index.add(E); }

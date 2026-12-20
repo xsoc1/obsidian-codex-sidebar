@@ -3,7 +3,7 @@ import { term, type Concept } from "../interactive/math-protocol";
 import type { Chapter, Location } from "./textbook";
 import { semantic_features } from "./meaning";
 import { concept_vector, query_vector, similarity } from "./embeddings";
-import { topics } from "../math/topics";
+import { topics, topic_anchor } from "../math/topics";
 import { alignment, description, evidence, phrase_key, shared_words, RecallIndex } from "./recall";
 
 // Only take short headings and explicit parenthetical names. Neither
@@ -102,6 +102,10 @@ export function meanings(Item:Location)
 }
 
 const Topics=new WeakMap<object,ReturnType<typeof topics>>();
+function anchor(L:Location,Name:string)
+{
+	return topic_anchor(Name,[L.Label,...L.Concept?.aliases??[]],L.Concept?.terms??[]);
+}
 function subjects(L:Location,Repeated?:Map<string,ReturnType<typeof topics>>)
 {
 	const C=L.Concept,Name=!/\d/.test(L.Label) && !printed_heading(L.Label)?L.Label:"";
@@ -258,7 +262,7 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 				if(Boost>Score)
 				{
 					Match=title(Item);
-					Related="概念线索 · "+Topic.Name;
+					Related=anchor(Item,Topic.Name)==="none"?"词义相近":"概念线索 · "+Topic.Name;
 				}
 				Score=Math.min(99,Math.max(Score,Boost)+Math.round(Score*.09*W));
 			}
@@ -277,9 +281,14 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 					if(!Affinity) { continue; }
 					const Support=Affinity*T.Weight;
 					if(Support<.14) { continue; }
-					const Named=Item.Concept?.aliases?.includes(T.Name) || Item.Label===T.Name;
-					const Definition=Support*(Named && Plan.Description.Weight>80?2.25:1.5);
-					const Combined=Math.min(1.9,Definition+.55*Evidence);
+					const Link=anchor(Item,T.Name);
+					if(Link==="none") { continue; }
+					// Prefer a distinctive account of the operation over the
+					// common premise mentioned in many competing descriptions.
+					const Peak=Plan.Description.Profiles.values().next().value??0;
+					const Strong=Link==="heading" && Affinity===Peak && Plan.Description.Weight>80;
+					const Definition=Support*(Strong?2.15:1.25);
+					const Combined=Math.min(1.9,Definition+.45*Evidence);
 					if(Combined>Strength)
 					{
 						if(!Score || Definition>Evidence) { Related="定义线索 · "+T.Name;Match=title(Item); }

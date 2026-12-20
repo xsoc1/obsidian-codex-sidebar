@@ -79,6 +79,40 @@ function glossary():Glossary
 
 interface Topic { Name:string; Weight:number; }
 const Names=new Set(Topics.map(([Name])=>Name));
+const Titles=new Map<string,Set<string>>();
+function stem(S:string)
+{
+	return surface(S).toLowerCase().replace(/(?:定理|法则|公式|判别法|原理|不等式|恒等式|引理|法)$/u,"");
+}
+
+// A fuzzy topic hint is not enough to inherit a definition. An explicit
+// heading or a distinctive term has to identify it independently. A common
+// substring such as 连续 must not map continuity of probability to Heine–Cantor.
+export function topic_anchor(Name:string,Headings:readonly string[],Clues:readonly string[])
+{
+	let Keys=Titles.get(Name);
+	if(!Keys)
+	{
+		Keys=new Set<string>();
+		for(const [N,Words] of Topics)
+		{
+			if(N!==Name) { continue; }
+			for(const Word of [N,...Words.split(";")])
+			{
+				const Key=stem(Word);
+				if(Key.length>=2 && !Generic.test(Key)) { Keys.add(Key); }
+			}
+		}
+		Titles.set(Name,Keys);
+	}
+	if(Headings.includes(Name)||Headings.some(H=>Keys.has(stem(H)))) { return "heading"; }
+	if(Clues.some(C=>Keys.has(stem(C)))) { return "clue"; }
+	// A longer heading may qualify a known operation ("…的弱导数").
+	// Require a whole multi-character name, not a shared single word.
+	if(Name.length>=3 && Headings.some(H=>H.includes(Name))) { return "clue"; }
+	return "none";
+}
+
 export function topics(Input:string,Heading=false):Topic[]
 {
 	if(Heading && Names.has(Input)) { return [{Name:Input,Weight:1}]; }
