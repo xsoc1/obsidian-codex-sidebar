@@ -1,10 +1,11 @@
 import type { Location } from "./textbook";
+import Topics from "../math/topics.json";
 
 // The 3.8 dictionary describes common topics. For an unfamiliar description
 // also look at evidence distributed over the reader's own heading, keywords
 // and symbol definitions. A chapter number is not a piece of such evidence.
 type Bag={Letters:Set<string>;Words:Set<string>;Parts:string[]};
-export type Description=Bag & {Weight:number};
+export type Description=Bag & {Weight:number;Profiles:Map<string,number>};
 const Stop=new Set([..."的是什么与在理一学定上之能这有其否两等用们可和它以到吗下多对个那么了果做如何某被最要从把先再为何需要时候作让也就对于现在后如果换同其他想怎看见出只样叫此而将去给还为每"]);
 const Fields=new WeakMap<object,Bag>();
 export const phrase_key=(S:string)=>S.trim().replace(/\s+/gu,"").replace(/[？?。]$/,"");
@@ -82,7 +83,8 @@ export function description(Query:string):Description|undefined
 	// A short cue can unambiguously denote a known operator. In a full
 	// sentence the same phrase often describes just one of the premises.
 	const Size=Parts.reduce((N,T)=>N+(/^[a-z]/.test(T)?3:T.length),0);
-	return {...Q,Weight:Math.max(12,Math.min(220,(Size-24)*20))};
+	const Weight=Math.max(12,Math.min(220,(Size-24)*20));
+	return {...Q,Weight,Profiles:Size>=12?profile_matches(Q):new Map<string,number>()};
 }
 function evidence_key(L:Location)
 {
@@ -118,6 +120,58 @@ export function alignment(Query:Bag,Row:Bag)
 	const Letters=Count/Math.sqrt(Math.max(Row.Letters.size,4)*Query.Letters.size);
 	const Words=Pairs/Math.sqrt(Math.max(Row.Words.size,4)*Math.max(Query.Words.size,1));
 	return Letters+.95*Words;
+}
+
+// In a textbook the indexed name may be short while the reader remembers
+// a hypothesis or a consequence. Compare that description to independently
+// written operation sketches, using corpus frequency to downweight generic
+// fragments. The sketches are retrieval features, not new source material.
+interface Profile {Name:string;Norm:number;}
+interface Posting {Weight:number; Items:Profile[];}
+let Profiles:Map<string,Posting>|undefined;
+
+function profiles()
+{
+	if(Profiles) { return Profiles; }
+	const Index=new Map<string,Posting>();
+	for(const [Name,Gloss,Text] of Topics)
+	{
+		const C=bag(terms(Name+" "+Text+" "+Gloss));
+		const Row={Name,Norm:0};
+		for(const W of [...C.Letters,...C.Words])
+		{
+			const List=Index.get(W)??{Weight:0,Items:[]};
+			List.Items.push(Row);Index.set(W,List);
+		}
+	}
+	for(const [Word,List] of Index)
+	{
+		const Idf=Math.log((Topics.length+1)/(List.Items.length+.5));
+		const Noise=Word.length===2&&(Stop.has(Word[0])||Stop.has(Word[1]));
+		List.Weight=Idf*(Word.length===1 ? .6 : Noise ? .3 : 1);
+		for(const Row of List.Items) { Row.Norm+=List.Weight; }
+	}
+	Profiles=Index;return Index;
+}
+
+function profile_matches(Q:Bag)
+{
+	const Index=profiles(),Overlap=new Map<Profile,number>();
+	let Total=0;
+	for(const W of [...Q.Letters,...Q.Words])
+	{
+		const Keys=Index.get(W);
+		if(!Keys) { continue; }
+		Total+=Keys.Weight;
+		for(const Row of Keys.Items) { Overlap.set(Row,(Overlap.get(Row)??0)+Keys.Weight); }
+	}
+	const Hits=new Map<string,number>();
+	for(const [Row,Weight] of Overlap)
+	{
+		const Match=Weight/Math.sqrt(Row.Norm*Total);
+		if(Match>=.14 && Weight>=9 && Match>(Hits.get(Row.Name)??0)) { Hits.set(Row.Name,Match); }
+	}
+	return new Map([...Hits].sort((A,B)=>B[1]-A[1]).slice(0,6));
 }
 
 export function shared_words(Query:Bag,Row:Bag)

@@ -33,6 +33,23 @@ test("unfamiliar wording can combine heading, keywords and variant spellings wit
 	}
 });
 
+test("the operation a reader describes can point to a bare theorem name without invented book content",()=>{
+	const L:Location[]=["介值定理","罗尔定理","开映射定理","闭图像定理","一致有界原理","法图引理","泰勒公式","单调收敛定理"]
+		.map((Label,I)=>({Label,Page:I+1,Via:"text"}));
+	const Shelf=new ConceptIndex<Location>();
+	for(const E of L) { Shelf.add(E); }
+	for(const [Q,Name] of [
+		["每个向量固定后，所有线性算子作用在它上面的长度都有限制，整个算子族能否有一个共同的范数界？","一致有界原理"],
+		["在端点处有相同函数值，在两端之间光滑，能不能保证某个内部点处导数是零？","罗尔定理"],
+		["实连续函数在区间上能够达到端点函数值中间的每个值","介值定理"]
+	]){
+		const A=find_concepts(L,Q);
+		assert.equal(A[0]?.Item.Label,Name);
+		assert.deepEqual(Shelf.search(Q),A);
+		assert.equal(A[0].Item.Concept,undefined);
+	}
+});
+
 test("a saved private phrase is a reader hint, never a tool search field or a model-written edit",async()=>{
 	const DB=new IDBFactory(),Store=new BookStore(DB);
 	const A={Path:"one.pdf",Scope:"user",Stamp:"1:5",Version:"a".repeat(64),Pages:5};

@@ -101,14 +101,15 @@ export function meanings(Item:Location)
 	return Keys;
 }
 
-const Topics=new WeakMap<Concept,ReturnType<typeof topics>>();
+const Topics=new WeakMap<object,ReturnType<typeof topics>>();
 function subjects(L:Location,Repeated?:Map<string,ReturnType<typeof topics>>)
 {
-	const C=L.Concept;
-	if(!C) { return []; }
-	const Old=Topics.get(C);
+	const C=L.Concept,Name=!/\d/.test(L.Label) && !printed_heading(L.Label)?L.Label:"";
+	if(!C && !Name) { return []; }
+	const Ref=Name?L:C!;
+	const Old=Topics.get(Ref);
 	if(Old) { return Old; }
-	const Fields=C.aliases?.length?C.aliases:C.terms;
+	const Fields=C?.aliases?.length?C.aliases:Name?[Name]:C?.terms;
 	const heading=(S:string)=>{
 		const Old=Repeated?.get(S);
 		if(Old) { return Old; }
@@ -117,12 +118,12 @@ function subjects(L:Location,Repeated?:Map<string,ReturnType<typeof topics>>)
 		return Values;
 	};
 	const Result=Fields?.length ? [...heading(Fields[0])] : [];
-	if((!Result.length || Result[0].Weight<.85) && C.terms?.length)
+	if((!Result.length || Result[0].Weight<.85) && C?.terms?.length)
 	{
 		for(const T of heading(C.terms.join("；")))
 		{ if(!Result.some(R=>R.Name===T.Name)) { Result.push(T); } }
 	}
-	Topics.set(C,Result);return Result;
+	Topics.set(Ref,Result);return Result;
 }
 
 function query_plan(Query:string,Reader=false)
@@ -270,6 +271,21 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 					const Lexical=Plan.Description.Weight*Strength;
 					if(!Score || Lexical>Score) { Related=shared_words(Plan.Description,Row);Match=title(Item); }
 				}
+				if(Plan.Description.Profiles.size) for(const T of subjects(Item))
+				{
+					const Affinity=Plan.Description.Profiles.get(T.Name);
+					if(!Affinity) { continue; }
+					const Support=Affinity*T.Weight;
+					if(Support<.14) { continue; }
+					const Named=Item.Concept?.aliases?.includes(T.Name) || Item.Label===T.Name;
+					const Definition=Support*(Named && Plan.Description.Weight>80?2.25:1.5);
+					const Combined=Math.min(1.9,Definition+.55*Evidence);
+					if(Combined>Strength)
+					{
+						if(!Score || Definition>Evidence) { Related="定义线索 · "+T.Name;Match=title(Item); }
+						Strength=Combined;
+					}
+				}
 			}
 		}
 		if(Score || Strength) { Hits.push({Item,Match,...(Related?{Related}:{}),Score:calibrated(Score,Plan,Item,Strength)}); }
@@ -387,6 +403,7 @@ export class ConceptIndex<T extends Location>
 			if(Plan.Personal) { Keys.add("u:"+Plan.Personal); }
 			for(const K of Plan.Features) { Keys.add("m:"+K); }
 			for(const T of Plan.Interests) { Keys.add("t:"+T.Name); }
+			if(Plan.Description) for(const Name of Plan.Description.Profiles.keys()) { Keys.add("t:"+Name); }
 		}
 		const Pool=new Set<T>();
 		for(const K of Keys) { for(const I of this.Postings.get(K)??[]) { Pool.add(I); } }
