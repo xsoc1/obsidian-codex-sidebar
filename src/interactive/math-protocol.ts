@@ -135,16 +135,27 @@ export function validate_math(Value:unknown):MathSpec
 			!Owner.page || N.page<Owner.page || (N.through??N.page)>(Owner.through??Owner.page))
 		{ throw Error("公式不在所标的数学对象范围内"); }
 	}
-	const Pairs=new Set<string>();
+	const Pairs=new Map<string,Set<string>>();
 	const Edges:MathEdge[]=data_list(V.edges,32).map(Item=>{
 		const E=data_record(Item,["from","to","kind","reason","checks"],["from","to","kind"]);
 		const From=identifier(E.from),To=identifier(E.to),Key=From+":"+To;
-		if(!ById.has(From) || !ById.has(To) || From===To || Pairs.has(Key) ||
+		if(!ById.has(From) || !ById.has(To) || From===To ||
 			typeof E.kind!=="string" || !Object.hasOwn(relation_kinds,E.kind)) { throw Error("数学依赖端点或类型无效"); }
-		Pairs.add(Key);
 		const Link:MathEdge={from:From,to:To,kind:E.kind as RelationKind};
-		if(E.reason!==undefined) { Link.reason=term(E.reason,96); }
+		if(E.reason!==undefined)
+		{
+			Link.reason=statement(E.reason);
+			if(Link.reason.length>96) { throw Error("数学依赖说明过长"); }
+		}
 		if(E.checks!==undefined) { Link.checks=obligations(E.checks,ById); }
+		// The same theorem can apply on an open interval and fail at its
+		// endpoint. Repeated pairs need separate named and checked cases.
+		const Scenario=Link.kind==="application" && Link.checks?.length && Link.reason ?
+			Link.reason.normalize("NFKC").replace(/\s+/g,""):"";
+		const Seen=Pairs.get(Key);
+		if(Seen && (!Scenario || Seen.has("") || Seen.has(Scenario))) { throw Error("数学依赖重复或未区分适用情形"); }
+		if(Seen) { Seen.add(Scenario); }
+		else { Pairs.set(Key,new Set([Scenario])); }
 		return Link;
 	});
 	// An individual deduction must not use itself as a premise, even through

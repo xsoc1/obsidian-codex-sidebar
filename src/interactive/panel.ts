@@ -54,6 +54,8 @@ export async function render_interactive(Parent: HTMLElement, Body: HTMLElement,
 				Fold.className="codex-interactive-raw";
 				element(Fold,"summary","","查看未启用的交互数据");
 				Pre.before(Fold);Fold.appendChild(Pre);
+				Pre.hidden=true;
+				Fold.addEventListener("toggle",()=>{Pre.hidden=!Fold.open;});
 			}
 		}
 		return () => Panel.remove();

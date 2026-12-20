@@ -12,7 +12,7 @@ function number(S:string):Bound|undefined
 	const Numerator=Sep==="."?BigInt(Whole+Tail):BigInt(Whole);
 	return [Sign==="-"?-Numerator:Numerator,Denominator];
 }
-const normalize=(S:string)=>S.normalize("NFKC").replace(/\$|\\(?:left|right)\b/g,"")
+const normalize=(S:string)=>S.replace(/[₀-₉]+/g,V=>"_"+V).normalize("NFKC").replace(/\$|\\(?:left|right)\b/g,"")
 	.replace(/\\(?:[dt]?frac)\s*\{([+-]?\d+)\}\s*\{(\d+)\}/g,"$1/$2")
 	.replace(/_\{(\d+)\}/g,"_$1")
 	.replace(/(?:\\le(?:qslant|q)?(?![a-z])|<=)/g,"≤").replace(/(?:\\ge(?:qslant|q)?(?![a-z])|>=)/g,"≥").replace(/(?:\\neq?(?![a-z])|!=)/g,"≠")
@@ -22,7 +22,9 @@ const normalize=(S:string)=>S.normalize("NFKC").replace(/\$|\\(?:left|right)\b/g
 // same scalar. Never evaluate TeX or guess at a multivariate condition.
 export function scalar_check(Condition:string,Fact:string):"conflict"|"consistent"|undefined
 {
-	const Assignment=/^([a-zA-Zα-ωΑ-Ω](?:_\d+)?)=(.+)$/.exec(normalize(Fact));
+	// a₀=N/D=-13/15<0 gives a literal value for a₀. Ignore the symbolic
+	// fraction and check only that stated value, not the derivation of N/D.
+	const Assignment=/^([a-zA-Zα-ωΑ-Ω](?:_\d+)?)=(?:[A-Za-z]\/[A-Za-z]=)?([+-]?\d+(?:[./]\d+)?)(?:[<≤>≥]0)?$/.exec(normalize(Fact));
 	if(!Assignment) { return; }
 	const Actual=number(Assignment[2]);
 	if(!Actual) { return; }
@@ -86,6 +88,7 @@ export interface CheckRow
 export interface Application
 {
 	Rule:string; Use:string;
+	Reason?:string;
 	RuleRef?:MathLink; UseRef?:MathLink;
 	Rows:CheckRow[];
 	Blocked:boolean;
@@ -138,7 +141,7 @@ export function review_applications(Spec:MathSpec,Visible:ReadonlyMap<string,Mat
 		const RuleRef=Visible.get(E.from),UseRef=Visible.get(E.to);
 		if(Declared && (!RuleRef || !UseRef)) { Rows.push({State:"unlocated",Condition:"定理或使用处没有本轮可定位的原文"}); }
 		const Blocked=Declared && (!RuleRef || !UseRef || Rows.some(R=>R.State!=="cited"));
-		Out.push({Rule:Rule.label,Use:Use.label,RuleRef,UseRef,Rows,Blocked});
+		Out.push({Rule:Rule.label,Use:Use.label,Reason:E.reason,RuleRef,UseRef,Rows,Blocked});
 	}
 	return Out;
 }

@@ -46,6 +46,7 @@ export function render_applications(Root:HTMLElement,Reports:readonly Applicatio
 			Source(Header,Report.Rule,Report.RuleRef);
 			Header.createSpan({text:"用在"});
 			Source(Header,Report.Use,Report.UseRef);
+			if(Report.Reason) { line(Group,Report.Reason); }
 			// Put the first actionable gap above the fold on a narrow screen.
 			const Priority=(R:CheckRow)=>R.State==="conflict"||R.State==="failed"?0:R.State==="cited"?2:1;
 			for(const R of [...Report.Rows].sort((A,B)=>Priority(A)-Priority(B)))
@@ -67,7 +68,8 @@ export function render_applications(Root:HTMLElement,Reports:readonly Applicatio
 				if(!Options.Active()) { return; }
 				const Targets=Report.Rows.filter(R=>R.State!=="cited");
 				const List=(Targets.length?Targets:Report.Rows).map(R=>R.Condition).join("；");
-				Options.Followup("请核对把「"+Report.Rule+"」用于「"+Report.Use+"」的这一步。逐条对照原文说明："+List+
+				const Case=Report.Reason?"（"+Report.Reason+"）":"";
+				Options.Followup("请核对把「"+Report.Rule+"」用于「"+Report.Use+"」的这一步"+Case+"。逐条对照原文说明："+List+
 					"。若缺条件，指出证明断在哪里，并区分这一步失效与结论为假。",Report.Rule);
 			});
 		}

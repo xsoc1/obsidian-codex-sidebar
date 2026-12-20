@@ -8,7 +8,8 @@ export const connections={
 } as const;
 export type ConnectionKind=keyof typeof connections;
 export type Volume=BookIdentity & {Generation:number};
-export type NamedItem=Location & {Volume:Volume};
+export interface Notation { symbol:string; meaning:string; from?:string; }
+export type NamedItem=Location & {Volume:Volume; Notations?:Notation[]};
 export interface Endpoint { Path:string; Version:string; Item:string; Symbol?:string; }
 export interface BookEdge { Left:Endpoint; Right:Endpoint; Kind:ConnectionKind; }
 export interface Network { schemaVersion:1; Edges:BookEdge[]; }
@@ -38,11 +39,38 @@ export function network(Value:Network|undefined):Network
 	return Value;
 }
 
+// An author can define the notation on the statement or on a numbered
+// formula belonging to it. Keep the provenance and do not edit either entry.
+export function notation_table(Items:Location[])
+{
+	const Names=new Map<string,Notation[]>();
+	const ById=new Map(Items.map(L=>[location_id(L),L]));
+	const add=(Key:string,S:Notation)=>{
+		const Options=Names.get(Key)??[];
+		if(!Options.some(T=>T.symbol===S.symbol)) { Options.push(S); }
+		Names.set(Key,Options);
+	};
+	for(const I of Items)
+	{
+		for(const S of I.Concept?.symbols??[]) { add(location_id(I),S); }
+	}
+	for(const I of Items)
+	{
+		if(!I.Label.startsWith("式 ") || !I.Owner) { continue; }
+		const Parent=ById.get(I.Owner);
+		if(!Parent || Parent.Curated || I.Page<Parent.Page || I.Page>(Parent.Through??Parent.Page)) { continue; }
+		for(const S of I.Concept?.symbols??[]) { add(I.Owner,{...S,from:I.Label}); }
+	}
+	return Names;
+}
+
 export function verify_item(Source:NamedItem,Actual:BookData,Symbol?:string)
 {
 	const Item=Actual.Locations.find(L=>location_id(L)===location_id(Source));
+	const Selected=Symbol && Source.Notations?.find(S=>S.symbol===Symbol);
+	const Current=Symbol && notation_table(Actual.Locations).get(location_id(Source))?.find(S=>S.symbol===Symbol);
 	if(!Item || Item.Through!==Source.Through || JSON.stringify(Item.Concept)!==JSON.stringify(Source.Concept) ||
-		Symbol && !Item.Concept?.symbols?.some(S=>S.symbol===Symbol))
+		Symbol && (!Current || !Selected || Current.meaning!==Selected.meaning || Current.from!==Selected.from))
 	{ throw Error("条目或记号已变化，请刷新后重新对照"); }
 }
 

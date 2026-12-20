@@ -42,11 +42,12 @@ export function keywords(C?:Concept):string[]
 
 const clean=(S:string)=>S.normalize("NFKC").replace(/[\s$·、,，。！？?]/g,"");
 const word=(S:string)=>clean(S).toLowerCase();
+const scripts=(S:string)=>S.replace(/[₀-₉]+/g,V=>"_"+V).replace(/[⁰¹²³⁴-⁹]+/g,V=>"^"+V);
 const letters=new Map("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega"
 	.split(" ").map((Name,I)=>[Name,"αβγδεζηθικλμνξοπρστυφχψω"[I]]));
 function sym(S:string)
 {
-	return clean(S).replace(/\\([A-Za-z]+)|[{}]/g,(Raw:string,Name?:string)=>{
+	return clean(scripts(S)).replace(/\\([A-Za-z]+)|[{}]/g,(Raw:string,Name?:string)=>{
 		if(!Name || ["mathrm","left","right"].includes(Name)) { return ""; }
 		const Char=letters.get(Name.toLowerCase());
 		return Char ? (Name[0]===Name[0].toUpperCase()?Char.toUpperCase():Char) : Raw;
@@ -100,7 +101,7 @@ function query_plan(Query:string)
 {
 	const Input=Query.trim().slice(0,100),Exact=math_label(Input);
 	const Target=trim_query(clean(Input)),Needle=Target.toLowerCase();
-	const Symbol=sym(Target);
+	const Symbol=sym(trim_query(clean(scripts(Input))));
 	const Numbers=new Set([...math_tokens(Input.normalize("NFKC"))].map(T=>T.Label));
 	const Printed=printed_heading(Input)?word(Input):"";
 	const Pairs=new Set([...Needle.matchAll(/(?=([\p{Script=Han}]{2}))/gu)].map(M=>M[1]));

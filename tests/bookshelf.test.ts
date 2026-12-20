@@ -96,6 +96,25 @@ test("removing a symbol or a marked object removes only its own cross-book links
 	S.close();
 });
 
+test("notation recorded only on a formula is selectable at its statement without duplicating it or changing the source",async()=>{
+	const S=new BookStore(new IDBFactory());
+	const Original=await add(S,A,LocationA);
+	const Claim={...LocationB,Concept:{terms:["加权最小二乘"]}};
+	const Formula:Location={Page:8,Label:"式 4.3",Owner:"命题 4.2@8",Via:"answer",Concept:{symbols:[{symbol:"a₀",meaning:"最佳斜率"}]}};
+	const Book=await S.merge(await S.read(B),{Locations:[Claim,Formula]});
+	const Shelf=new Bookshelf(S,known);await Shelf.load(Original,check);
+	const Left=Shelf.center(A.Path,3)!,Right=Shelf.center(B.Path,8)!;
+	assert.equal(Right.Label,"命题 4.2");
+	assert.deepEqual(Right.Notations,[{symbol:"a₀",meaning:"最佳斜率",from:"式 4.3"}]);
+	assert.equal(Shelf.search(Left,"a_{0}")[0].Item.Label,"式 4.3");
+	assert.equal(Shelf.search(Left,"a⁰").length,0);
+	Shelf.Edges=await S.relate(Left,Right,{Kind:"notation",LeftSymbol:"T(f)",RightSymbol:"a₀"},check);
+	assert.equal(Shelf.peers(Left)[0].Other.Symbol,"a₀");
+	assert.equal((await S.read(B)).Data.Locations[0].Concept?.symbols,undefined);
+	await S.update(Book,D=>{D.Locations=D.Locations.filter(I=>I.Label!==Formula.Label);});
+	assert.equal((await S.directory(A.Scope)).Edges.length,0);S.close();
+});
+
 test("a changed, removed or old unverified book is not searched, and the API tool only sees the turn's own volume",async()=>{
 	const {S,Active,a,b}=await fixture();
 	await S.relate(a,b,{Kind:"equivalent"},check);

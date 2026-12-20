@@ -1,7 +1,7 @@
 import { empty_book, location_id, merge_book, restore_titles, valid_book, type BookData, type BookDelta, type BookIdentity, type BookSnapshot } from "./textbook";
 import { safe_source_path } from "../safe-source-path";
 import { math_label } from "../interactive/math-labels";
-import { endpoint, network, pair, valid_version, verify_item, type BookEdge, type ConnectionKind, type Directory, type NamedItem } from "./book-network";
+import { endpoint, network, notation_table, pair, valid_version, verify_item, type BookEdge, type ConnectionKind, type Directory, type NamedItem } from "./book-network";
 
 interface Meta
 {
@@ -126,10 +126,11 @@ export class BookStore
 						{
 							const Shelf=network(Graph.result),Count=Shelf.Edges.length;
 							const Remaining=new Map(Data.Locations.map(L=>[location_id(L),L]));
+							const Symbols=notation_table(Data.Locations);
 							Shelf.Edges=Shelf.Edges.filter(E=>[E.Left,E.Right].every(End=>{
 								if(End.Path!==Path || End.Version!==B.Version) { return true; }
 								const Found=Remaining.get(End.Item);
-								return Found && (!End.Symbol || Found.Concept?.symbols?.some(X=>X.symbol===End.Symbol));
+								return Found && (!End.Symbol || Symbols.get(End.Item)?.some(X=>X.symbol===End.Symbol));
 							}));
 							if(Count!==Shelf.Edges.length) { Controls.put(Shelf,ShelfKey); }
 						}

@@ -1,5 +1,5 @@
 import { ConceptIndex, type ConceptHit } from "./concepts";
-import { address, endpoint, neighbours_in, type BookEdge, type NamedItem, type Volume } from "./book-network";
+import { address, endpoint, neighbours_in, notation_table, type BookEdge, type NamedItem, type Volume } from "./book-network";
 import type { BookStore } from "./book-store";
 import { location_id, type BookIdentity, type BookSnapshot } from "./textbook";
 
@@ -54,10 +54,10 @@ export class Bookshelf
 			Check();
 			if(!this.current(B) || B.Paused || !B.Data.Locations.length) { continue; }
 			const Volume:Volume={Scope,Path:B.Path,Version:B.Version,Pages:B.Pages,Stamp:B.Stamp,Generation:B.Generation};
-			const Entries:NamedItem[]=[];
+			const Entries:NamedItem[]=[],Symbols=notation_table(B.Data.Locations);
 			for(const L of B.Data.Locations)
 			{
-				const Item={...L,Volume};
+				const Item={...L,Volume,Notations:Symbols.get(location_id(L))};
 				this.Index.add(Item);Entries.push(Item);
 				this.Nodes.set(address(endpoint(Item)),Item);
 				if(Entries.length%64===0 && performance.now()-Tick>7)

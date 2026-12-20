@@ -27,7 +27,7 @@ function answer(checks:unknown,requires=needs,A="压缩映射原理"){
 const result=(Text:string)=>math_navigation(Text,U,U.Sources!);
 const index=(Text:string)=>message_index(U,{Id:"a",TurnId:"t",Role:"assistant",CompletionStatus:"completed",Text},Book);
 test("scalar guard handles strict endpoints, sign and exact rationals without guessing a formula",()=>{
-	for(const [C,F] of [["0≤k<1","k=1"],["t>=0","t=-13/15"],["k<0.2","k=1/5"],
+	for(const [C,F] of [["0≤k<1","k=1"],["t>=0","t=-13/15"],["k<0.2","k=1/5"],["a₀≥0","a₀=N/D=-13/15<0"],
 		["a\\ne 0","a=0"],["0 < x","x=-0.2"],["$0\\le k<1$","$k=\\frac{5}{4}$"],["a_{0}\\geqslant 0","a_0=-\\frac{13}{15}"]]){
 		assert.equal(scalar_check(C,F),"conflict",C);
 	}
@@ -69,6 +69,30 @@ test("a check is specific to a single application and trusted endpoints; stored 
 	assert.equal(None.Applications[0].Blocked,true);assert.equal(None.Edges.length,0);
 	const Page=math_navigation(Text,U,U.Sources!.filter(S=>S.Page!==2));
 	assert.equal(Page.Applications[0].Rows[0].State,"unlocated");
+});
+
+test("two step-size regimes are checked separately and neither becomes an unconditional dependency",()=>{
+	const Original=answer(items);
+	const [Body,Raw]=Original.split("~~~codex-ui\n");
+	const Data=JSON.parse(Raw.split("\n~~~")[0]);
+	const A=Data.math.edges[0];
+	A.reason="0<η<1/15 时，可用原理";
+	const B=structuredClone(A);
+	B.reason="η=1/15 时不能用";B.checks[3].fact="k=1";B.checks[3].status="failed";
+	Data.math.edges.push(B);
+	const text=()=>Body+"~~~codex-ui\n"+JSON.stringify(Data)+"\n~~~";
+	const G=result(text());
+	assert.equal(G.Applications.length,2);
+	assert.equal(G.Applications[0].Blocked,false);
+	assert.equal(G.Applications[1].Blocked,true);
+	assert.equal(G.Applications[1].Rows[3].State,"conflict");
+	assert.equal(G.Edges.length,0);
+	assert.equal(G.Chains.length,0);
+	assert.deepEqual(index(text()).Links,[]);
+	B.reason=A.reason;
+	assert.equal(interactive_output(text(),true).Status,"invalid");
+	B.reason="另一情形";delete B.checks;
+	assert.equal(interactive_output(text(),true).Status,"invalid");
 });
 test("usual hypotheses missing from a model's inventory are cautions, not an inferred counterexample",()=>{
 	const cases=[

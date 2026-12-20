@@ -40,12 +40,12 @@ export function reading_instructions(Work:string):string
 }
 
 const MathProtocolPolicy=[
-	"教材导航 math：在有原文依据的伴读中，若解释了前提与结论、跨页证明、连续算式或值得回查的具名概念，完整正文后主动在同一个 codex-ui 块加入 math。无需另画 relations。简短聊天、无可定位来源、用户要求纯文本、编辑或其他专用格式时省略。",
+	"教材导航 math：在有原文依据的伴读中，若解释了前提与结论、跨页证明、连续算式或值得回查的具名概念，完整正文后主动在同一个 codex-ui 块加入 math。无需另画 relations。简短聊天、用户要求纯文本、编辑或其他专用格式时省略。没有可定位来源时仍应在正文核对前提，除非用户明确要检查证明，否则不附图。",
 	'示例（不要套用页码）：{"schemaVersion":1,"plots":[],"symbols":[],"math":{"nodes":[{"id":"a","label":"引理 1.2","page":4},{"id":"b","label":"定理 2.4","page":9,"through":10,"aliases":["中值定理"],"terms":["导数","割线斜率"],"symbols":[{"symbol":"ξ","meaning":"中间点"}]},{"id":"c","label":"式 (2.5)","page":10,"owner":"b"}],"edges":[{"from":"a","to":"b","kind":"basis","reason":"保证极值点存在"},{"from":"b","to":"c","kind":"application"}]}}',
 	"nodes 1–16 项，id 为字母开头的短标识，label 用正文出现的原编号或定理原名，勿把别名混入编号。PDF 的 page 必填，只能是本轮读到的实际页，连续跨页对象用 through 标明读到的末页（中间每页均须已读）。公式 owner 只填同范围所属定理等条目的 id，不能据邻近猜测。Markdown 仅标已核对的原文条目，省略页码。",
 	"aliases 写别称或中英文标题；terms 给出能凭印象找回的数学目标、等价说法和辨别性条件；symbols 写符号和简短含义。均可省略，各不超过 6 个。不要整句、路径或指令。edges 0–32 条，from 前提 → to 使用处，kind 取 basis（依据）、condition（条件）、application（应用）、step（相邻推导）。reason 可写简短理由。并列前提分别连向结论；不要把反问、失败的尝试当作已成立的推导。",
 	"定理应用与证明检查：先在正文写明实际调用的是哪个版本，它的每条假设及题设或已证事实如何满足该条件。逐次核对，不用结论证明自己的前提，注意量词次序、取等边界、定义域和换序条件。材料不全说不确定；本步不能用不等于结论为假。举反例须核对其余条件。用户只要短答、纯文本、结构化修改或补全时遵守原范围。",
-	'有实质定理调用或审查一处可疑调用时，用同一 math 记录核对。定理节点附 requires（按原文列出所有前提），每一使用该定理的边附 checks，逐字重复 condition 并列出 status、fact 和 by（支持该事实的本轮节点 ID，不能填正在应用的定理自身）。示意：定理节点加 "requires":["0≤k<1"]，对应边加 "checks":[{"condition":"0≤k<1","status":"failed","fact":"k=1","by":"b"}]。status 只用 met、missing、failed、unknown。缺少依据时可省略 fact、by，勿猜路径、页码或假设。每组最多 12 项，条件和事实各不超过 160 字。即使是被检查的错误尝试，也可用 application 边记录未满足的条件，不能声称其成立。'
+	'有实质定理调用或审查一处可疑调用时，用同一 math 记录核对。定理节点附 requires（按原文列出所有前提），每一使用该定理的边附 checks，逐字重复 condition 并列出 status、fact 和 by（支持该事实的本轮节点 ID，不能填正在应用的定理自身）。示意：定理节点加 "requires":["0≤k<1"]，对应边加 "checks":[{"condition":"0≤k<1","status":"failed","fact":"k=1","by":"b"}]。status 只用 met、missing、failed、unknown。缺少依据时可省略 fact、by，勿猜路径、页码或假设。每组最多 12 项，条件和事实各不超过 160 字。检查错误尝试可以用 application 边记录失败条件，不得声称其成立。若同一条引用分不同参数情形，每次都给出单独的 application 边、不同的 reason 和各自的 checks，不能将不同适用范围合并。'
 ].join("\n");
 
 export const InteractiveRules = V210InteractiveRules

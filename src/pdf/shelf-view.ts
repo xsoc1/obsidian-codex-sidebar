@@ -33,11 +33,11 @@ function describe(I:NamedItem)
 }
 function notation(Root:HTMLElement,Item:NamedItem)
 {
-	const Symbols=Item.Concept?.symbols;
+	const Symbols=Item.Notations;
 	if(!Symbols?.length) { return; }
 	const Menu=Root.createEl("select");
 	accessible_name(Menu,Item.Volume.Path+" 的记号");
-	for(const S of Symbols) { Menu.createEl("option",{value:S.symbol,text:S.symbol+"："+S.meaning}); }
+	for(const S of Symbols) { Menu.createEl("option",{value:S.symbol,text:S.symbol+"："+S.meaning+(S.from?" · "+S.from:"")}); }
 	return Menu;
 }
 
@@ -207,7 +207,7 @@ export class ShelfView
 		const Select=Controls.createEl("select");
 		accessible_name(Select,"两者的关系");
 		if(!Edge) { Select.createEl("option",{value:"",text:"选择关系…"}); }
-		const CanMap=!!I.Concept?.symbols?.length && !!Other.Concept?.symbols?.length;
+		const CanMap=!!I.Notations?.length && !!Other.Notations?.length;
 		const [Left,Right]=Edge && Edge.Left.Path!==I.Volume.Path?[Other,I]:[I,Other];
 		for(const [K,V] of Object.entries(connections))
 		{

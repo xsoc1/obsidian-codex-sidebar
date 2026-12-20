@@ -184,7 +184,8 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 	// prose or a legacy diagram. Its individual source anchors stay usable.
 	function Blocked(From:string,To:string)
 	{
-		return Applications.some(A=>A.Blocked && A.Rule===From && A.Use===To);
+		const Cases=Applications.filter(A=>A.Rule===From && A.Use===To);
+		return Cases.length>1 || !!Cases[0]?.Blocked;
 	}
 	// A rejected checklist cannot be superseded by a smooth-sounding claim
 	// in the same answer. Its individual page links are still usable.
