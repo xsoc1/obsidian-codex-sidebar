@@ -65,9 +65,9 @@ export function render_applications(Root:HTMLElement,Reports:readonly Applicatio
 				if(R.Source && R.Source!==Report.UseRef) { Source(Top,R.Source.Label,R.Source); }
 				line(Cell,R.Condition);
 				if(R.Fact) { line(Cell,R.Fact); }
-				if(R.Local && (R.State==="unknown" || R.Local.State!=="unknown" && R.Local.State!=="match"))
+				if(R.Local && (R.Local.State==="consistent" || R.Local.State==="conflict" || R.Local.State==="gap"))
 				{ Cell.createDiv({cls:"codex-local-result",text:"本地核验："+R.Local.Reason}); }
-				if(Options.Check && R.Fact && (R.Local?.Kind!=="unsupported" || /[<>=≤≥≠∈∃∀]/.test(R.Condition)))
+				if(Options.Check && R.Fact && (R.Local?.Kind!=="unsupported" || R.State==="unknown"))
 				{
 					const Check=Top.createEl("button",{text:"改值核对",attr:{type:"button"}});
 					Check.addEventListener("click",()=>{ if(Options.Active()) { Options.Check!(R.Condition,R.Fact); } });

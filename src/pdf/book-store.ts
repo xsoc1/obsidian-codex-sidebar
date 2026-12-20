@@ -2,7 +2,7 @@ import { empty_book, location_id, merge_book, restore_titles, valid_book, type B
 import { safe_source_path } from "../safe-source-path";
 import { restore_vectors, save_vectors } from "./embeddings";
 import type { Trail } from "./book-routes";
-import { math_label } from "../interactive/math-labels";
+import { math_label, extended_heading } from "../interactive/math-labels";
 import { endpoint, network, notation_table, pair, valid_version, verify_item, type BookEdge, type ConnectionKind, type Directory, type NamedItem } from "./book-network";
 
 interface Meta
@@ -16,19 +16,31 @@ const Name="codex-sidebar-textbooks-v1";
 // The 3.5 reader validates every stored label, and rejects the entire book
 // for a Roman heading. Keep those entries and their incident edges in an
 // optional extension in the *same* record and transaction.
-type StoredBook=BookData & {PrintedHeadings?:Pick<BookData,"Locations"|"Links">};
+type Supplement=Pick<BookData,"Locations"|"Links">;
+type StoredBook=BookData & {PrintedHeadings?:Supplement;SectionHeadings?:Supplement};
 export function stored_book(Data:BookData):StoredBook
 {
-	const Locations=Data.Locations.filter(L=>!math_label(L.Label));
+	// Separate section-only and subordinate headings first. A 3.7 reader
+	// understands Roman labels, but would reject the entire record for §113.
+	const Basic=partition(Data,"SectionHeadings",extended_heading);
+	return partition(Basic,"PrintedHeadings",L=>!math_label(L));
+}
+function partition(Data:StoredBook,Key:"PrintedHeadings"|"SectionHeadings",Extra:(Label:string)=>boolean):StoredBook
+{
+	const Locations=Data.Locations.filter(L=>Extra(L.Label));
 	if(!Locations.length) { return Data; }
 	const Printed=new Set(Locations.map(location_id));
 	const Touches=(E:BookData["Links"][number])=>Printed.has(E.From)||Printed.has(E.To);
 	return {...Data,Locations:Data.Locations.filter(L=>!Printed.has(location_id(L))),Links:Data.Links.filter(E=>!Touches(E)),
-		PrintedHeadings:{Locations,Links:Data.Links.filter(Touches)}};
+		[Key]:{Locations,Links:Data.Links.filter(Touches)}};
 }
 function opened_book(Record:StoredBook):BookData
 {
-	const {PrintedHeadings,...Data}=Record;
+	const {PrintedHeadings,SectionHeadings,...Data}=Record;
+	return combine(combine(Data,PrintedHeadings),SectionHeadings);
+}
+function combine(Data:BookData,PrintedHeadings?:Supplement):BookData
+{
 	if(!PrintedHeadings) { return Data; }
 	if(!Array.isArray(PrintedHeadings.Locations) || !Array.isArray(PrintedHeadings.Links) ||
 		PrintedHeadings.Locations.length>5000 || PrintedHeadings.Links.length>8000) { throw Error("教材标题记录无效，已保留"); }

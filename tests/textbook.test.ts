@@ -102,6 +102,48 @@ test("an exercise caption in a genuine dependency map does not invalidate the nu
  assert.doesNotMatch(JSON.stringify(Data),/不应保存|继续想一想/);
 });
 
+test("a bare formula or subheading needs a visible page-specific citation in addition to the model label",async()=>{
+ const U=question([4,9,10,17]);
+ const map={nodes:[{id:"s",label:"§113",page:4},{id:"eq",label:"(6)",page:9},
+  {id:"r",label:"§5 Theorem II, Remark",page:10},{id:"c",label:"§5 Theorem I, Corollary",page:17}],
+  edges:[{from:"s",to:"eq",kind:"condition"},{from:"r",to:"eq",kind:"basis"}]};
+ const prose="§113 开头（PDF 第 4 页）规定了条件。按 [[教材/投影.pdf#page=9|PDF 第 9 页]] 的 (6) 展开。\n"+
+  "§5 Theorem II 下的 Remark（PDF 第 10 页）。§5 Theorem I 有限项情形见其推论（PDF 第 17 页）。";
+ const index=(P:string)=>message_index(U,{...Reply,Text:protocol(map,P)},Identity);
+ const Info=index(prose);
+ assert.deepEqual(Info.Locations?.map(L=>L.Label),["§113","式 6","§5 Theorem II, Remark","§5 Theorem I, Corollary"]);
+ const Hide=index(prose.replace("§113","§1134").replace("投影.pdf","外书.pdf").replace("Theorem II 下","Theorem III 下"));
+ assert.deepEqual(Hide.Locations?.map(L=>L.Label),["§5 Theorem I, Corollary"]);
+ const Extra=index(prose+"\nPDF 第 17 页的 (6) 是另一个式子。");
+ assert.ok(!Extra.Locations?.some(L=>L.Label==="式 6"));
+ const Factory=new IDBFactory(),DB=new BookStore(Factory);
+ const Saved=await DB.merge(await DB.read(Identity),Info);
+ const Legacy=stored_book(Saved.Data);
+ assert.deepEqual(Legacy.Locations.map(L=>L.Label),["式 6"]);assert.equal(Legacy.PrintedHeadings,undefined);
+ assert.equal(Legacy.Links.length,0);DB.close();
+ const Reopened=new BookStore(Factory),Data=(await Reopened.read(Identity)).Data;
+ assert.equal(Data.Links.length,2);assert.equal(book_hints(Data,5,"§113").entries[0].page,4);
+ Reopened.close();
+});
+
+test("an absolute value in a symbol cannot invalidate a separate application or introduce a link",()=>{
+ const U=question([4,9]);
+ const nodes=[{id:"t",label:"定义 1.3",page:4,requires:["0≤k<1"]},
+  {id:"v",label:"引理 2.1",page:9,symbols:[{symbol:"|1−30η|",meaning:"距离倍率"}]}];
+ const edges=[{from:"t",to:"v",kind:"application",checks:[{condition:"0≤k<1",status:"met",by:"v",fact:"k=|1−30/15|"}]}];
+ const render=()=>protocol({nodes,edges},A+"用于"+B+"。");
+ const M=math_navigation(render(),U,U.Sources!);
+ assert.equal(M.Applications[0].Rows[0].State,"conflict");
+ assert.equal(M.Edges.length,0);
+ const Data=message_index(U,{...Reply,Text:render()},Identity);
+ assert.equal(find_concepts(Data.Locations!,"|1-30η|")[0].Item.Page,9);
+ assert.equal(Data.Locations?.find(L=>L.Page===9)?.Concept?.symbols?.[0].symbol,"∣1−30η∣");
+ for(const Bad of ["[[other|word]]","|javascript:run|","|x","|<a>|"]){
+  nodes[1].symbols![0].symbol=Bad;
+  assert.equal(interactive_output(render(),true).Status,"invalid");
+ }
+});
+
 test("printed sections and Roman theorem numbers retain the actual labels without breaking older numeric indexes",async()=>{
  const U=question([4,9,10,17]);
  const map={nodes:[{id:"x",label:"§5 Theorem II",page:4,aliases:["乘积极限"]},

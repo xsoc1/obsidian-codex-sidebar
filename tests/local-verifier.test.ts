@@ -65,3 +65,28 @@ test("strict bounds distinguish strength, overlap and inconsistent domains witho
 		["空间完备","空间不完备","opposite"],["A 紧","B 非紧","unknown"],["∀u∃v:P","∃v∀u:P","scope"]
 	]) { assert.equal(compare_conditions(A,B),R,A+" vs "+B); }
 });
+
+test("affine images handle open ends, an interior zero and equal absolute maxima without sampling",()=>{
+	for(const [C,F,State] of [
+		["0≤k<1","k=|1−30η|，由 0<η<1/15 得 −1<1−30η<1","consistent"],
+		["0≤k<1","k=|1−30η|;0<η≤1/15","gap"],
+		["0≤k<1","0≤η<1/15;k=|1−30η|","gap"],
+		["0<k<1","0<η<1/15;k=|1−30η|","gap"],
+		["0<k≤4","k=|2u-6|;1≤u<3","consistent"],
+		["k>0","k=2u-6;1≤u<3","conflict"],
+		["k>0","k=|4t|;t∈(0,1]","consistent"],
+		["0≤k<1","k=|1-2t|，由 0<t≤1 得 -1<1-2t<1","unknown"],
+		["0≤k<1","k=|1-2t|;0<y<1","unknown"],
+		["0≤k<1","k=1-8t+8t²;0<t<1","unknown"],
+		["k=0","k=x/x;x∈[-1,1]","unknown"]
+	]) { assert.equal(check_step(C,F).State,State,F); }
+});
+
+test("concrete vectors do not turn unrecognized text or a scalar into a vector fact",()=>{
+	for(const [C,F,State] of [
+		["q≠0","q=(1,-1,2)；B(q,q)=15","consistent"],["q≠0","q=(0,0)","conflict"],
+		["q=(1,-1,2)","数据不变，q=(1,-1,2)","consistent"],["q=(1,-1,2)","q=(1,1,2)","conflict"],
+		["f∈ℝ³","f=g=(1,4,-1)","consistent"],["f∈ℝ²","f=g=(1,4,-1)","conflict"],
+		["q≠0","q=(1,x)","unknown"],["q=0","q=(0,0);q=(0,1)","unknown"],["q≠0","并不是 q=(0,1)","unknown"]
+	]) { assert.equal(check_step(C,F).State,State,F); }
+});

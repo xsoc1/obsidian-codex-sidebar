@@ -31,7 +31,7 @@ export function interval_formula(S:string)
 	if(Lower||Upper) { return Lower+X+Upper; }
 }
 
-function interval(Text:string):Interval|undefined
+export function interval(Text:string):Interval|undefined
 {
 	const S=compact(Text);
 	const Parts=(interval_formula(S)??S).split(/([<≤>≥=])/);
@@ -77,6 +77,14 @@ function inside(A:Interval,B:Interval)
 		return compare(D,Side) || !D && (!E.Closed||F.Closed);
 	};
 	return within(A.Lower,B.Lower,">")&&within(A.Upper,B.Upper,"<");
+}
+
+export function range_relation(X:Interval,Y:Interval):Comparison
+{
+	if(X.Variable!==Y.Variable) { return "unknown"; }
+	if(empty(X.Upper,Y.Lower)||empty(Y.Upper,X.Lower)) { return "disjoint"; }
+	if(inside(X,Y)) { return inside(Y,X)?"same":"stronger"; }
+	return inside(Y,X)?"weaker":"overlap";
 }
 
 export function contradictory(Clauses:string[])
@@ -132,10 +140,7 @@ export function compare_conditions(Left:string,Right:string):Comparison
 	try
 	{
 		const X=interval(A),Y=interval(B);
-		if(!X || !Y || X.Variable!==Y.Variable) { return "unknown"; }
-		if(empty(X.Upper,Y.Lower)||empty(Y.Upper,X.Lower)) { return "disjoint"; }
-		if(inside(X,Y)) { return inside(Y,X)?"same":"stronger"; }
-		return inside(Y,X)?"weaker":"overlap";
+		return X&&Y?range_relation(X,Y):"unknown";
 	}
 	catch { return "unknown"; }
 }

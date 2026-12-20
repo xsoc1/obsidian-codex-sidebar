@@ -2,6 +2,7 @@ import { Algebra, compare, difference, numeric, show, type Fraction } from "./al
 import { check_condition, contradictory, interval_formula, type Verdict } from "./conditions";
 import { compact, notation } from "./notation";
 import { parse, type Relation } from "./parse";
+import { assigned_range, tuple_condition } from "./substitution";
 
 type Predicate={A:Fraction;R:Relation;B:Fraction};
 const unknown=(Reason:string):Verdict=>({State:"unknown",Reason,Kind:"unsupported"});
@@ -106,8 +107,9 @@ export function check_step(Goal:string,Given=""):Verdict
 	if(Goal.length>320 || Given.length>320 || !Goal.trim()) { return unknown("请选取不超过 320 字的一步推导。"); }
 	const Condition=notation(Goal),Fact=facts(Given);
 	if(Given.trim() && !Fact) { return unknown("请补充已知取值。"); }
-	const Report=check_condition(Condition,Fact);
-	if(Report) { return Report; }
-	try { return exact(Condition,Fact); }
+	try
+	{
+		return tuple_condition(Condition,Fact)??assigned_range(Condition,Fact)??check_condition(Condition,Fact)??exact(Condition,Fact);
+	}
 	catch(E) { return unknown(E instanceof Error?E.message:"不支持这一步的记号。"); }
 }

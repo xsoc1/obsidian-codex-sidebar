@@ -49,7 +49,8 @@ const letters=new Map("alpha beta gamma delta epsilon zeta eta theta iota kappa 
 	.split(" ").map((Name,I)=>[Name,"αβγδεζηθικλμνξοπρστυφχψω"[I]]));
 function sym(S:string)
 {
-	return clean(scripts(S)).replace(/\\([A-Za-z]+)|[{}]/g,(Raw:string,Name?:string)=>{
+	return clean(scripts(S)).replaceAll("−","-").replace(/\\(?:lVert|rVert|Vert)|\\\||\|\||‖/g,"∥")
+		.replace(/\\(?:lvert|rvert|vert)|\|/g,"∣").replace(/\\([A-Za-z]+)|[{}]/g,(Raw:string,Name?:string)=>{
 		if(!Name || ["mathrm","left","right"].includes(Name)) { return ""; }
 		const Char=letters.get(Name.toLowerCase());
 		return Char ? (Name[0]===Name[0].toUpperCase()?Char.toUpperCase():Char) : Raw;

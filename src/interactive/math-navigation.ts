@@ -1,6 +1,6 @@
 import type { ChatMessage } from "../history";
 import type { SourceReference } from "../sources";
-import { answer_labels, declarations, joint_proof, math_chain, math_label, math_tokens, printed_heading } from "./math-labels";
+import { answer_labels, declarations, joint_proof, math_chain, math_label, math_tokens, printed_heading, extended_heading } from "./math-labels";
 import { interactive_markdown, interactive_output, type InteractiveOutput } from "./protocol";
 import { pdf_citations, type MathLink } from "./math-references";
 import { cited_pages, returned_pages } from "./pdf-reading";
@@ -99,6 +99,43 @@ function bind_math(Spec:MathSpec,Links:Map<string,MathLink>,Pages:Map<number,Sou
 	return {Edges,Applications:review_applications(Spec,Visible)};
 }
 
+// A page-local number alone could just be a factor or an exercise choice.
+// Require the adjacent page citation in the prose before binding to a
+// successful receipt. Likewise a remark/corollary needs its named parent.
+function local_printed_label(Text:string,Label:string,Page:number)
+{
+	const Observed=new Set<number>();
+	const PrintedNumber=/^式 (\d+(?:\.\d+)*[a-z]?)$/i.exec(Label)?.[1];
+	const Sub=/^(§\s*\d+(?:\.\d+)*\s+(?:theorem|lemma|proposition)\s+[IVXLCDM]+)[,，]\s*(remark|corollary)$/i.exec(Label);
+	for(const Line of Text.split("\n"))
+	{
+		if(Line.length>2400) { continue; }
+		for(const M of Line.matchAll(/PDF\s*第\s*(\d+)\s*页/gi))
+		{
+			const L=Line.slice(Math.max(0,M.index!-160),M.index).trimEnd().replace(/\(?\s*$/,"");
+			const R=Line.slice(M.index!+M[0].length).replace(/^[\s)]*的?\s*/,"");
+			if(PrintedNumber)
+			{
+				const Token="("+PrintedNumber+")";
+				if(R.startsWith(Token) || L.endsWith("式 "+Token) || L.endsWith("式"+Token)) { Observed.add(Number(M[1])); }
+			}
+			else if(Sub)
+			{
+				const Parent=Sub[1],At=L.lastIndexOf(Parent);
+				if(At<0) { continue; }
+				const Tail=L.slice(At+Parent.length);
+				if(/^[a-z0-9]|§|[。！？]/i.test(Tail)) { continue; }
+				const Type=Sub[2].toLowerCase()==="remark" ? /(?:remark|注记|附注)$/i : /(?:corollary|推论)$/i;
+				if(Type.test(Tail)) { Observed.add(Number(M[1])); }
+			}
+			else if(L.replace(/\s*(?:开头|开篇|末尾|第[一二三四五六七八九十\d]+段)?$/,"").endsWith(Label) ||
+				R.startsWith(Label)&&!/^[\d.]/.test(R.slice(Label.length)))
+			{ Observed.add(Number(M[1])); }
+		}
+	}
+	return Observed.size===1 && Observed.has(Page);
+}
+
 // Keep explicit chains intact. Prose may also supply independently grounded
 // branches, without requiring the model to write a special footer.
 export function math_navigation(Text:string, User:ChatMessage, Refs:readonly SourceReference[], Output?:InteractiveOutput)
@@ -114,14 +151,20 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 	const MathMap=Control.Status==="ready"?Control.Spec?.math:undefined;
 	const Prose=MathMap && /[\x60~]/.test(Text) ? markdown_blocks(Text).filter(B=>B.Kind!=="code").map(B=>B.Text).join("\n") : Text;
 	const Wanted=answer_labels(Prose);
+	const Pages=returned_pages(User,Refs);
 	if(MathMap)
 	{
 		for(const Tag of Prose.matchAll(/\\tag\*?\{\s*(\d+(?:\.\d+)*[a-z]?)\s*\}/gi)) { Wanted.add("式 "+Tag[1]); }
 		const Plain=Prose.replace(/\*\*/g,"").normalize("NFKC");
+		const Captions=Plain.replace(/\[\[([^\[\]\n]{1,1024})#page=(\d+)\|PDF\s*第\s*\2\s*页\]\]/gi,
+			(_,Path,Page)=>Pages.get(Number(Page))?.Path.normalize("NFKC")===Path?"PDF 第 "+Page+" 页":"");
 		const Names=new Map<string,string>();
 		for(const N of MathMap.nodes)
 		{
 			if(!/\d/.test(N.label) && math_label(N.label) && Prose.includes(N.label)) { Wanted.add(N.label); }
+			if(N.page && (extended_heading(N.label) || /^式 \d/.test(N.label) && !Wanted.has(N.label)) &&
+				local_printed_label(Captions,N.label,N.page)) { Wanted.add(N.label); }
+			if(extended_heading(N.label)) { continue; }
 			if(!printed_heading(N.label)) { continue; }
 			const Visible=[N.label,...N.aliases??[]].find(Name=>{
 				const Key=Name.normalize("NFKC"),At=Plain.indexOf(Key);
@@ -144,7 +187,6 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 		if(MathMap) { Applications.push(...review_applications(MathMap,new Map())); }
 		return {Links,Chains,Edges,Applications};
 	}
-	const Pages=returned_pages(User,Refs);
 	const Candidates=[...pdf_citations(Text,Pages,MathMap?Ambiguous:undefined),...markdown_links(User,Refs,Wanted)];
 	for(const R of Relations)
 	{
@@ -304,6 +346,7 @@ export function bind_math_navigation(Root:HTMLElement, Answer:string, User:ChatM
 			{
 				if(/\d/.test(I.Label) && !printed_heading(I.Label)) { continue; }
 				const At=Line.indexOf(I.Label);
+				if(extended_heading(I.Label) && /[\d.]/.test(Line[At+I.Label.length]??"")) { continue; }
 				if(At>=0) { Items.push({At,Raw:I.Label,Label:I.Label}); }
 			}
 			const Stops:{At:number;End:number;Button:HTMLElement}[]=[];

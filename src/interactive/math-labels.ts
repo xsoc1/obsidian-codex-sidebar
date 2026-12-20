@@ -17,8 +17,13 @@ const Named=/^[\p{L}][\p{L}\p{M}\-–—· ]{0,38}(?:定理|引理|原理|不等
 
 // Printed section numbers are part of the identifier. Never collapse
 // “§5 Theorem II” and “§6 Theorem II” into a generic theorem 2.
+export function extended_heading(Label:string):boolean
+{
+	return Label.length<=72 && /^§\s*\d+(?:\.\d+)*(?:\s+(?:theorem|lemma|proposition)\s+[IVXLCDM]{1,9}[,，]\s*(?:remark|corollary))?$/i.test(Label);
+}
 export function printed_heading(Label:string):boolean
 {
+	if(extended_heading(Label)) { return true; }
 	return Label.length<=72 && /^(?:§\s*\d+(?:\.\d+)*[,，]?\s*)?(?:(?:theorem|lemma|corollary|proposition|definition|example|equation|定理|引理|命题|例|式)\s*\(?[IVXLCDM]{1,9}\)?|(?:definition|theorem|lemma|corollary) of [\p{L}][\p{L} '-]{1,44}|remark)$/iu.test(Label);
 }
 

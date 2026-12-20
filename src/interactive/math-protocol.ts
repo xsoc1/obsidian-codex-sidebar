@@ -44,10 +44,15 @@ function page(Value:unknown):number
 // as HTML, executable markup, links, paths or a second source document.
 export function term(Value:unknown,Limit=40):string
 {
-	if(typeof Value!=="string" || !Value.trim() || Value.length>Limit ||
-		/[\p{Cc}\p{Cf}<>|\x60]|(?:https?|file|obsidian|javascript|data):|(?:^|\s)[A-Za-z]:[\\/]|\.{2}[/\\]|\[\[|!\[|\\(?:href|url|html|include|input|write|def|require)\b/iu.test(Value))
+	if(typeof Value!=="string" || !Value.trim() || Value.length>Limit) { throw Error("教材关键词须为不含链接的短语"); }
+	// A balanced scalar absolute value is not a wiki-link separator.
+	// Store the mathematical glyph so older readers can open the row too.
+	const Plain=Value.includes("|")?Value.replace(/\\\|/g,"∥")
+		.replace(/\|\|([^\[\]|\x60\r\n]+)\|\|/g,"∥$1∥")
+		.replace(/\|([^\[\]|\x60\r\n]+)\|/g,"∣$1∣"):Value;
+	if(/[\p{Cc}\p{Cf}<>|\x60]|(?:https?|file|obsidian|javascript|data):|(?:^|\s)[A-Za-z]:[\\/]|\.{2}[/\\]|\[\[|!\[|\\(?:href|url|html|include|input|write|def|require)\b/iu.test(Plain))
 	{ throw Error("教材关键词须为不含链接的短语"); }
-	return Value.trim();
+	return Plain.trim();
 }
 
 function fields(Value:Record<string,unknown>):Concept
@@ -109,7 +114,9 @@ export function validate_math(Value:unknown):MathSpec
 		// A section caption is a well-formed node, not necessarily a
 		// mathematical anchor. Validate its fields and all graph references
 		// here. Navigation resolves only actual numbered or named items.
-		const Title=term(N.label,72),Label=math_label(Title)??Title;
+		const Title=term(N.label,72);
+		const Formula=N.page!==undefined && /^\((\d+(?:\.\d+){0,5}[a-z]?)\)$/i.exec(Title.normalize("NFKC"));
+		const Label=Formula?"式 "+Formula[1]:math_label(Title)??Title;
 		const Node:MathNode={id:identifier(N.id),label:Label,...fields(N)};
 		if(N.requires!==undefined)
 		{

@@ -66,7 +66,11 @@ function assess(C:ConditionCheck,Rule:MathNode,Visible:ReadonlyMap<string,MathLi
 	else if(C.status!=="met") { State=C.status; }
 	else if(!C.fact) { State="missing"; }
 	else if(!Source) { State="unlocated"; }
-	else if(Local?.State==="unknown" && /[<≤≠≥>=∈∀∃]/.test(normalize(C.condition))) { State="unknown"; }
+	// Missing evidence for a numeric bound must not become an approval.
+	// A general definition or a theorem about maps still has a source,
+	// even when it lies outside the scalar language of the verifier.
+	else if(Local?.State==="unknown" && /^(?:[∀∃]|(?:[+\-]?\d+(?:[./]\d+)?[<≤>≥])?[a-zA-Zα-ωΑ-Ω](?:_\d+)?(?:[<≤≠≥>=]|∈[[(]))/u.test(normalize(C.condition)))
+	{ State="unknown"; }
 	else { State="cited"; }
 	return {Condition:C.condition,State,Fact:C.fact,Source,Numeric,Local};
 }
