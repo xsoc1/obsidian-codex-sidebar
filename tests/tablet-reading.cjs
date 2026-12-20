@@ -43,6 +43,24 @@ async function run(){
 				const inspect=()=>page.evaluate(()=>window.networkFixture.inspect());
 				assert.deepEqual(await inspect(),{reads:2,edges:0,fits:true});
 				await shot("pair");
+				await page.locator(".codex-shelf-side button").first().tap();
+				await page.waitForSelector("canvas.codex-link-preview-pdf[aria-label]");
+				const pageSelect=page.locator(".codex-preview-range select");
+				assert.equal(await pageSelect.locator("option").count(),2);
+				await pageSelect.selectOption({index:1});
+				await page.waitForFunction(()=>document.querySelector("canvas.codex-link-preview-pdf").getAttribute("aria-label").includes("4"));
+				await page.locator(".codex-link-preview-footer button").first().tap();
+				await page.waitForSelector(".codex-link-preview-footer",{state:"detached"});
+				assert.equal(await page.locator(".codex-shelf-pair + .codex-shelf-tools select").inputValue(),"notation");
+				if(width>400){
+					await page.setViewportSize({width:height,height:width});
+					assert.equal((await inspect()).fits,true);
+					await page.locator(".codex-shelf-side button").last().tap();
+					await page.waitForSelector("canvas.codex-link-preview-pdf[aria-label]");
+					await page.locator(".codex-link-preview-footer button").first().tap();
+					await page.waitForSelector(".codex-link-preview-footer",{state:"detached"});
+					await page.setViewportSize({width,height});
+				}
 				await tap("确认关联");
 				await page.waitForSelector(".codex-shelf .is-linked");
 				await page.evaluate(()=>window.networkFixture.reopen());
