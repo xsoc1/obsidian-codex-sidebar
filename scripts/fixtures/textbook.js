@@ -82,7 +82,11 @@ window.testNetwork=async({Root,User,Answer,Session,View,Path,Width,wait,find})=>
 		const Fields=one(".codex-concept-edit").querySelectorAll("input");
 		const Restored=Fields[0].value==="最佳逼近"&&Fields[2].value==="T(f)：最佳逼近系数";
 		Fields[0].value+="；最优逼近";
-		return {Ime,Only,ConceptRestored:Restored,BoxFit:one(".codex-concept-edit").scrollWidth<=one(".codex-concept-edit").clientWidth+1};
+		await Click("填入当前问法");
+		const Personal=one(".codex-concept-edit textarea");
+		const Filled=Personal.value===Input.value;
+		Personal.value+="\n那份蓝色讲义里垂足的算式";
+		return {Ime,Only,Filled,ConceptRestored:Restored,BoxFit:one(".codex-concept-edit").scrollWidth<=one(".codex-concept-edit").clientWidth+1};
 	};
 	window.saveConcept=async()=>{
 		await Click("保存检索词");await Click("补录当前会话");
@@ -92,7 +96,9 @@ window.testNetwork=async({Root,User,Answer,Session,View,Path,Width,wait,find})=>
 			Field.value=s;Field.dispatchEvent(new Event("input"));
 			return Modal.contentEl.querySelectorAll(".codex-book-row").length===1 && one(".codex-book-row").textContent.includes("定理 3.4");
 		};
-		return {Edited:match("最优逼近"),SymbolLookup:match("T(f)")};
+		match("那份蓝色讲义里垂足的算式？");
+		const Remembered=one(".codex-book-row")?.textContent.includes("已记住的问法");
+		return {Remembered,Edited:match("最优逼近"),SymbolLookup:match("T(f)")};
 	};
 	window.finishBook=async()=>{
 		one(".codex-book-management").open=true;await Click("暂停本书索引");const Paused=(await DB.read(Info)).Paused;

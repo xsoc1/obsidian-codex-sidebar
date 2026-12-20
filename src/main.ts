@@ -37,6 +37,7 @@ import { BookStore } from "./pdf/book-store";
 import { BookTurn } from "./pdf/book-turn";
 import { TextbookDialog } from "./pdf/book-panel";
 import { CheckDialog } from "./interactive/check-dialog";
+import { ProofDialog } from "./interactive/proof-dialog";
 import { earlier_citations } from "./interactive/math-references";
 import { MathNavigationPolicy } from "./interactive/math-labels";
 import { reading_instructions } from "./interactive/rules";
@@ -670,6 +671,11 @@ export default class CodexSidebarPlugin extends Plugin
 		this.addCommand({ id: "capture-reading", name: "捕获当前阅读位置", callback: () => void this.capture_current() });
 		this.addCommand({ id: "capture-pdf-page", name: "捕获 PDF 页", callback: () => this.open_pdf() });
 		this.addCommand({ id: "textbook-index", name: "打开当前 PDF 教材索引", callback: () => this.open_textbook() });
+		this.addCommand({ id: "check-proof-steps", name: "核验推导（本地）", callback: () => {
+			const View=this.app.workspace.getActiveViewOfType(MarkdownView);
+			const Text=View?.getMode()==="source"?View.editor.getSelection():"";
+			this.open_proof(Text,Text?"编辑器选区":"推导内容");
+		} });
 		this.addCommand({ id: "check-step", name: "核验一步（本地）", callback: () => {
 			const View=this.app.workspace.getActiveViewOfType(MarkdownView);
 			const Text=View?.getMode()==="source"?View.editor.getSelection():"";
@@ -2210,6 +2216,11 @@ export default class CodexSidebarPlugin extends Plugin
 	}
 
 	private book_scope():string { return JSON.stringify([this.app.vault.getName(),this.local_scope()]); }
+	open_proof(Text="",Origin="推导内容"):void
+	{
+		const Dialog=new ProofDialog(this.app,Text,Origin,()=>this.Modals.delete(Dialog));
+		this.Modals.add(Dialog);Dialog.open();
+	}
 	open_check(Goal="",Fact=""):void
 	{
 		const Dialog=new CheckDialog(this.app,Goal,Fact,()=>this.Modals.delete(Dialog));

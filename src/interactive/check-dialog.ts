@@ -1,5 +1,5 @@
 import {Modal,type App} from "obsidian";
-import {check_step} from "../math/check";
+import {ApplicationChecker} from "../math/proof/application";
 import {expression,roles} from "../math/expression";
 import type {Verdict} from "../math/conditions";
 import {step_input} from "./reader-step";
@@ -41,7 +41,7 @@ export class CheckDialog extends Modal
 		const Reset=()=>{ Result.empty();Run.disabled=!Goal.value.trim(); };
 		const inspect=()=>{
 			Reset();if(Run.disabled) { return; }
-			const Report=check_step(Goal.value,Given.value);
+			const Report=new ApplicationChecker().check(Goal.value,Given.value);
 			Result.dataset.verdict=Report.State;
 			const Labels=roles(expression(Goal.value));
 			const Structural=Labels.length && Report.State==="unknown" && /min|∑|Σ|max|∥|∀|∃|\\sum/i.test(Goal.value);

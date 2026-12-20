@@ -118,3 +118,17 @@ test("unsafe check payloads do not activate controls",()=>{
 	assert.equal(interactive_output(answer([items[1],items[1]]),true).Status,"invalid");
 	assert.equal(interactive_output(answer(items),false).Status,"pending");
 });
+
+test("two premises must really imply the bound, even if the model reported met and cited a page",()=>{
+	const use=(fact:string)=>{
+		const T=answer([{condition:"x+y<5",fact,by:"e",status:"met"}],["x+y<5"],"界的估计");
+		return {Text:T,Report:result(T).Applications[0]};
+	};
+	const Bad=use("x≤2;y≤3"),Good=use("x≤2;y<3");
+	assert.equal(Bad.Report.Rows[0].State,"gap");
+	assert.match(Bad.Report.Rows[0].Local!.Reason,/反例/);
+	assert.deepEqual(index(Bad.Text).Links,[]);
+	assert.equal(Good.Report.Rows[0].Local?.State,"consistent");
+	assert.equal(Good.Report.Blocked,false);
+	assert.equal(index(Good.Text).Links?.length,1);
+});

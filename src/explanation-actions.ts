@@ -34,8 +34,10 @@ export class ExplanationActionBar
 {
 	private Element: HTMLDivElement;
 	private Condition?: HTMLButtonElement;
+	private Proof?: HTMLButtonElement;
 	private Quote: AnswerQuote | null = null;
-	constructor(private Root: HTMLElement, private Choose: (Action: ExplanationAction, Quote: AnswerQuote) => void)
+	constructor(private Root: HTMLElement, private Choose: (Action: ExplanationAction, Quote: AnswerQuote) => void,
+		Check?: (Quote:AnswerQuote)=>void)
 	{
 		const Doc = Root.ownerDocument;
 		this.Element = Doc.createElement("div"); this.Element.className = "codex-explanation-actions"; this.Element.hidden = true;
@@ -48,6 +50,12 @@ export class ExplanationActionBar
 			Button.addEventListener("click", () => { const Quote = this.Quote; if(Quote) { this.hide(); this.Choose(Choice.Id, Quote); } });
 			if(Choice.Id==="condition") { this.Condition=Button; Button.hidden=true; } this.Element.append(Button);
 		}
+		if(Check)
+		{
+			const B=this.Proof=Doc.createElement("button");B.type="button";B.textContent="核验推导";B.hidden=true;
+			B.addEventListener("click",()=>{const Q=this.Quote;if(Q) { this.hide();Check(Q); }});
+			this.Element.append(B);
+		}
 		const Close = Doc.createElement("button"); Close.type = "button"; Close.className = "codex-explanation-close"; Close.textContent = "收起"; Close.addEventListener("click", () => this.hide()); this.Element.append(Close);
 		this.Element.addEventListener("pointerdown", Event => Event.preventDefault());
 		Root.append(this.Element);
@@ -56,6 +64,11 @@ export class ExplanationActionBar
 	show(Quote: AnswerQuote | null, Rect?: DOMRect): void
 	{
 		if(!Quote || Quote.SourceStatus !== "completed" || !Rect || !Rect.width && !Rect.height) { this.hide(); return; }
+		if(this.Proof)
+		{
+			const Math=/[\n=<>≤≥≠∀∃→]|证明|推导|求证|目标/;
+			this.Proof.hidden=!!Quote.SelectedTruncated || !Math.test(Quote.SelectedText)&&!Quote.SourceBlocks?.some(B=>Math.test(B.Text));
+		}
 		if(this.Condition) { this.Condition.hidden=!condition_selection(Quote.SelectedText); } this.Quote = structuredClone(Quote); this.Element.hidden = false;
 		const Bounds = this.Root.getBoundingClientRect(), Width = Math.max(0, Math.min(430, Bounds.width - 16));
 		this.Element.style.width = Width + "px";

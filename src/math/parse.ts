@@ -90,14 +90,18 @@ class Parser
 
 	private product(Bar:boolean):Expr
 	{
-		let Left=this.signed();
+		let Left=this.signed(),BareDivision=false;
 		while(this.token)
 		{
 			const T=this.token;
-			if(this.take("*") || this.take("/")) { Left={Kind:T as "*"|"/",Left,Right:this.signed()}; }
+			if(this.take("*") || this.take("/"))
+			{
+				BareDivision=T==="/";
+				Left={Kind:T as "*"|"/",Left,Right:this.signed()};
+			}
 			else if(variable.test(T)||["(","{","\\sqrt","\\frac"].includes(T)||!Bar&&T==="|")
 			{
-				if(Left.Kind==="/" && this.Parts[this.At-1]!=="}")
+				if(BareDivision)
 				{ throw Error("除号后紧接隐式乘法，请加括号标明分母。"); }
 				Left={Kind:"*",Left,Right:this.signed()};
 			}

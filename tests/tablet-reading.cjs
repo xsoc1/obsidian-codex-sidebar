@@ -102,6 +102,23 @@ async function run(){
 				await page.evaluate(()=>window.reading_test.closeCheck());
 				await tap("追问这一步");
 				assert.match(await page.locator(".codex-send-tools textarea").inputValue(),/0≤k<1/);
+				const receipt=await page.evaluate(()=>window.reading_test.proof());
+				assert.ok(Object.values(receipt).every(Boolean),JSON.stringify(receipt));
+				const proof=page.locator(".codex-proof-input textarea");
+				const state=page.locator(".codex-proof-summary");
+				await page.setViewportSize({width:height,height:width});
+				assert.equal(await state.getAttribute("data-verdict"),"gap");
+				assert.match(await state.innerText(),/x=0/);
+				await page.setViewportSize({width,height});
+				await tap("定位第 2 行");
+				assert.equal(await proof.evaluate(E=>E.value.slice(E.selectionStart,E.selectionEnd)),"情形 x>0");
+				await proof.fill((await proof.inputValue()).replace("x>0","x≥0"));
+				assert.equal(await state.getAttribute("data-verdict"),null);
+				await tap("逐步核验");
+				assert.equal(await state.getAttribute("data-verdict"),"verified");
+				await page.locator(".codex-proof-trace summary").tap();
+				await shot("proof");
+				await page.evaluate(()=>window.reading_test.closeCheck());
 				assert.deepEqual(errors,[]);
 				console.log(Name,browser.version(),width,height,theme,"ok");
 			} catch(e){await shot("failure");console.error(errors);throw e;}

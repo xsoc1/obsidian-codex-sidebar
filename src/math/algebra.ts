@@ -2,7 +2,7 @@ import type { Expr, Relation } from "./parse";
 
 // Monomial keys are sorted lists, with repetition, of independent real
 // scalars. Fractions are never cancelled across a possibly vanishing factor.
-type Poly=Map<string,bigint>;
+export type Poly=Map<string,bigint>;
 export interface Fraction { N:Poly; D:Poly; }
 export type Values=ReadonlyMap<string,Fraction>;
 const one:Poly=new Map([["",1n]]);
@@ -13,7 +13,7 @@ export const numeric=(F:Fraction)=>constant(F.N)&&constant(F.D);
 const value=(P:Poly)=>P.get("")??0n;
 const abs=(N:bigint)=>N<0n?-N:N;
 const limit=1n<<512n;
-function gcd(A:bigint,B:bigint)
+export function gcd(A:bigint,B:bigint)
 {
 	A=abs(A);B=abs(B);
 	while(B) { [A,B]=[B,A%B]; }
@@ -93,9 +93,10 @@ export class Algebra
 {
 	private Remaining=9000;
 	readonly Denominators:Poly[]=[];
+	readonly Squares:Poly[]=[];
 	readonly Variables=new Set<string>();
 	readonly Guards:Poly[]=[];
-	private mul(A:Poly,B:Poly)
+	mul(A:Poly,B:Poly)
 	{
 		if(A===one || B===one) { return A===one?B:A; }
 		this.Remaining-=A.size*B.size;
@@ -170,15 +171,27 @@ export class Algebra
 				return {N:new Map([[E.Value,1n]]),D:one};
 			}
 			case "d":{
-				if(Env.has(E.Variable)) { throw Error("请先写出多项式导数，再代入求导变量。"); }
+				if(Env.has(E.Variable)) { throw Error("请先写出导数，再代入求导变量。"); }
 				const A=this.eval(E.Arg,Env);
-				if(!constant(A.D)) { throw Error("只对多项式作形式微分。"); }
+				if(!constant(A.D))
+				{
+					const P=this.mul(partial(A.N,E.Variable),A.D);
+					const Q=this.mul(A.N,partial(A.D,E.Variable));
+					const D=this.mul(A.D,A.D);
+					this.Squares.push(D);
+					return this.fraction(this.sum(P,Q,-1n),D);
+				}
 				return this.fraction(partial(A.N,E.Variable),A.D);
 			}
 			case "power":{
 				const A=this.eval(E.Arg,Env),N=Math.abs(E.Exponent);
 				if(E.Exponent<=0) { this.require(A.N); }
 				const P=this.power(A.N,N),Q=this.power(A.D,N);
+				if(N%2===0)
+				{
+					if(!constant(P)) { this.Squares.push(P); }
+					if(!constant(Q)) { this.Squares.push(Q); }
+				}
 				return E.Exponent<0?this.fraction(Q,P):this.fraction(P,Q);
 			}
 			case "neg":{

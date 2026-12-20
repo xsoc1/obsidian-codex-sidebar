@@ -53,6 +53,9 @@ window.reading_case=async function(Width)
 	Owner.open_check=(Goal="",Given="")=>{
 		Dialog=new Sidebar.CheckDialog(View.app,Goal,Given,()=>{Dialog=null;});Dialog.open();
 	};
+	Owner.open_proof=(Body="",Origin="推导内容")=>{
+		Dialog=new Sidebar.ProofDialog(View.app,Body,Origin,()=>{Dialog=null;});Dialog.open();
+	};
 	await View.onOpen();await View.render_messages();
 	const wait=()=>new Promise(r=>setTimeout(r,45));
 	const find=s=>Root.querySelector(s), Nav=find(".codex-navigation"), Report={};
@@ -293,6 +296,36 @@ window.reading_case=async function(Width)
 		network:async()=>window.testNetwork({Root,User,Answer,Session,View,Path,Width,wait,find}),
 		audit:async()=>window.auditFixture({Root,User,Answer,Session,View,Owner,Width,wait,find}),
 		closeCheck:()=>Dialog.close(),
+		proof:async()=>{
+			const Previous=View.Input.value,Events=sent;
+			User.Text="请核验推导：\n已知：0<t<1\n目标：t²<t\nt>1\nt²<t";
+			Answer.Text="第二行的方向应当反过来。\n\n> [!example]- 核验推导\n> 已知：$0<t<1$\n> 目标：$t²<t$\n> 1. $1-t>0$\n> 2. $t(1-t)>0$\n> 3. $t²<t$";
+			View.refresh();await View.render_messages();await wait();
+			const Buttons=Root.querySelectorAll(".codex-proof-entry button");
+			const status=()=>Dialog.contentEl.querySelector(".codex-proof-summary").dataset.verdict;
+			const run=()=>Dialog.contentEl.querySelector(".mod-cta").click();
+			Buttons[0].click();run();const original=status()==="conflict";
+			Dialog.close();Buttons[1].click();run();const corrected=status()==="verified";Dialog.close();
+			find(".codex-context-questions button:nth-child(3)").click();await wait();
+			const Choose=Dialog.contentEl.querySelector("select");Choose.value="0";Choose.dispatchEvent(new Event("change"));
+			const Replace=Dialog.contentEl.querySelector(".codex-proof-replace button");
+			if(Replace) { Replace.click(); }
+			const Box=Dialog.contentEl.querySelector("textarea");
+			const coverage=status()==="gap"&&Dialog.contentEl.querySelector(".codex-proof-witness").textContent.includes("x=0");
+			const fits=()=>Dialog.contentEl.scrollWidth<=Dialog.contentEl.clientWidth+1;
+			const Before=fits();
+			window.completeProof=()=>{
+				Dialog.contentEl.querySelector(".codex-proof-summary button").click();
+				const focus=Box.value.slice(Box.selectionStart,Box.selectionEnd)==="情形 x>0";
+				Box.value=Box.value.replace("x>0","x≥0");Box.dispatchEvent(new Event("input"));
+				const reset=!status();
+				Box.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,ctrlKey:true}));
+				const ime=!status();run();
+				Dialog.contentEl.querySelector(".codex-proof-trace details").open=true;
+				return {focus,reset,ime,passed:status()==="verified",fits:fits(),offline:sent===Events,draft:Previous===View.Input.value};
+			};
+			return {original,corrected,coverage,Before};
+		},
 		check:async()=>{
 			const events=sent;
 			find(".codex-check[data-state=conflict] .codex-check-state button").click();await wait();

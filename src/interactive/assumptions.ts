@@ -2,6 +2,7 @@ import type { MathSpec, MathNode, ConditionCheck } from "./math-protocol";
 import type { MathLink } from "./math-references";
 
 import { check_step } from "../math/check";
+import { ApplicationChecker } from "../math/proof/application";
 import { compact as normalize } from "../math/notation";
 import type { Verdict } from "../math/conditions";
 
@@ -56,10 +57,10 @@ export interface Application
 	Blocked:boolean;
 }
 
-function assess(C:ConditionCheck,Rule:MathNode,Visible:ReadonlyMap<string,MathLink>):CheckRow
+function assess(C:ConditionCheck,Rule:MathNode,Visible:ReadonlyMap<string,MathLink>,Engine:ApplicationChecker):CheckRow
 {
 	const Source=C.by && C.by!==Rule.id?Visible.get(C.by):undefined;
-	const Local=C.fact?check_step(C.condition,C.fact):undefined;
+	const Local=C.fact?Engine.check(C.condition,C.fact):undefined;
 	const Numeric=Local?.Kind==="value" && (Local.State==="consistent" || Local.State==="conflict")?Local.State:undefined;
 	let State:CheckState;
 	if(Local?.State==="conflict" || Local?.State==="gap") { State=Local.State; }
@@ -78,6 +79,7 @@ function assess(C:ConditionCheck,Rule:MathNode,Visible:ReadonlyMap<string,MathLi
 export function review_applications(Spec:MathSpec,Visible:ReadonlyMap<string,MathLink>):Application[]
 {
 	const Nodes=new Map(Spec.nodes.map(N=>[N.id,N]));
+	const Engine=new ApplicationChecker();
 	const Out:Application[]=[];
 	for(const E of Spec.edges)
 	{
@@ -94,10 +96,10 @@ export function review_applications(Spec:MathSpec,Visible:ReadonlyMap<string,Mat
 		for(const Text of Inputs)
 		{
 			const Id=normalize(Text),C=Checks.get(Id);
-			Rows.push(C?assess(C,Rule,Visible):{Condition:Text,State:"missing"});
+			Rows.push(C?assess(C,Rule,Visible,Engine):{Condition:Text,State:"missing"});
 			Checks.delete(Id);
 		}
-		for(const C of Checks.values()) { Rows.push(assess(C,Rule,Visible)); }
+		for(const C of Checks.values()) { Rows.push(assess(C,Rule,Visible,Engine)); }
 		if(Form)
 		{
 			const Stated=Inputs.map(normalize).join("；");

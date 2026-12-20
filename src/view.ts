@@ -40,6 +40,7 @@ import { render_interactive } from "./interactive/panel";
 import { interactive_contexts } from "./interactive/context";
 import { reading_plan } from "./interactive/reading-plan";
 import { reader_verdict } from "./interactive/reader-step";
+import { proof_actions, selected_proof } from "./interactive/proof-source";
 import { followup_index, operation_label } from "./history-view-state";
 import { HistoryRenderState } from "./history-render-state";
 import { EditViewState } from "./edit-view-state";
@@ -236,6 +237,11 @@ export class CodexView extends ItemView
 		const Questions = ContextPanel.Body.createDiv({ cls: "codex-context-actions codex-context-questions" });
 		this.button(Questions, "解释选区", Leave(() => void this.Owner.ask_selection(ExplainPrompt)));
 		this.button(Questions, "检查证明", Leave(() => void this.Owner.ask_selection(ProofPrompt)));
+		this.button(Questions, "核验推导", Leave(() => {
+			const Material=this.current_material(),Source=Material.Quote??Material.Context;
+			const Text=Source&&!Source.SelectedTruncated?Source.SelectedText:"";
+			this.Owner.open_proof(Text,Text?"已选文字 · 请核对公式":"推导内容");
+		}));
 		this.button(Questions, "核验一步", Leave(() => {
 			const Material=this.current_material();
 			const Source=Material.Quote??Material.Context;
@@ -302,7 +308,14 @@ export class CodexView extends ItemView
 		});
 		const CaptureAnswer = () => this.capture_answer_selection();
 		this.ExplanationBar?.dispose();
-		this.ExplanationBar = new ExplanationActionBar(Root, (Action, Quote) => this.explain_selection(Action, Quote));
+		this.ExplanationBar = new ExplanationActionBar(Root, (Action, Quote) => this.explain_selection(Action, Quote),Quote=>{
+			try
+			{
+				const S=selected_proof(Quote,this.Owner.Session.Id,this.Owner.Session.Messages);
+				this.Owner.open_proof(S.Text,S.Origin);
+			}
+			catch(E) { new Notice(error_text(E)); }
+		});
 		this.register(() => { this.ExplanationBar?.dispose(); this.ExplanationBar = null; });
 		this.registerDomEvent(this.MessagesElement, "scroll", () => this.ExplanationBar?.hide(), { passive: true });
 		this.registerDomEvent(Root.ownerDocument, "keydown", Event => { if(Event.key === "Escape") { this.ExplanationBar?.hide(); } });
@@ -1523,6 +1536,9 @@ export class CodexView extends ItemView
 						}
 						if(WorkUser && Navigation)
 						{
+							proof_actions(Card,WorkUser,OriginalText,(Text,Origin)=>{
+								if(Active()) { this.Owner.open_proof(Text,Origin); }
+							});
 							if(Plan!=="plain" && !Navigation.Applications.length)
 							{
 								reader_verdict(Card,WorkUser,(Goal,Given)=>{ if(Active()) { this.Owner.open_check(Goal,Given); } });
