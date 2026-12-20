@@ -34,14 +34,17 @@ export function interactive_output(Text: string, Completed: boolean): Interactiv
 	const Blocks = markdown_blocks(Text).filter(B => B.Kind === "code" && /^(?:`{3,}|~{3,})codex-ui\s*\r?\n/.test(B.Text));
 	if(!Blocks.length) { return { Status: "none" }; }
 	if(!Completed) { return { Status: "pending" }; }
+	let Raw:string|undefined;
 	try
 	{
 		if(Blocks.length !== 1 || !Blocks[0].Closed) { throw Error("交互内容重复或被截断"); }
-		const B = Blocks[0], Raw = B.Text.slice(B.Text.indexOf("\n") + 1, B.Text.lastIndexOf("\n")).trim();
+		const B = Blocks[0];
+		Raw = B.Text.slice(B.Text.indexOf("\n") + 1, B.Text.lastIndexOf("\n")).trim();
 		if(Raw.length > InteractiveBudget) { throw Error("交互内容超过预算"); }
 		return { Status: "ready", Spec: validate_interactive(JSON.parse(Raw)), Raw, From: B.From, To: B.To };
 	}
-	catch(E) { return { Status: "invalid", Error: E instanceof Error ? E.message : "交互内容无法校验" }; }
+	catch(E) { return { Status: "invalid", Error: E instanceof Error ? E.message : "交互内容无法校验",
+		...(Raw && Raw.length<=InteractiveBudget?{Raw}:{}) }; }
 }
 
 export function interactive_markdown(Text: string, Output: InteractiveOutput): string

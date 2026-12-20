@@ -15,6 +15,13 @@ const Names:Record<string,string>={
 const Token=/(?:定义|定理|条件|假设|公理|性质|证明|命题|引理|推论|例题?|习题|练习|公式|方程|式|\b(?:definition|def|theorem|thm|lemma|proposition|corollary|proof|example|exercise|equation|eq)\b\.?)[ \t\u00a0]*[（(]?[ \t]*[0-9０-９]+(?:[.．][0-9０-９]+){0,5}[a-z]?(?![0-9０-９a-z]|[.．][0-9０-９])[ \t]*[）)]?(?:的证明)?/gi;
 const Named=/^[\p{L}][\p{L}\p{M}\-–—· ]{0,38}(?:定理|引理|原理|不等式|公理|公式|判别法|法则|定义)$/u;
 
+// Printed section numbers are part of the identifier. Never collapse
+// “§5 Theorem II” and “§6 Theorem II” into a generic theorem 2.
+export function printed_heading(Label:string):boolean
+{
+	return Label.length<=72 && /^(?:§\s*\d+(?:\.\d+)*[,，]?\s*)?(?:(?:theorem|lemma|corollary|proposition|definition|example|equation|定理|引理|命题|例|式)\s*\(?[IVXLCDM]{1,9}\)?|(?:definition|theorem|lemma|corollary) of [\p{L}][\p{L} '-]{1,44}|remark)$/iu.test(Label);
+}
+
 export function math_label(Input:string):string|undefined
 {
 	const S=Input.normalize("NFKC").replace(/\s+/g," ").trim();

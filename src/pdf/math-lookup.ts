@@ -1,4 +1,4 @@
-import { heading_label, math_label } from "../interactive/math-labels";
+import { heading_label, math_label, printed_heading } from "../interactive/math-labels";
 import type { PdfReadDocument } from "./lookup";
 import type { Location } from "./textbook";
 import type { Bookmark } from "./outline";
@@ -22,8 +22,13 @@ export async function locate_math(Query:string, D:PdfReadDocument, Cache:Readonl
 		if(!ViaList.includes(Via)) { ViaList.push(Via); }
 		Found.set(Page,ViaList);
 	};
-	const Matches=(Title:string)=>Name ? heading_label(Title)===Name :
-		Label.length>=2 && Title.toLowerCase().includes(Label.toLowerCase());
+	const Printed=printed_heading(Label);
+	const Matches=(Title:string)=>{
+		if(Name) { return heading_label(Title)===Name; }
+		if(Label.length<2) { return false; }
+		const At=Title.toLowerCase().indexOf(Label.toLowerCase());
+		return At!==-1 && (!Printed || !/[a-z0-9]/i.test(Title[At+Label.length]??""));
+	};
 	const Hits=find_concepts(Indexed,Query);
 	for(const {Item} of Hits) { Add(Item.Page,Item.Via==="user" || Item.Checked?"已核对条目":"教材索引"); }
 	let Status="无书签",More=false;

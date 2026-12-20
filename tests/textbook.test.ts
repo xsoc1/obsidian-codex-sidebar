@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDBFactory } from "fake-indexeddb";
-import { BookStore } from "../src/pdf/book-store";
+import { BookStore, stored_book } from "../src/pdf/book-store";
 import { BookTurn, message_index, page_labels } from "../src/pdf/book-turn";
 import { calibrate, from_outline, printed_locations, book_hints } from "../src/pdf/textbook";
 import { PdfLookup } from "../src/pdf/lookup";
@@ -90,6 +90,41 @@ test("broken endpoints, cycles, injected actions and truncated math never become
  ]) { assert.equal(interactive_output(protocol(Bad),true).Status,"invalid"); }
  assert.equal(interactive_output(protocol(Network).slice(0,-3),true).Status,"invalid");
  assert.equal(interactive_output(protocol(Network),false).Status,"pending");
+});
+
+test("an exercise caption in a genuine dependency map does not invalidate the numbered sources or enter the book",()=>{
+ const Text=protocol({nodes:[...Network.nodes,{id:"caption",label:"继续想一想",page:19,terms:["不应保存"]}],
+  edges:[...Network.edges,{from:"best",to:"caption",kind:"step"}]},Passage+"本页还有「继续想一想」。");
+ const U=question([9,10,17,18,19]), output=interactive_output(Text,true);
+ assert.equal(output.Status,"ready");
+ const Data=message_index(U,{...Reply,Text},Identity);
+ assert.equal(Data.Links?.length,3);assert.equal(Data.Locations?.length,4);
+ assert.doesNotMatch(JSON.stringify(Data),/不应保存|继续想一想/);
+});
+
+test("printed sections and Roman theorem numbers retain the actual labels without breaking older numeric indexes",async()=>{
+ const U=question([4,9,10,17]);
+ const map={nodes:[{id:"x",label:"§5 Theorem II",page:4,aliases:["乘积极限"]},
+  {id:"y",label:"§6 Theorem II",page:9,through:10,aliases:["求导法则"]},
+  {id:"z",label:"式 (3.6)",page:10,owner:"y"},{id:"u",label:"Remark",page:17}],
+  edges:[{from:"x",to:"y",kind:"basis"},{from:"y",to:"z",kind:"step"}]};
+ const Text=protocol(map,"利用 §5 Theorem II 的乘积极限，可以说明 §6 Theorem II 的求导法则，进而得到式 (3.6)。");
+ const info=message_index(U,{...Reply,Text},Identity);
+ assert.deepEqual(info.Locations?.map(L=>L.Label),["§5 Theorem II","§6 Theorem II","式 3.6"]);
+ const Factory=new IDBFactory(),DB=new BookStore(Factory);
+ const Saved=await DB.merge(await DB.read(Identity),info);
+ assert.equal(Saved.Data.Links.length,2);
+ const Legacy=stored_book(Saved.Data);
+ assert.deepEqual(Legacy.Locations.map(L=>L.Label),["式 3.6"]);
+ assert.equal(Legacy.Links.length,0);
+ await DB.update(Saved,D=>{D.Links[0].Confirmed=true;});DB.close();
+ const Reopened=new BookStore(Factory),Data=(await Reopened.read(Identity)).Data;
+ assert.equal(book_hints(Data,5,"求导法则").entries[0].through,10);
+ assert.equal(book_hints(Data,5,"§5 Theorem II").confirmed[0].use.name,"§6 Theorem II");
+ assert.equal(book_hints(Data,5,"§6 Theorem II").entries.length,1);
+ assert.equal(book_hints(Data,5,"§6 Theorem I").entries.length,0);
+ assert.equal(book_hints(Data,5,"Theorem II").entries.length,2);
+ Reopened.close();
 });
 
 test("a new session recalls aliases, notation, chapter and an actual page interval but receives no new source",async()=>{

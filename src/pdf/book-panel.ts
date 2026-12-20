@@ -3,7 +3,7 @@ import type { ChatMessage } from "../history";
 import { SidebarLinkPreview } from "../sidebar-link-preview";
 import { render_network } from "../interactive/network-view";
 import { accessible_name, error_text } from "../ui-helpers";
-import { heading_label, math_label } from "../interactive/math-labels";
+import { heading_label, math_label, math_tokens, printed_heading } from "../interactive/math-labels";
 import type { PdfReadDocument } from "./lookup";
 import type { BookStore } from "./book-store";
 import type { PdfReader } from "./reader";
@@ -203,9 +203,10 @@ export class TextbookDialog extends Modal
 			Rows.empty();
 			const Origin={answer:"曾引用",text:"文字层",bookmark:"书签",user:"已核对"};
 			const Needle=this.Filter.toLowerCase().replace(/\s+/g,"");
+			const Numbered=printed_heading(this.Filter.trim()) || !!math_tokens(this.Filter).next().value;
 			const Hits=new Map(find_concepts(Data.Locations,this.Filter).map(H=>[H.Item,H]));
 			const Score=(L?:Location)=>L?Hits.get(L)?.Score??0:0;
-			const Entries=All.filter(R=>Score(R.Item) || R.Title.toLowerCase().replace(/\s+/g,"").includes(Needle) ||
+			const Entries=All.filter(R=>Score(R.Item) || !Numbered && R.Title.toLowerCase().replace(/\s+/g,"").includes(Needle) ||
 				String(R.Page)===Needle || R.Item?.Through && Number(Needle)>R.Page && Number(Needle)<=R.Item.Through)
 				.sort((A,B)=>Score(B.Item)-Score(A.Item) || A.Page-B.Page);
 			if(!Entries.length) { Rows.createDiv({cls:"codex-book-empty",text:this.Filter?"没有匹配条目":"阅读后会积累同版位置。也可以先读取目录。"}); }

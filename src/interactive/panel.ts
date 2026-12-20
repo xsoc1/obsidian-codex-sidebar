@@ -39,6 +39,20 @@ export async function render_interactive(Parent: HTMLElement, Body: HTMLElement,
 	if(Output.Status !== "ready" || !Output.Spec)
 	{
 		Status.textContent = Output.Status === "pending" ? "交互内容待回答完整完成后启用" : "交互内容未启用: " + Output.Error;
+		// Keep the exact failed payload inspectable without letting an invalid
+		// graph take over the reading area. Do not move text outside the answer.
+		if(Output.Status==="invalid" && Output.Raw)
+		{
+			const Codes=[...Body.querySelectorAll("pre code")].filter(C=>C.textContent?.trim()===Output.Raw);
+			if(Codes.length===1)
+			{
+				const Pre=Codes[0].closest("pre")!;
+				const Fold=Body.ownerDocument.createElement("details");
+				Fold.className="codex-interactive-raw";
+				element(Fold,"summary","","查看未启用的交互数据");
+				Pre.before(Fold);Fold.appendChild(Pre);
+			}
+		}
 		return () => Panel.remove();
 	}
 	const Spec = Output.Spec, Disposers: (() => void)[] = [];

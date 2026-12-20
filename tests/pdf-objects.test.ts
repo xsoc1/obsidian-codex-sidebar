@@ -79,6 +79,22 @@ test("track joins consecutive displays to a visible statement, excludes the next
 	assert.equal(S.tracking?.at_bottom,false);
 });
 
+test("a detached proof square in a scan ends the crop before the next example, unlike an equation number",()=>{
+	function trace(Marker:number){
+		const s=sample();
+		for(const y of [112,148,184,216,249]) { s.line(58,y,369,16); }
+		for(let y=0;y<14;y++) for(let x=0;x<Marker;x++){
+			if(y===0 || y===13 || x===0 || x===Marker-1){
+				const At=((185+y)*640+550+x)*4;s.image.data.fill(16,At,At+3);
+			}
+		}
+		return reading_object(page_layout(s.image),tap(.42,.196),"current")!;
+	}
+	const Proof=trace(14).area,Numbered=trace(38).area;
+	assert.ok((Proof.Y+Proof.Height)*800<216);
+	assert.ok((Numbered.Y+Numbered.Height)*800>240);
+});
+
 test("previous and next refer to the captured page, not the last call; refusals do not grant a region",async()=>{
 	const s=sample(),Calls:number[]=[];
 	for(const y of [20,75,102,124,155,630,665,691,720,789]) { s.line(59,y,470); }

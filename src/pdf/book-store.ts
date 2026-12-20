@@ -1,8 +1,34 @@
-import { empty_book, merge_book, restore_titles, valid_book, type BookData, type BookDelta, type BookIdentity, type BookSnapshot } from "./textbook";
+import { empty_book, location_id, merge_book, restore_titles, valid_book, type BookData, type BookDelta, type BookIdentity, type BookSnapshot } from "./textbook";
 import { safe_source_path } from "../safe-source-path";
+import { math_label } from "../interactive/math-labels";
 
 interface Meta { Generation:number; Paused:boolean; }
 const Name="codex-sidebar-textbooks-v1";
+
+// The 3.5 reader validates every stored label, and rejects the entire book
+// for a Roman heading. Keep those entries and their incident edges in an
+// optional extension in the *same* record and transaction.
+type StoredBook=BookData & {PrintedHeadings?:Pick<BookData,"Locations"|"Links">};
+export function stored_book(Data:BookData):StoredBook
+{
+	const Locations=Data.Locations.filter(L=>!math_label(L.Label));
+	if(!Locations.length) { return Data; }
+	const Printed=new Set(Locations.map(location_id));
+	const Touches=(E:BookData["Links"][number])=>Printed.has(E.From)||Printed.has(E.To);
+	return {...Data,Locations:Data.Locations.filter(L=>!Printed.has(location_id(L))),Links:Data.Links.filter(E=>!Touches(E)),
+		PrintedHeadings:{Locations,Links:Data.Links.filter(Touches)}};
+}
+function opened_book(Record:StoredBook):BookData
+{
+	const {PrintedHeadings,...Data}=Record;
+	if(!PrintedHeadings) { return Data; }
+	if(!Array.isArray(PrintedHeadings.Locations) || !Array.isArray(PrintedHeadings.Links) ||
+		PrintedHeadings.Locations.length>5000 || PrintedHeadings.Links.length>8000) { throw Error("教材标题记录无效，已保留"); }
+	const Locations=Data.Locations.concat(PrintedHeadings.Locations);
+	const Ids=new Set(Locations.map(location_id));
+	// Removing an old manual label in 3.5 can leave a dangling link.
+	return {...Data,Locations,Links:Data.Links.concat(PrintedHeadings.Links.filter(E=>Ids.has(E.From)&&Ids.has(E.To)))};
+}
 
 // Device-local and separate from conversations/attachments. Mutations read
 // the newest value inside the transaction, never replacing newer approvals.
@@ -61,7 +87,7 @@ export class BookStore
 					const Meta:Meta=MetaRequest.result??{Generation:0,Paused:false};
 					if(typeof Meta.Paused!=="boolean" || !Number.isSafeInteger(Meta.Generation)) { throw Error("教材索引设置无效，已保留"); }
 					if(Lease && Lease.Generation!==Meta.Generation) { throw Error("索引已清除或切换，请重新打开"); }
-					const Data:BookData=Control==="clear" ? empty_book(B) : DataRequest.result?.Data??empty_book(B);
+					const Data:BookData=Control==="clear" ? empty_book(B) : opened_book(DataRequest.result?.Data??empty_book(B));
 					if(!valid_book(B,Data)) { throw Error("教材索引格式无效，未覆盖记录"); }
 					if(!Control) { restore_titles(Data); }
 					if(Control)
@@ -80,7 +106,7 @@ export class BookStore
 						if(Meta.Paused) { throw Error("这本书的自动索引已暂停"); }
 						Edit(Data);
 						if(!valid_book(B,Data)) { throw Error("条目无效或教材索引已满，原记录保留"); }
-						Store.put({Book:Key,Data},Id);
+						Store.put({Book:Key,Data:stored_book(Data)},Id);
 					}
 					Result={Scope:B.Scope,Path,Version:B.Version,Pages:B.Pages,Data,...Meta};
 				}

@@ -70,8 +70,10 @@ export function validate_math(Value:unknown):MathSpec
 	const V=data_record(Value,["nodes","edges"]);
 	const Nodes:MathNode[]=data_list(V.nodes,16,1).map(Item=>{
 		const N=data_record(Item,["id","label","page","through","owner","aliases","terms","symbols"],["id","label"]);
-		const Label=typeof N.label==="string" && math_label(N.label);
-		if(!Label) { throw Error("请用正文中的数学名称或编号"); }
+		// A section caption is a well-formed node, not necessarily a
+		// mathematical anchor. Validate its fields and all graph references
+		// here. Navigation resolves only actual numbered or named items.
+		const Title=term(N.label,72),Label=math_label(Title)??Title;
 		const Node:MathNode={id:identifier(N.id),label:Label,...fields(N)};
 		if(N.page!==undefined) { Node.page=page(N.page); }
 		if(N.through!==undefined)

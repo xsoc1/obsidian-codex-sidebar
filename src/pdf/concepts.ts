@@ -1,4 +1,4 @@
-import { math_label, math_tokens, clean_heading } from "../interactive/math-labels";
+import { math_label, math_tokens, clean_heading, printed_heading } from "../interactive/math-labels";
 import { term, type Concept } from "../interactive/math-protocol";
 import type { Chapter, Location } from "./textbook";
 
@@ -91,12 +91,20 @@ export function find_concepts(Entries:readonly Location[],Query:string):ConceptH
 	const Target=trim_query(clean(Input)),Needle=Target.toLowerCase();
 	const Symbol=sym(Target);
 	const Numbers=new Set([...math_tokens(Input.normalize("NFKC"))].map(T=>T.Label));
+	const Printed=printed_heading(Input)?word(Input):"";
 	const Hits:ConceptHit[]=[];
 	if(!Needle && !Exact) { return Hits; }
 	const Pairs=new Set([...Needle.matchAll(/(?=([\p{Script=Han}]{2}))/gu)].map(M=>M[1]));
 	const Tokens=Input.toLowerCase().match(/[a-z]{3,}/g)??[];
 	for(const Item of Entries)
 	{
+		if(Printed)
+		{
+			const Key=word(Item.Label);
+			if(Key===Printed || !Printed.startsWith("§") && Key.replace(/^§\d+(?:\.\d+)*/,"")===Printed)
+			{ Hits.push({Item,Match:Item.Label,Score:120}); }
+			continue;
+		}
 		if(Numbers.size && !Numbers.has(Item.Label)) { continue; }
 		let Score=Item.Label===Exact || Numbers.has(Item.Label)?120:0,Match=Item.Label;
 		const consider=(Key:string,Bonus:number,Display:string)=>{

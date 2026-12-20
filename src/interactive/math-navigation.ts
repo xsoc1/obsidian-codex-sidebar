@@ -1,6 +1,6 @@
 import type { ChatMessage } from "../history";
 import type { SourceReference } from "../sources";
-import { answer_labels, declarations, joint_proof, math_chain, math_label, math_tokens } from "./math-labels";
+import { answer_labels, declarations, joint_proof, math_chain, math_label, math_tokens, printed_heading } from "./math-labels";
 import { interactive_markdown, interactive_output, type InteractiveOutput } from "./protocol";
 import { pdf_citations, type MathLink } from "./math-references";
 import { cited_pages, returned_pages } from "./pdf-reading";
@@ -114,9 +114,26 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 	if(MathMap)
 	{
 		for(const Tag of Prose.matchAll(/\\tag\*?\{\s*(\d+(?:\.\d+)*[a-z]?)\s*\}/gi)) { Wanted.add("式 "+Tag[1]); }
+		const Plain=Prose.replace(/\*\*/g,"").normalize("NFKC");
+		const Names=new Map<string,string>();
 		for(const N of MathMap.nodes)
 		{
-			if(!/\d/.test(N.label) && Prose.includes(N.label)) { Wanted.add(N.label); }
+			if(!/\d/.test(N.label) && math_label(N.label) && Prose.includes(N.label)) { Wanted.add(N.label); }
+			if(!printed_heading(N.label)) { continue; }
+			const Visible=[N.label,...N.aliases??[]].find(Name=>{
+				const Key=Name.normalize("NFKC"),At=Plain.indexOf(Key);
+				if(At<0 || Key.length<3) { return false; }
+				// “Theorem I” cannot borrow the mention of “Theorem II”.
+				return !/[a-z0-9]$/i.test(Key) || !/[a-z0-9]/i.test(Plain[At+Key.length]??"");
+			});
+			if(Visible) { Wanted.add(N.label); Names.set(N.id,Visible); }
+		}
+		for(const N of MathMap.nodes)
+		{
+			const Caption=N.owner && Names.get(N.owner);
+			// A caption such as “导数的定义（7）” identifies equation 7 of
+			// that named entry, but not another bare number on the same page.
+			if(Caption && /^式 \d/.test(N.label) && Plain.includes(Caption.normalize("NFKC")+"("+N.label.slice(2)+")")) { Wanted.add(N.label); }
 		}
 	}
 	if(!Wanted.size) { return {Links,Chains,Edges}; }
@@ -263,7 +280,7 @@ export function bind_math_navigation(Root:HTMLElement, Answer:string, User:ChatM
 			const Items=Array.from(math_tokens(Line));
 			for(const I of Links.values())
 			{
-				if(/\d/.test(I.Label)) { continue; }
+				if(/\d/.test(I.Label) && !printed_heading(I.Label)) { continue; }
 				const At=Line.indexOf(I.Label);
 				if(At>=0) { Items.push({At,Raw:I.Label,Label:I.Label}); }
 			}

@@ -22,6 +22,37 @@ const midpoint=(A:number,B:number)=>(A+B)/2;
 const clamp=(N:number,Lo:number,Hi:number)=>Math.max(Lo,Math.min(Hi,N));
 const round=(N:number)=>Math.round(N*1e5)/1e5;
 
+// A detached square at the right margin is a useful visual stop even on
+// image-only pages. Require four nearly straight sides; a formula tag,
+// punctuation or a single curved glyph must not cut the proof short.
+function proof_square(Ink:Uint8Array,W:number,L:Band,X:number):boolean
+{
+	const N=L.right-X;
+	if(N<6 || N>W*.04 || N>(L.bottom-L.top)*1.15) { return false; }
+	let Top=L.bottom,Bottom=L.top;
+	for(let Y=L.top;Y<L.bottom;Y++)
+	{
+		for(let I=X;I<L.right;I++)
+		{
+			if(Ink[Y*W+I]) { Top=Math.min(Top,Y); Bottom=Y+1;break; }
+		}
+	}
+	const H=Bottom-Top;
+	if(Math.abs(N-H)>Math.max(1,N*.13)) { return false; }
+	const Thickness=Math.max(1,Math.round(N*.1));
+	const solid=(Start:number,Stride:number,Inward:number,Length:number)=>{
+		for(let D=0;D<Thickness;D++)
+		{
+			let Count=0;
+			for(let I=0;I<Length;I++) { Count+=Ink[Start+D*Inward+I*Stride]; }
+			if(Count>=Length*.84) { return true; }
+		}
+		return false;
+	};
+	return solid(Top*W+X,1,W,N) && solid((Bottom-1)*W+X,1,-W,N) &&
+		solid(Top*W+X,W,1,H) && solid(Top*W+L.right-1,W,-1,H);
+}
+
 // Work in displayed page axes on a small raster, including on scans. The
 // scratch mask is discarded; only line rectangles and short labels survive.
 export function page_layout(Image:Pick<ImageData,"width"|"height"|"data">, Text:readonly TextFragment[]=[]):PageLayout
@@ -85,17 +116,17 @@ export function page_layout(Image:Pick<ImageData,"width"|"height"|"data">, Text:
 			const Indented=L.left>Left+.17*(Right-Left) && L.right<Right-.08*(Right-Left);
 			// A separate cluster at the right margin commonly carries an
 			// equation number. It belongs to this line, not to another column.
-			let Last=L.left,Tagged=false;
+			let Last=L.left,TagStart=0;
 			for(let X=L.left;X<L.right;X++)
 			{
 				let Y=L.top;
 				while(Y<L.bottom && !Ink[Y*W+X]) { Y++; }
 				if(Y===L.bottom) { continue; }
-				if(X-Last>(Right-Left)*.08 && X>Right-(Right-Left)*.25 && Last>L.left+(Right-Left)*.09) { Tagged=true; }
+				if(X-Last>(Right-Left)*.08 && X>Right-(Right-Left)*.25 && Last>L.left+(Right-Left)*.09) { TagStart=X; }
 				Last=X;
 			}
 			const HasMath=/[=∫∑∏≤≥∈→±∂∇∞√]|\\(?:frac|tag|sum)\b/.test(Raw);
-			const End=/(?:证毕|∎|□|q\.?e\.?d\.?)$/i.test(Flat);
+			const End=/(?:证毕|∎|□|q\.?e\.?d\.?)$/i.test(Flat) || !!TagStart && proof_square(Ink,W,L,TagStart);
 			const Heading=/^(?:定理|引理|定义|推论|命题|theorem|lemma|corollary|proposition|definition)(?:[IVXLCDM\d.：:（(]|$)/i.test(Flat);
 			// Some scans lose their OCR layer halfway down the sheet. A
 			// paragraph restart after a blank line is a crop boundary, not
@@ -106,7 +137,7 @@ export function page_layout(Image:Pick<ImageData,"width"|"height"|"data">, Text:
 			const Break=Restart || /^(?:习题|练习|例题|examples?|exercises?|problems?)(?:[IVXLCDM\d.：:（(]|$)/i.test(Flat);
 			const Kind:ObjectKind=Label && !Label.startsWith("式 ") ?
 				(Label.includes("证明")?"proof":"statement") : /^(?:证明[.。:：]?|proof[.:：])/i.test(Flat)?"proof":Heading?"statement":
-				HasMath || Label || Tagged || !Raw && ((Indented && (L.right-L.left)>(Right-Left)*.12) || L.bottom-L.top>typical*1.3) ?
+				HasMath || Label || TagStart && !End || !Raw && ((Indented && (L.right-L.left)>(Right-Left)*.12) || L.bottom-L.top>typical*1.3) ?
 					"formula" : (L.right-L.left)>(Right-Left)*.56 ? "paragraph":"line";
 			return {...L,kind:Kind,...(Label?{label:Label}:{}),...(End?{end:true}:{}),...(Break?{breakBefore:true}:{})};
 		});

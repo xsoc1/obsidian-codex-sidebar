@@ -1,4 +1,4 @@
-import { heading_label, math_label } from "../interactive/math-labels";
+import { heading_label, math_label, printed_heading } from "../interactive/math-labels";
 import type { DependencyGraph } from "../interactive/dependencies";
 import type { Bookmark } from "./outline";
 import { relation_kinds, valid_concept, type Concept, type RelationKind } from "../interactive/math-protocol";
@@ -37,7 +37,7 @@ export function valid_book(B:BookIdentity,Data:BookData):boolean
 	const printed=(L:Printed)=>!!L&&page(L.Actual)&&Number.isSafeInteger(L.Number)&&L.Number>0&&L.Number<=1000000;
 	if(!Data || Data.schemaVersion!==1 || Data.Version!==B.Version || Data.Pages!==B.Pages ||
 		!Array.isArray(Data.Locations) || Data.Locations.length>5000 ||
-		!Data.Locations.every(L=>L && typeof L.Label==="string" && L.Label.length<=72 && math_label(L.Label)===L.Label &&
+		!Data.Locations.every(L=>L && typeof L.Label==="string" && L.Label.length<=72 && (math_label(L.Label)===L.Label || printed_heading(L.Label)) &&
 			page(L.Page) && ["bookmark","text","answer","user"].includes(L.Via) && (L.Checked===undefined || typeof L.Checked==="boolean") &&
 			(L.Curated===undefined || typeof L.Curated==="boolean") && (L.Concept===undefined || valid_concept(L.Concept)) &&
 			(L.Through===undefined || page(L.Through) && L.Through>L.Page) &&
