@@ -17,6 +17,7 @@ export interface ReadEntry
 	Column?:"left"|"right";
 	ObjectKind?:import("./pdf/object-layout").ObjectKind;
 	Nearby?:boolean;
+	Track?:import("./pdf/track").TrackDirection;
 	// Directory lookups are a form of PDF search, but never return text hits.
 	Outline?: boolean;
 	WithOutline?:boolean;
@@ -100,7 +101,8 @@ export function entry_text(E: ReadEntry, Refs: readonly SourceReference[]): stri
 	{
 		const Labels={formula:"算式附近",statement:"条目附近",proof:"证明附近",paragraph:"段落",line:"目标行",area:""};
 		const Kind=E.ObjectKind && Object.hasOwn(Labels,E.ObjectKind) ? Labels[E.ObjectKind] : "";
-		return Prefix+["已返回局部图",E.Column==="left"?"左栏":E.Column==="right"?"右栏":"",E.Nearby?"含上下文":Kind,
+		const Segment=E.Track==="previous"?"前页末段":E.Track==="next"?"后页开头":E.Track==="current"?"当前推导":"";
+		return Prefix+["已返回局部图",E.Column==="left"?"左栏":E.Column==="right"?"右栏":"",Segment || (E.Nearby?"含上下文":Kind),
 			E.WithOutline?"含目录":""].filter(Boolean).join(" · ");
 	}
 	if(E.Kind==="pdf-search")

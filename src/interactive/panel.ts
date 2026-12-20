@@ -55,7 +55,9 @@ export async function render_interactive(Parent: HTMLElement, Body: HTMLElement,
 	};
 	const Pins = new Map<string, Record<string, number>>();
 	let Copy: HTMLButtonElement | undefined;
-	const copy_label = () => Spec.focus?.length && !Spec.plots.length ? "复制阅读版" : Pins.size ? "复制阅读版（含对照参数）" : Spec.relations?.length || Spec.walkthroughs?.length ? "复制阅读版与当前选择" : "复制阅读版与当前参数";
+	if(Spec.math && !Spec.plots.length && !Spec.symbols.length && !Spec.focus?.length && !Spec.relations?.length && !Spec.walkthroughs?.length)
+	{ Panel.classList.add("is-navigation-only"); }
+	const copy_label = () => (Spec.focus?.length || Spec.math) && !Spec.plots.length ? "复制阅读版" : Pins.size ? "复制阅读版（含对照参数）" : Spec.relations?.length || Spec.walkthroughs?.length ? "复制阅读版与当前选择" : "复制阅读版与当前参数";
 	const plot_parameters = (Id: string, Delimiter = "") =>
 	{
 		const wrap = (V: Record<string, number>) => Delimiter + JSON.stringify(V) + Delimiter;

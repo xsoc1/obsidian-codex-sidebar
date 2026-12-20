@@ -141,10 +141,10 @@ export class PdfReader
 				check();
 				return page_labels(Labels,Doc.numPages);
 			},
-			object:async(N,View,Current)=>{
+			object:async(N,View,Current,Track)=>{
 				const Layout=await page_geometry(Doc,N,View.Rotation,Signal,Current);
 				Current();
-				return Layout && reading_object(Layout,View);
+				return Layout && reading_object(Layout,View,Track);
 			},
 			textPoint:()=>TextPoint,
 			text:async (N,View)=>

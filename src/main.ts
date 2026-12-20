@@ -38,6 +38,7 @@ import { BookTurn } from "./pdf/book-turn";
 import { TextbookDialog } from "./pdf/book-panel";
 import { earlier_citations } from "./interactive/math-references";
 import { MathNavigationPolicy } from "./interactive/math-labels";
+import { reading_instructions } from "./interactive/rules";
 import { PdfPageModal, pdf_preview, PdfInstructions } from "./pdf/panel";
 import { is_pdf_view } from "./pdf/reader";
 import { select_pdf_box, type PdfBox } from "./pdf/box";
@@ -864,11 +865,12 @@ export default class CodexSidebarPlugin extends Plugin
 	private work_instructions(): string
 	{
 		const Sources=PdfInstructions+"\n"+MathNavigationPolicy;
-		if(this.Backend) { return snapshot_instructions(this.State.Settings.Instructions, Sources,this.api_reading()); }
-		return client_instructions(this.State.Settings.Instructions, {
-			Vault: this.app.vault.getName(), Root: this.host_cwd(),
-			Cli: this.obsidian_cli()
-		}, Sources + "\n" + PdfReadPolicy);
+		const Work=this.Backend ? snapshot_instructions(this.State.Settings.Instructions,Sources,this.api_reading()) :
+			client_instructions(this.State.Settings.Instructions, {
+				Vault: this.app.vault.getName(), Root: this.host_cwd(),
+				Cli: this.obsidian_cli()
+			}, Sources + "\n" + PdfReadPolicy);
+		return reading_instructions(Work);
 	}
 
 	private host_cwd(): string

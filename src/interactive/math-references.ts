@@ -3,19 +3,28 @@ import type { SourceReference } from "../sources";
 import { markdown_blocks } from "../markdown-blocks";
 import { returned_pages } from "./pdf-reading";
 import { math_label, math_tokens, named_mentions } from "./math-labels";
+import type { Concept } from "./math-protocol";
 
-export interface MathLink { Label:string; Ref:SourceReference }
+export interface MathLink
+{
+	Label:string;
+	Ref:SourceReference;
+	Span?:SourceReference[];
+	Owner?:string;
+	Concept?:Concept;
+}
 
 // Associate mathematical names with explicitly cited, actually returned pages.
 // Never infer a dependency from proximity or the order in which tools ran.
-export function pdf_citations(Text:string, Pages:ReadonlyMap<number,SourceReference>):MathLink[]
+export function pdf_citations(Text:string, Pages:ReadonlyMap<number,SourceReference>, Conflicts?:Set<string>):MathLink[]
 {
 	if(!Pages.size || !/pdf/i.test(Text)) { return []; }
 	const Links:MathLink[]=[];
 	const Add=(Name:string, Page:number, Path?:string)=>
 	{
 		const Ref=Pages.get(Page), Label=math_label(Name);
-		if(!Ref || !Label || Path && Path!==Ref.Path && Path!==Ref.CurrentPath) { return; }
+		if(!Label) { return; }
+		if(!Ref || Path && Path!==Ref.Path && Path!==Ref.CurrentPath) { Conflicts?.add(Label);return; }
 		if(!Links.some(V=>V.Label===Label && V.Ref.Page===Page)) { Links.push({Label,Ref}); }
 	};
 	const Lines=Text.includes("`") || Text.includes("~~~") ?

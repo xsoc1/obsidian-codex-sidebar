@@ -2,8 +2,9 @@ import type { MathLink } from "./math-references";
 import { math_label, math_tokens } from "./math-labels";
 import type { RelationSpec } from "./structures";
 import type { SymbolSpec } from "./symbols";
+import type { RelationKind } from "./math-protocol";
 
-export interface Dependency { From:string; To:string; Evidence?:string; }
+export interface Dependency { From:string; To:string; Evidence?:string; Kind?:RelationKind; }
 export interface DependencyGraph { Links:Map<string,MathLink>; Edges:Dependency[]; }
 
 export function relation_source(Node:SymbolSpec,Links?:ReadonlyMap<string,MathLink>):MathLink|undefined
@@ -18,9 +19,10 @@ export function relation_source(Node:SymbolSpec,Links?:ReadonlyMap<string,MathLi
 // Match an entire affirmative clause. Co-occurrence, page order, hypotheses
 // about a possible proof, and a failed attempt never imply a directed edge.
 const List=String.raw`@(?:(?:[、和与及,，]|以及)@)*`;
-const Forward=new RegExp("^(?:再|又|并|进而|然后)?(?:由|从|根据|利用|依据|应用|用|结合)("+List+")(?:可|即可|可以|能|直接|就|便){0,2}(?:推出|推得|得到|得出|导出|证明|可知|可得|得)("+List+")$");
+const Forward=new RegExp("^(?:再|又|并|进而|然后)?(?:由|从|根据|利用|依据|应用|用|结合)("+List+")(?:可|即|即可|可以|能|直接|就|便){0,2}(?:推出|推得|得到|得出|导出|证明|可知|可得|得)("+List+")$");
 const Reverse=new RegExp("^("+List+")(?:中|的推导|的证明)?(?:直接|还|需|要|主要|同时|分别)?(?:需要|依赖于|依赖|用到|用了|使用|引用|基于|依据|来自|应用|利用|由)(?:了)?("+List+")(?:得到|推出|得出)?$");
 const Direct=new RegExp("^("+List+")(?:共同|一起|联合)?(?:推出|给出|可推出|用于证明|可得|用于)("+List+")$");
+const Corollary=new RegExp("^(@)(?:是|为)("+List+")的(?:直接)?(?:推论|结果)$");
 
 // Work only with aliases whose page and exact path already agree. A link
 // in another document must not lend authority to a homonymous theorem.
@@ -53,17 +55,20 @@ function assertion(Clause:string,Links:ReadonlyMap<string,MathLink>):[string[],s
 	for(const M of Tokens.sort((A,B)=>A.At-B.At || B.Raw.length-A.Raw.length))
 	{
 		if(M.At<Last) { continue; }
-		const Item=Links.get(M.Label);
+		// “定理 X 的证明用到…” may only have a citation to theorem X. A
+		// separately cited proof still keeps its own, more precise anchor.
+		const Item=Links.get(M.Label) ?? (M.Label.endsWith("的证明") && /^(?:用到|使用|用了|依赖)/.test(Line.slice(M.At+M.Raw.length).trimStart()) ?
+			Links.get(M.Label.slice(0,-3)) : undefined);
 		if(!Item || Names.length===10) { return; }
 		const Page=/^\s*[（(]\s*PDF\s*第\s*(\d+)\s*页\s*[）)]/i.exec(Line.slice(M.At+M.Raw.length));
 		if(Page && Number(Page[1])!==Item.Ref.Page) { return; }
 		Prepared+=Line.slice(Last,M.At)+"@";
-		Names.push(M.Label);
+		Names.push(Item.Label);
 		Last=M.At+M.Raw.length+(Page?.[0].length??0);
 	}
 	if(Names.length<2 || new Set(Names).size!==Names.length) { return; }
-	Prepared=(Prepared+Line.slice(Last)).replace(/\s+/g,"");
-	const ForwardMatch=Forward.exec(Prepared)??Direct.exec(Prepared),Match=ForwardMatch??Reverse.exec(Prepared);
+	Prepared=(Prepared+Line.slice(Last)).replace(/\s+/g,"").replace(/^在?证明@时[,，]?(?=用到|用了|使用|引用)/,"@");
+	const ForwardMatch=Forward.exec(Prepared)??Direct.exec(Prepared),Match=ForwardMatch??Reverse.exec(Prepared)??Corollary.exec(Prepared);
 	if(!Match) { return; }
 	const At=Match[1].split("@").length-1;
 	// Don't turn two parallel lists into a complete bipartite graph.

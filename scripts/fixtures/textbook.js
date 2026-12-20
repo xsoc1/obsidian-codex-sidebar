@@ -2,7 +2,7 @@
 // navigation gates, search and reviews use the compiled production code.
 window.testNetwork=async({Root,User,Answer,Session,View,Path,Width,wait,find})=>{
 	const Scope="local:"+crypto.randomUUID(),Version=User.Reading.PdfVersion;
-	const Pages=[45,17,4,9,10];
+	const Pages=[45,17,4,9,10,18];
 	User.Sources=Pages.map(Page=>({Id:"term-"+Page,Kind:"pdf",Purpose:"read",Host:"desktop-read",Path,PathExact:true,Page,
 		Version,VersionKind:"pdf-bytes",Mapping:"PDF页图",ImageKind:"page",CapturedAt:"test",Truncated:false}));
 	User.Reading={...User.Reading,Entries:Pages.map(Page=>({Kind:"pdf-image",Page,Outcome:"returned"}))};
@@ -20,6 +20,21 @@ window.testNetwork=async({Root,User,Answer,Session,View,Path,Width,wait,find})=>
 	const ReverseUse=Selector.value==="定理 3.4"&&Nodes().length===3;
 	const Bound=box.scrollWidth<=box.clientWidth+1&&Root.scrollWidth<=Width+1;
 	View.MessagesElement.scrollTop=View.MessagesElement.scrollHeight;
+	window.testProtocol=async()=>{
+		const nodes=[{id:"a",label:"定义 1.3",page:4},{id:"b",label:"引理 2.1",page:9},{id:"c",label:"引理 2.2",page:10},
+			{id:"d",label:"定理 3.4",page:17,through:18,aliases:["最佳逼近"],terms:["正交投影"],symbols:[{symbol:"T(f)",meaning:"最佳逼近系数"}]},
+			{id:"e",label:"式 (5.5)",page:45}];
+		const edges=[{from:"a",to:"b",kind:"basis"},{from:"b",to:"d",kind:"condition"},{from:"c",to:"d",kind:"basis"},{from:"d",to:"e",kind:"application"}];
+		Answer.Text="按定义 1.3，引理 2.1 保证配对正定。再用引理 2.2 的投影公式，就得到定理 3.4。代入数据，得到式 (5.5)。\n\n~~~codex-ui\n"+
+			JSON.stringify({schemaVersion:1,plots:[],symbols:[],math:{nodes,edges}})+"\n~~~";
+		View.refresh();await View.render_messages();await wait();
+		const network=find(".codex-answer-network"),Track=find(".codex-object-track");
+		network.open=true;Track.open=true;await wait();
+		View.MessagesElement.scrollTop=View.MessagesElement.scrollHeight;
+		return {Grounded:network.querySelectorAll(".codex-network-item").length===3 && network.textContent.includes("最佳逼近"),
+			Spans:Track.querySelector("button").textContent.includes("17–18"),NoJson:!!find(".codex-message-body pre[hidden]"),
+			NoOverflow:Root.scrollWidth<=Width+1};
+	};
 	const Info={Scope,Path,Version,Pages:46},Doc={...Info,check(){},labels:async()=>[{Actual:45,Number:43}],
 		outline:async()=>({has_bookmarks:true,outline:[{title:"第一章 线性空间",page:4,depth:0},{title:"第二章 投影",page:9,depth:0}]})};
 	const DB=new Sidebar.BookStore();
@@ -52,6 +67,29 @@ window.testNetwork=async({Root,User,Answer,Session,View,Path,Width,wait,find})=>
 		const Saved=await DB.read(Info);
 		return {Filtered:Filter,Reviewed:Saved.Data.Links.filter(E=>E.Confirmed).length===1,
 			NetworkFit:Modal.contentEl.scrollWidth<=Modal.contentEl.clientWidth+1};
+	};
+	window.editConcept=async()=>{
+		const Input=one(".codex-book-list input");
+		Input.value="之前那个关于最佳逼近的结论";
+		Input.dispatchEvent(new InputEvent("input",{isComposing:true}));
+		const Ime=Modal.contentEl.querySelectorAll(".codex-book-row").length===7;
+		Input.dispatchEvent(new CompositionEvent("compositionend"));
+		const Only=Modal.contentEl.querySelectorAll(".codex-book-row").length===1 && one(".codex-book-row").textContent.includes("定理 3.4");
+		await Click("检索词");
+		const Fields=one(".codex-concept-edit").querySelectorAll("input");
+		const Restored=Fields[0].value==="最佳逼近"&&Fields[2].value==="T(f)：最佳逼近系数";
+		Fields[0].value+="；最优逼近";
+		return {Ime,Only,ConceptRestored:Restored,BoxFit:one(".codex-concept-edit").scrollWidth<=one(".codex-concept-edit").clientWidth+1};
+	};
+	window.saveConcept=async()=>{
+		await Click("保存检索词");await Click("补录当前会话");
+		Modal.close();DB.close();await New();
+		const Field=one(".codex-book-list input");
+		const match=s=>{
+			Field.value=s;Field.dispatchEvent(new Event("input"));
+			return Modal.contentEl.querySelectorAll(".codex-book-row").length===1 && one(".codex-book-row").textContent.includes("定理 3.4");
+		};
+		return {Edited:match("最优逼近"),SymbolLookup:match("T(f)")};
 	};
 	window.finishBook=async()=>{
 		one(".codex-book-management").open=true;await Click("暂停本书索引");const Paused=(await DB.read(Info)).Paused;

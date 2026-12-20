@@ -51,6 +51,61 @@ test("sparse scans and a single right-aligned equation number do not invent a se
 	assert.equal(reading_object(L,Whole),undefined);
 });
 
+test("a local two-column exercise run does not split the full-width theorem underneath",()=>{
+	const s=sample();
+	for(const y of [70,100,130,160,400,435,470,510,550,590,630]) { s.line(55,y,530); }
+	for(const y of [205,245,285,325]) { s.line(72,y,205,18);s.line(355,y,205,18); }
+	const P=page_layout(s.image,[{text:"定理 3.4",x:110,y:410}]);
+	assert.equal(P.gutter,undefined);
+	const left=reading_object(P,tap(.18,.31))!,right=reading_object(P,tap(.78,.31))!;
+	assert.equal(left.column,"left");assert.equal(right.column,"right");
+	assert.ok(left.area.Width<=right.area.X);
+	const heading=reading_object(P,tap(.25,.51))!;
+	assert.equal(heading.area.Width,1);assert.equal(heading.label,"定理 3.4");
+});
+
+test("track joins consecutive displays to a visible statement, excludes the next one and stops at proof end",()=>{
+	const s=sample();
+	const Rows=["定理 3.4","证明","a=b (3.6)","=c (3.7)","=d (3.8)","证毕","定理 3.5"];
+	const Labels=Rows.map((text,I)=>{
+		const y=200+I*30;
+		s.line(65,y,452);
+		return {text,x:80,y:y+6};
+	});
+	const P=page_layout(s.image,Labels),S=reading_object(P,tap(.35,.37),"current")!;
+	assert.equal(S.tracking?.possible_owner,"定理 3.4");
+	assert.deepEqual(S.tracking?.equations,["式 3.6","式 3.7","式 3.8"]);
+	assert.ok(S.area.Y*800<=200 && (S.area.Y+S.area.Height)*800<380);
+	assert.equal(S.tracking?.at_bottom,false);
+});
+
+test("previous and next refer to the captured page, not the last call; refusals do not grant a region",async()=>{
+	const s=sample(),Calls:number[]=[];
+	for(const y of [20,75,102,124,155,630,665,691,720,789]) { s.line(59,y,470); }
+	const P=page_layout(s.image,[{text:"引理 1.2",x:80,y:161},{text:"定理 3.4",x:80,y:669}]);
+	const Lookup=(N:number)=>new PdfLookup({Path:"定理.pdf",Page:N,View:tap(.6,.85)},async()=>({
+		Version:"e".repeat(64),Pages:15,check(){},async image(){return "";},async text(){return "";},
+		async object(_,V,C,D){C();return reading_object(P,V,D);},
+		async focus(page,Rotation,Area){Calls.push(page);return {Url:"synthetic",Region:{...Area,Rotation,PageWidth:640,PageHeight:800,Scale:2}};}
+	}));
+	const R=Lookup(8);
+	const track=(Args:object,Vision=true)=>R.run({action:"track",...Args},Vision,()=>true);
+	const A=await track({direction:"previous"}),B=await track({direction:"next"}),C=await track({});
+	assert.deepEqual(Calls,[7,9,8]);
+	assert.ok(A.Refs[0].Region!.Y>.8);assert.ok(B.Refs[0].Region!.Y+B.Refs[0].Region!.Height<.2);
+	assert.match(entry_text(A.Entry,A.Refs),/第 7 页.*前页末段/);
+	assert.match(entry_text(B.Entry,B.Refs),/后页开头/);
+	assert.equal(C.Entry.Ref,C.Refs[0].Id);
+	assert.match((C.Result.contentItems[0] as {text:string}).text,/定理 3.4/);
+	await assert.rejects(track({direction:"prev"}),/方向/);
+	await assert.rejects(track({direction:"next",page:10}),/参数/);
+	await assert.rejects(track({x:.15}),/参数/);
+	await assert.rejects(track({},false),/图像/);
+	await assert.rejects(Lookup(1).run({action:"track",direction:"previous"},true,()=>true),/超出/);
+	await assert.rejects(Lookup(15).run({action:"track",direction:"next"},true,()=>true),/超出/);
+	assert.equal(Calls.length,3);R.close();
+});
+
 test("focus and nearby use the frozen layout, not client rectangles; a changed version discards late detection",async()=>{
 	const Seen:any[]=[],Layout=spread();let stale=false;
 	const R=new PdfLookup({Path:"两栏.pdf",Page:8,View:tap(.8)},async()=>({

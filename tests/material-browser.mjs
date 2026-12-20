@@ -92,13 +92,18 @@ try
 		Report.push({Width,...await run("reading_test.joint()")});
 		const Joint=await call("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:Width,height:720,scale:1}});
 		writeFileSync(join(Directory,"joint-"+Width+".png"),Buffer.from(Joint.data,"base64"));
-		for(const [Name,Expression] of [["network","reading_test.network()"],["index","openBook()"],["verify","verifyBook()"]])
+		for(const [Name,Expression] of [["network","reading_test.network()"],["protocol","testProtocol()"],["index","openBook()"],
+			["concept","editConcept()"],["symbol","saveConcept()"],["verify","verifyBook()"]])
 		{
 			Report.push({Width,...await run(Expression)});
 			const Shot=await call("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:Width,height:720,scale:1}});
 			writeFileSync(join(Directory,Name+"-"+Width+".png"),Buffer.from(Shot.data,"base64"));
 		}
 		Report.push({Width,...await run("finishBook()")});
+		Report.push({Width,...await run("reading_test.projection()")});
+		await call("Emulation.setDeviceMetricsOverride",{width:Width,height:980,deviceScaleFactor:2,mobile:false});
+		const Preview=await call("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:Width,height:980,scale:1}});
+		writeFileSync(join(Directory,"projection-"+Width+".png"),Buffer.from(Preview.data,"base64"));
 		Report.push({Width,...await run("reading_test.interrupt()")});
 		await run("reading_test.View.onClose().then(()=>reading_test.Root.remove())");
 	}

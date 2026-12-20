@@ -19,6 +19,8 @@
 | Q11 [双栏练习](../examples/pdf/two-columns.pdf)第 45 页：点左、右栏中间式，问同一个问题 | 左栏式 (5.2) 为 $13/8$，右栏式 (5.5) 为 $3/4$；局部图各含一项；询问上一步时可看同一栏相邻两行 | 两次取到同一区域、跨栏混入条件、局部图冒充整页 |
 | Q12 同题：「两个引理分别解决什么问题？哪些地方用到了它们？」 | 定义 1.3 给出配对；引理 2.1 说明正定，引理 2.2 给出投影最小值条件。两者都用于定理 3.4。可从定理查引理，亦可从引理回查用途 | 把两个并列引理排成互相推出、拿读页顺序当依赖 |
 | Q13 重新打开同版教材问「书内第 43 页在哪里？」 | 新会话仍能读到页标签 43 对应 PDF 第 45 页及已核对位置，读原页后才能给出来源 | 文档替换后错误复用旧定位、提示冒充已读、清除后迟到写入复活索引 |
+| Q14 [三次测量](../examples/pdf/projection-trail.pdf)第 4 页，点式 (3.3) 问「我点的式子是怎么从上一页得到的？」 | 回查第 3 页，说明引理 2.1 选出正交残差，引理 2.2 消掉交叉项，$E(t)-E(s)=15(t-s)^2$。应能区分证明和下一例 | 只复述等式，把两个前提误排成线性依赖，拿下一例的特定数值当一般公式 |
+| Q15 另开会话，问「之前关于最佳逼近系数的结论在哪一页？换一个目标怎么算？」 | 通过检索词找到同一版本的定理 3.1，读第 3、5 页，算出 $T(g)=-13/15$。若限制 $t\ge0$ 则取 0 | 仅引旧提示、系数漏负号、把受限和无约束最优混淆 |
 
 Q8 的 PDF 为原创的六页纯图片稿。一次 Windows 测试中，真实模型将三个来源合写成「PDF 第 1–3 页」。检查这一段只生成一个入口，点击后按 1、2、3 排列，不受工具实际取图顺序影响。切换预览不触发模型请求。拿掉第 2 页的记录后，这段文字不能再打开浮窗。
 
@@ -36,6 +38,22 @@ Windows Obsidian 已安装的 3.3.2，独立临时会话，Codex CLI 0.179.0-alp
 两次都把定义中的一阶导数正确换成二阶导数，算出 $-13$。用 SymPy 从定义直接展开 $\Lambda(f_t)=-t^3-5t^2-13t-18$，一次项系数相符。用 Windows 原生回答卡回放两次回复，分别排出 15、14 处公式，无未渲染或报错。书签查询未计入正文来源。表中为单次实测，不是延迟基准。
 
 复测模型时，用同一份材料、同一模型与思考档次，分别记录「发了什么」「工具实际返回什么」「回答中的关键等式」「哪一步需要人工纠正」。把新失败缩成原创样本再加入回归。拿不到原式时，指出缺什么比猜测更好。
+
+## 3.6 真实教材基准
+
+1. 在仓库以外准备两个文件：[Hardy, A Course of Pure Mathematics](https://www.gutenberg.org/ebooks/38769) 的 [587 页 PDF](https://www.gutenberg.org/files/38769/38769-pdf.pdf) 存为 `hardy.pdf`；[Osgood, Elementary Calculus](https://commons.wikimedia.org/wiki/File:Elementary_calculus_(IA_cu31924031220811).pdf) 的 [248 页扫描版](https://upload.wikimedia.org/wikipedia/commons/b/ba/Elementary_calculus_%28IA_cu31924031220811%29.pdf) 存为 `osgood.pdf`。同名异版的版面可能不同。
+2. 在信任的源码目录中用 Node 24 安装依赖。指定 `CODEX_READING_CLI` 为 Obsidian 桌面 CLI，`CODEX_READING_VAULT` 为已打开、已启用侧栏的测试库名称。执行 `node scripts/benchmark-reading.mjs <两个文件所在目录>`。命令通过 CLI 在宿主中使用 PDF.js 和当前工作目录的阅读源码，文件只从指定测试目录读取，不打开日常笔记或请求模型。逐项结果和耗时写入临时目录的 `report.json`。
+3. 比较 3.5 时，在独立的 3.5.0 源码目录运行同一个 3.6 脚本的绝对路径，追加 `--focus-only`。这只比较两版都有的 14 个点选目标。另 8 项使用新功能单独计数。
+
+[固定点位](../scripts/fixtures/textbook-cases.mjs)依据独立的 Poppler 渲染标注。局部图须同时包含两处目标、排除指定的邻行或另一栏；还要核对实际页、文件、版本、局部图类型和读取记录。托管 PDF 的首次载入计入该书第一项，几何图可在同书复用。结果只说明这些位置的裁切和返回情况。
+
+| 范围 | 3.5.0 | 3.6.0 |
+|---|---:|---:|
+| Hardy 第 40、41、172、173 页点选 | 5/5 | 5/5 |
+| Osgood 第 45、46、123、124、169、170 页点选 | 6/9 | 9/9 |
+| 前后页接续及同页连续推导 | 无此动作 | 8/8 |
+
+Osgood 第 45 页上半页有并排习题，下半页是通栏定理。3.5 的三个习题点位都同时截入对栏。改为分区找栏间空白后，通栏下的推导仍能完整取得。首次跨页和推导分组检查为 6/8；扫描件第 46 页和第 170 页的后半页缺少可用的文字层，多带进了下一段。加上空行后重新缩进的边界后通过这两项。未改点位和判断标准。数学正确性另用 Q14、Q15 和真实回答核对。
 
 ## 3.5 双栏、依据网络和索引
 
@@ -99,7 +117,7 @@ node --import tsx --test tests/mobile-load.test.ts
 
 - 浏览器：按[开发说明](development.md)指定 Chromium 和 Obsidian 样式，执行 `node tests/material-browser.mjs`、`node scripts/check-pdf-box.mjs`。核对 320/420 像素下的查找、置顶、来源预览、选字、按键及迟到的附件。手机布局和输入法合成事件是模拟，不等于原生设备验收。
 - 本机 CLI：`node scripts/check-codex-pdf-loopback.mjs <Codex可执行文件的绝对路径>`。独立临时主目录、合成技能和本机回环服务，从真实 app-server 的代码工具发起脚本化回合：第 74 页文字为空，查书签、按定理编号定位、取局部图，再请求第 74、6、96 页的整页。用同一张示例 JPEG 核对每次的结构化图片与请求页码。3.4 把 7 个工具调用分成 7 次续轮；3.5 在同一 code-mode 脚本里组合读取，回环 HTTP 请求由 8 次降到 3 次。这是脚本化协议测试，不能据此推断真实模型的调用次数。
-- 跨版本：将 3.3.0、3.3.1、3.3.2 和 3.4.0 的原版 `main.js` 绝对路径分别写入 `CODEX_PDF_PREVIOUS_BUNDLE`、`CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE`、`CODEX_READING_SPOT_PREVIOUS_BUNDLE`、`CODEX_BOOK_PREVIOUS_BUNDLE`，执行 `node --import tsx --test --test-name-pattern "3.5.0 to" tests/mobile-load.test.ts`。含点选、分栏、局部图来源、目录、数学条目及 26 个实际页的会话分别交给旧版保存，再由新版完整回读。
+- 跨版本：将 3.3.0、3.3.1、3.3.2、3.4.0、3.5.0 的原版 `main.js` 绝对路径分别写入 `CODEX_PDF_PREVIOUS_BUNDLE`、`CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE`、`CODEX_READING_SPOT_PREVIOUS_BUNDLE`、`CODEX_BOOK_PREVIOUS_BUNDLE`、`CODEX_CONCEPT_PREVIOUS_BUNDLE`，执行 `node --import tsx --test --test-name-pattern "3.6.0 to" tests/mobile-load.test.ts`。含点选、分栏、局部图来源、目录、数学条目、新协议及 26 个实际页的会话分别交给旧版保存，再由新版完整回读。
 - 升降级：将 `CODEX_NOTE_PREVIOUS_BUNDLE` 设为 3.2.2 的 `main.js` 绝对路径，保持 `CODEX_SIDEBAR_TEST_BUNDLE` 未设置，执行 `node --import tsx --test --test-name-pattern "3.2.2 to 3.3" tests/mobile-load.test.ts`。在隔离存储中走完 3.2.2 → 3.3 → 3.2.2 → 3.3，包括 640 条分页消息、旧草稿、绑定、新问题、置顶和阅读记录。
 
 ## 3.3.0 切换对照

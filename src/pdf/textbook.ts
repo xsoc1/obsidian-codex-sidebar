@@ -1,9 +1,15 @@
 import { heading_label, math_label } from "../interactive/math-labels";
 import type { DependencyGraph } from "../interactive/dependencies";
 import type { Bookmark } from "./outline";
+import { relation_kinds, valid_concept, type Concept, type RelationKind } from "../interactive/math-protocol";
+import { chapter_hint, find_concepts, join_concept, title_concept } from "./concepts";
 
-export interface Location { Label:string; Page:number; Via:"bookmark"|"text"|"answer"|"user"; Checked?:boolean; }
-export interface Link { From:string; To:string; Confirmed?:boolean; }
+export interface Location
+{
+	Label:string; Page:number; Via:"bookmark"|"text"|"answer"|"user"; Checked?:boolean;
+	Concept?:Concept; Curated?:boolean; Through?:number; Owner?:string;
+}
+export interface Link { From:string; To:string; Confirmed?:boolean; Kind?:RelationKind; }
 export interface Chapter { Title:string; Page:number; Depth:number; }
 export interface Printed { Actual:number; Number:number; }
 export interface BookIdentity { Scope:string; Path:string; Version:string; Pages:number; }
@@ -32,7 +38,10 @@ export function valid_book(B:BookIdentity,Data:BookData):boolean
 	if(!Data || Data.schemaVersion!==1 || Data.Version!==B.Version || Data.Pages!==B.Pages ||
 		!Array.isArray(Data.Locations) || Data.Locations.length>5000 ||
 		!Data.Locations.every(L=>L && typeof L.Label==="string" && L.Label.length<=72 && math_label(L.Label)===L.Label &&
-			page(L.Page) && ["bookmark","text","answer","user"].includes(L.Via) && (L.Checked===undefined || typeof L.Checked==="boolean")) ||
+			page(L.Page) && ["bookmark","text","answer","user"].includes(L.Via) && (L.Checked===undefined || typeof L.Checked==="boolean") &&
+			(L.Curated===undefined || typeof L.Curated==="boolean") && (L.Concept===undefined || valid_concept(L.Concept)) &&
+			(L.Through===undefined || page(L.Through) && L.Through>L.Page) &&
+			(L.Owner===undefined || typeof L.Owner==="string" && L.Owner.length<=78)) ||
 		!Array.isArray(Data.Chapters) || Data.Chapters.length>3000 ||
 		!Data.Chapters.every(C=>C && page(C.Page) && typeof C.Title==="string" && C.Title.length<=120 && Number.isSafeInteger(C.Depth)&&C.Depth>=0) ||
 		!Array.isArray(Data.PageLabels) || Data.PageLabels.length>B.Pages || !Data.PageLabels.every(printed) ||
@@ -40,6 +49,7 @@ export function valid_book(B:BookIdentity,Data:BookData):boolean
 	const Ids=new Set(Data.Locations.map(location_id));
 	return Ids.size===Data.Locations.length && Array.isArray(Data.Links) && Data.Links.length<=8000 &&
 		Data.Links.every(E=>E && Ids.has(E.From) && Ids.has(E.To) && E.From!==E.To &&
+			(E.Kind===undefined || typeof E.Kind==="string" && Object.hasOwn(relation_kinds,E.Kind)) &&
 			(E.Confirmed===undefined || typeof E.Confirmed==="boolean"));
 }
 
@@ -48,17 +58,24 @@ export function valid_book(B:BookIdentity,Data:BookData):boolean
 export function from_graph(Graph:DependencyGraph,Book:BookIdentity):BookDelta
 {
 	const Locations:Location[]=[], Ids=new Map<string,string>(), Links:Link[]=[];
-	for(const {Ref,Label} of Graph.Links.values())
+	for(const {Ref,Label,Span,Concept} of Graph.Links.values())
 	{
 		if(Ref.Kind!=="pdf" || !Ref.Page || Ref.Version!==Book.Version || (Ref.CurrentPath??Ref.Path)!==Book.Path ||
 			!Ref.PathExact || Ref.Purpose!=="read" || Ref.VersionKind!=="pdf-bytes") { continue; }
 		const L:Location={Label,Page:Ref.Page,Via:"answer"};
+		if(Span?.length && Span.every((R,I)=>R.Page===L.Page+I && R.Version===Book.Version && R.Path===Ref.Path)) { L.Through=Span.at(-1)!.Page; }
+		if(Concept) { L.Concept=Concept; }
 		Locations.push(L);Ids.set(Label,location_id(L));
+	}
+	for(const L of Locations)
+	{
+		const Parent=Graph.Links.get(L.Label)?.Owner;
+		if(Parent && Ids.has(Parent)) { L.Owner=Ids.get(Parent); }
 	}
 	for(const Edge of Graph.Edges)
 	{
 		const From=Ids.get(Edge.From),To=Ids.get(Edge.To);
-		if(From && To) { Links.push({From,To}); }
+		if(From && To) { Links.push({From,To,...(Edge.Kind?{Kind:Edge.Kind}:{})}); }
 	}
 	return {Locations,Links};
 }
@@ -73,9 +90,25 @@ export function from_outline(Items:Bookmark[]):BookDelta
 		if(!Title) { continue; }
 		Chapters.push({Title,Page:B.page,Depth:B.depth});
 		const Label=heading_label(Title);
-		if(Label) { Locations.push({Label,Page:B.page,Via:"bookmark"}); }
+		if(Label) { Locations.push({Label,Page:B.page,Via:"bookmark",Concept:title_concept(Title,Label)}); }
 	}
 	return {Chapters,Locations};
+}
+
+// 3.5 stored the complete bookmark title separately from its numbered
+// anchor. Reuse it on read, without a schema bump or opening any PDF page.
+export function restore_titles(Data:BookData)
+{
+	if(!Data.Chapters.length) { return; }
+	const Missing=new Map(Data.Locations.filter(L=>!L.Curated && !L.Concept).map(L=>[location_id(L),L]));
+	if(!Missing.size) { return; }
+	for(const C of Data.Chapters)
+	{
+		const Label=heading_label(C.Title),L=Label && Missing.get(Label+"@"+C.Page);
+		if(!L) { continue; }
+		const Concept=title_concept(C.Title,L.Label);
+		if(Concept) { L.Concept=Concept;Missing.delete(location_id(L)); }
+	}
 }
 
 export function merge_book(Data:BookData,Delta:BookDelta):void
@@ -85,16 +118,19 @@ export function merge_book(Data:BookData,Delta:BookDelta):void
 	for(const L of Delta.Locations??[])
 	{
 		const Id=location_id(L), Old=Loc.get(Id);
-		if(!Old || rank[Old.Via]<rank[L.Via])
-		{
-			Loc.set(Id,{Label:L.Label,Page:L.Page,Via:L.Via,...(Old?.Checked?{Checked:true}:{})});
-		}
+		const Next:Location=Old??{Label:L.Label,Page:L.Page,Via:L.Via};
+		if(rank[Next.Via]<rank[L.Via]) { Next.Via=L.Via; }
+		if(!Next.Curated && L.Concept) { Next.Concept=join_concept(Next.Concept,L.Concept); }
+		if(L.Through && (!Next.Through || Next.Through<L.Through)) { Next.Through=L.Through; }
+		if(L.Owner && !Next.Owner) { Next.Owner=L.Owner; }
+		Loc.set(Id,Next);
 	}
 	const Links=new Map(Data.Links.map(E=>[E.From+":"+E.To,E]));
 	for(const E of Delta.Links??[])
 	{
 		const Key=E.From+":"+E.To;
-		if(!Links.has(Key) && Loc.has(E.From) && Loc.has(E.To)) { Links.set(Key,{From:E.From,To:E.To}); }
+		if(!Links.has(Key) && Loc.has(E.From) && Loc.has(E.To))
+		{ Links.set(Key,{From:E.From,To:E.To,...(E.Kind?{Kind:E.Kind}:{})}); }
 	}
 	const Chapters=new Map(Data.Chapters.map(C=>[C.Page+":"+C.Title,C]));
 	for(const C of Delta.Chapters??[]) { Chapters.set(C.Page+":"+C.Title,{Title:C.Title,Page:C.Page,Depth:C.Depth}); }
@@ -127,12 +163,15 @@ export function printed_locations(Data:BookData,Printed:number)
 export function book_hints(Data:BookData,Page:number,Query?:string)
 {
 	const Cal=Data.Calibrations.find(P=>P.Actual===Page),Label=Data.PageLabels.find(P=>P.Actual===Page);
-	const Exact=Query && math_label(Query);
-	const Matches=Data.Locations.filter(L=>Exact ? L.Label===Exact : Query ? L.Label.includes(Query) : L.Page===Page);
-	const Related=new Set(Matches.map(location_id)),ById=new Map(Data.Locations.map(L=>[location_id(L),L]));
+	const Hits=Query ? find_concepts(Data.Locations,Query) :
+		Data.Locations.filter(L=>L.Page<=Page && (L.Through??L.Page)>=Page).map(Item=>({Item,Match:Item.Label}));
+	const Related=new Set(Hits.map(H=>location_id(H.Item))),ById=new Map(Data.Locations.map(L=>[location_id(L),L]));
 	const Edges=Data.Links.filter(E=>E.Confirmed && (Related.has(E.From)||Related.has(E.To))).slice(0,12);
 	const Compact=(L:Location)=>({name:L.Label,page:L.Page,via:L.Checked?"checked":L.Via});
 	return {printed:Cal?.Number??Label?.Number,number_source:Cal?"手动核对":Label?"PDF 页标签":undefined,
-		entries:Matches.slice(0,12).map(Compact),
-		confirmed:Edges.map(E=>({basis:Compact(ById.get(E.From)!),use:Compact(ById.get(E.To)!)}))};
+		entries:Hits.slice(0,12).map(({Item:L,Match})=>({...Compact(L),through:L.Through,chapter_hint:Query?chapter_hint(Data.Chapters,L.Page):undefined,
+			...(L.Owner && ById.has(L.Owner)?{owner:Compact(ById.get(L.Owner)!)}:{}),
+			...(Match!==L.Label?{matched:Match}:{}),aliases:L.Concept?.aliases?.slice(0,2),terms:L.Concept?.terms?.slice(0,3),
+			symbols:L.Concept?.symbols?.slice(0,2),...(L.Curated?{user_keywords:true}:{})})),
+		confirmed:Edges.map(E=>({basis:Compact(ById.get(E.From)!),use:Compact(ById.get(E.To)!),...(E.Kind?{kind:E.Kind}:{})}))};
 }

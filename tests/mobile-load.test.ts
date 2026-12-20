@@ -977,8 +977,9 @@ function desktop_snapshot(F:Awaited<ReturnType<typeof desktop_fixture>>)
 }
 
 for(const [Prior,Old] of [["3.3.0",process.env.CODEX_PDF_PREVIOUS_BUNDLE],["3.3.1",process.env.CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE],
-	["3.3.2",process.env.CODEX_READING_SPOT_PREVIOUS_BUNDLE],["3.4.0",process.env.CODEX_BOOK_PREVIOUS_BUNDLE]] as const)
-if(Old) test("3.5.0 to "+Prior+" and back: preserve focus, directory, long PDF receipts and page references",async()=>{
+	["3.3.2",process.env.CODEX_READING_SPOT_PREVIOUS_BUNDLE],["3.4.0",process.env.CODEX_BOOK_PREVIOUS_BUNDLE],
+	["3.5.0",process.env.CODEX_CONCEPT_PREVIOUS_BUNDLE]] as const)
+if(Old) test("3.6.0 to "+Prior+" and back: preserve focus, directory, long PDF receipts and page references",async()=>{
 	const New=process.env.CODEX_SIDEBAR_TEST_BUNDLE;
 	const {position_snapshot}=await import("../src/reading-position");
 	const Version="a".repeat(64),Path="原稿.pdf";
@@ -993,9 +994,11 @@ if(Old) test("3.5.0 to "+Prior+" and back: preserve focus, directory, long PDF r
 	const Context=position_snapshot(Path,"阅读",{Page:13,View:{Left:0,Top:.51,Right:1,Bottom:.93,Rotation:90,Point:{X:.5,Y:.725}}});
 	const Messages=[{Id:"q",Role:"user",TurnId:"t",Text:"证明",Context,
 		Reading:{...Reading,Entries:[...Reading.Entries,{Kind:"pdf-image",Outcome:"returned",Page:13,Partial:true,Column:"right",ObjectKind:"formula",Nearby:true},
-			{Kind:"pdf-search",Locator:true,Index:true,Outcome:"returned"}]},
+			{Kind:"pdf-search",Locator:true,Index:true,Outcome:"returned"},{Kind:"pdf-image",Page:13,Partial:true,
+				Outcome:"returned",Track:"current",Ref:"p13-focus"}]},
 		Sources:[...Sources,{...Sources[12],Id:"p13-focus",ImageKind:"region",Region,Truncated:true}]},
-		{Id:"a",Role:"assistant",TurnId:"t",Text:"见 PDF 第 1 页和 PDF 第 74 页。",CompletionStatus:"completed"}];
+		{Id:"a",Role:"assistant",TurnId:"t",Text:"见 PDF 第 1 页和 PDF 第 74 页。定理 3.4。\n~~~codex-ui\n"+
+			JSON.stringify({schemaVersion:1,plots:[],symbols:[],math:{nodes:[{id:"m",label:"定理 3.4",page:1,aliases:["投影"]}],edges:[]}})+"\n~~~",CompletionStatus:"completed"}];
 	let Saved;
 	for(const Bundle of [New,Old,New])
 	{

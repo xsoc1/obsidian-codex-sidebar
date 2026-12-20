@@ -11,22 +11,140 @@ import { neighbours } from "../src/interactive/dependencies";
 import { earlier_citations } from "../src/interactive/math-references";
 import { returned_pages } from "../src/interactive/pdf-reading";
 import type { ChatMessage } from "../src/history";
+import { interactive_output, validate_interactive } from "../src/interactive/protocol";
+import { reading_instructions } from "../src/interactive/rules";
+import { client_instructions, DefaultInstructions, snapshot_instructions } from "../src/prompt";
+import { find_concepts } from "../src/pdf/concepts";
 
 const Identity={Scope:"device:vault",Version:"d".repeat(64),Path:"教材/投影.pdf",Pages:46};
 const A="定义 1.3（PDF 第 4 页）",B="引理 2.1（PDF 第 9 页）",C="引理 2.2（PDF 第 10 页）",
  D="定理 3.4（PDF 第 17 页）",E="式 (5.5)（PDF 第 45 页）";
 const Prose="由"+A+"得到"+B+"，再由"+B+"和"+C+"推出"+D+"。利用"+D+"得到"+E+"。";
 const Reply:ChatMessage={Id:"a",TurnId:"a",Role:"assistant",Phase:"final_answer",Text:Prose,CompletionStatus:"completed"};
-function question():ChatMessage
+function question(Observed=[45,17,9,4,10]):ChatMessage
 {
  const U:ChatMessage={Id:"u",TurnId:"a",Role:"user",Text:"PRIVATE_QUESTION",Reading:{Mode:"local",schemaVersion:1,Entries:[]},Sources:[]};
- for(const Page of [45,17,9,4,10]){
+ for(const Page of Observed){
   record_read(U,{Kind:"pdf-image",Page,Outcome:"returned"},Identity.Version);
   U.Sources!.push({Kind:"pdf",Id:"page"+Page,Host:"desktop-read",Page,ImageKind:"page",Path:Identity.Path,PathExact:true,Version:Identity.Version,
    Purpose:"read",VersionKind:"pdf-bytes",CapturedAt:"time",Truncated:false});
  }
  return U;
 }
+
+const Passage="引理 2.1 保证配对正定，再用引理 2.2 的投影公式，就得到定理 3.4。式 (3.6) 是其中的第二步。";
+const Network={
+ nodes:[
+  {id:"inner",label:"引理 2.1",page:9,terms:["内积","正定性"]},
+  {id:"proj",label:"引理 2.2",page:10,aliases:["一维投影"]},
+  {id:"best",label:"定理 3.4",page:17,through:19,aliases:["最佳逼近","最优逼近"],terms:["距离最小","误差最小"],symbols:[{symbol:"T(f)",meaning:"最佳逼近系数"}]},
+  {id:"step",label:"式 (3.6)",page:18,owner:"best"}
+ ],
+ edges:[
+  {from:"inner",to:"best",kind:"condition",reason:"提供正定性"},
+  {from:"proj",to:"best",kind:"basis"},{from:"best",to:"step",kind:"application"}
+ ]
+};
+const protocol=(Map:unknown,Text=Passage)=>Text+"\n\n~~~codex-ui\n"+JSON.stringify({schemaVersion:1,symbols:[],plots:[],math:Map})+"\n~~~";
+
+test("the same typed protocol is offered for local and API chat, independently of saved instructions",()=>{
+ for(const W of [client_instructions(DefaultInstructions,null),snapshot_instructions("保留语气","",true)]){
+  const Text=reading_instructions(W);
+  assert.match(Text,/focus\/math 是可选字段/);assert.equal(Text.split("教材导航 math").length,2);
+  const Example=Text.split("示例（不要套用页码）：")[1].split("\n")[0];
+  assert.equal(validate_interactive(JSON.parse(Example)).math?.edges.length,2);
+ }
+ assert.doesNotMatch(DefaultInstructions,/教材导航 math/);
+ assert.equal(reading_instructions("原文保持"),"原文保持");
+});
+
+test("typed dependencies span only pages read this turn and keep a formula with its owner",()=>{
+ const U=question([9,10,17,18,19]),Text=protocol(Network);
+ const graph=math_navigation(Text,U,U.Sources!);
+ assert.equal(math_navigation(Passage,U,U.Sources!).Edges.length,0);
+ assert.deepEqual(graph.Edges.map(E=>E.Kind),["condition","basis","application"]);
+ assert.deepEqual(graph.Links.get("定理 3.4")?.Span?.map(R=>R.Page),[17,18,19]);
+ assert.equal(graph.Links.get("式 3.6")?.Owner,"定理 3.4");
+ const V=question([9,10,17,19]);
+ assert.equal(math_navigation(Text,V,V.Sources!).Edges.length,0);
+ const Conflict=math_navigation(protocol(Network,D.replace("17","9")+"。"+Passage),U,U.Sources!);
+ assert.equal(Conflict.Edges.length,0);
+ assert.equal(math_navigation(protocol(Network,D.replace("17","47")+"。"+Passage),U,U.Sources!).Edges.length,0);
+ assert.equal(math_navigation(protocol(Network,Passage.replace("引理 2.1","正定性")+"\n~~~text\n引理 2.1\n~~~"),U,U.Sources!).Edges.length,2);
+ assert.equal(math_navigation(protocol(Network,Passage.replace("式 (3.6)","$$a=b\\tag{3.6}$$")),U,U.Sources!).Edges.length,3);
+ assert.equal(math_navigation(protocol(Network,Passage.replace("引理 2.1","正定性")),U,U.Sources!).Edges.length,2);
+ const Older=message_index(U,{...Reply,Text:"定理 3.4（最佳逼近）（PDF 第 17 页）。"},Identity);
+ assert.deepEqual(Older.Locations?.[0].Concept?.aliases,["最佳逼近"]);
+ assert.deepEqual(message_index(U,{...Reply,Text,CompletionStatus:"interrupted"},Identity),{});
+});
+
+test("broken endpoints, cycles, injected actions and truncated math never become navigation",()=>{
+ const {nodes,edges}=Network;
+ for(const Bad of [
+  {nodes,edges:[{...edges[0],from:"missing"}]}, {nodes,edges:[{...edges[0],kind:"run"}]},
+  {nodes,edges:[...edges,{from:"step",to:"inner",kind:"step"}]},
+  {nodes,edges,write:"bad"}, {nodes:[{...nodes[0],path:"other.pdf"}],edges:[]},
+  {nodes:[{...nodes[0],terms:["<script>alert(1)</script>"]}],edges:[]},
+  {nodes:[nodes[0],nodes[0]],edges:[]},{nodes:[{...nodes[0],through:1}],edges:[]},
+  {nodes:[nodes[0],{...nodes[3],owner:"inner"}],edges:[]}
+ ]) { assert.equal(interactive_output(protocol(Bad),true).Status,"invalid"); }
+ assert.equal(interactive_output(protocol(Network).slice(0,-3),true).Status,"invalid");
+ assert.equal(interactive_output(protocol(Network),false).Status,"pending");
+});
+
+test("a new session recalls aliases, notation, chapter and an actual page interval but receives no new source",async()=>{
+ const Factory=new IDBFactory(),DB=new BookStore(Factory),U=question([9,10,17,18,19]);
+ const B=new BookTurn(DB,Identity.Scope,Identity.Path,S=>assert.fail(S));
+ const doc={...Identity,check(){},async text(){throw Error("unrequested read");},async image(){throw Error("unrequested image");}};
+ await B.start(doc,()=>{});await B.complete(U,{...Reply,Text:protocol(Network)});DB.close();
+ const Fresh=new BookStore(Factory),Lease=await Fresh.read(Identity);
+ const Index=Lease.Data;
+ assert.equal(Index.Links.length,3);
+ assert.equal(Index.Links[0].Kind,"condition");
+ assert.equal(Index.Links[0].Confirmed,undefined);
+ assert.doesNotMatch(JSON.stringify(Index),/提供正定性|第二步|PRIVATE/);
+ for(const Query of ["之前那个关于最佳逼近的结论","最优逼近","误差最小","T(f)","$T(f)$","最佳逼近系数"]){
+  assert.equal(find_concepts(Index.Locations,Query)[0]?.Item.Page,17,Query);
+ }
+ for(const Q of ["t(f)","定理 3.40","正定性定理 99","完全无关"]) { assert.equal(find_concepts(Index.Locations,Q).length,0,Q); }
+ const Lookup=new PdfLookup({Path:Identity.Path,Page:18},async()=>doc,undefined,new BookTurn(Fresh,Identity.Scope,Identity.Path,()=>{}));
+ const data=async(arguments_:unknown)=>{
+  const r=await Lookup.run(arguments_,false,()=>true);assert.equal(r.Refs.length,0);
+  return JSON.parse((r.Result.contentItems[0] as {text:string}).text);
+ };
+ const H=await data({action:"index"});
+ assert.equal(H.entries[0].through,19);assert.equal(H.entries[1].owner.name,"定理 3.4");
+ assert.equal((await data({action:"locate",query:"之前那个关于最佳逼近的结论"})).locations[0].page,17);
+ assert.equal((await data({action:"index",query:"T(f)"})).entries[0].matched,"T(f)：最佳逼近系数");
+ await Fresh.update(Lease,D=>{const L=D.Locations[2];L.Curated=true;L.Concept={aliases:["正交逼近"]};});
+ const M=await Fresh.merge(Lease,message_index(U,{...Reply,Text:protocol(Network)},Identity));
+ assert.equal(find_concepts(M.Data.Locations,"正交逼近").length,1);
+ assert.equal(find_concepts(M.Data.Locations,"误差最小").length,0);
+ assert.equal((await Fresh.read({...Identity,Version:"8".repeat(64)})).Data.Locations.length,0);
+ Lookup.close();Fresh.close();
+});
+
+test("3.5 bookmark titles, chapter-specific names and symbolic aliases remain distinct in a reopened book",async()=>{
+ const Factory=new IDBFactory(),Old=new BookStore(Factory);
+ const Base=await Old.read(Identity);
+ await Old.update(Base,D=>{
+  D.Chapters=[{Title:"第二章 投影",Page:4,Depth:0},{Title:"定理 1.1 最佳逼近",Page:7,Depth:1},
+   {Title:"第三章 误差",Page:16,Depth:0},{Title:"定理 1.1（最佳逼近）",Page:23,Depth:1}];
+  D.Locations=[{Label:"定理 1.1",Page:7,Via:"bookmark",Checked:true},{Label:"定理 1.1",Page:23,Via:"bookmark"}];
+ });
+ Old.close();
+ const Fresh=new BookStore(Factory),B=await Fresh.read(Identity);
+ const Hits=book_hints(B.Data,4,"最佳逼近").entries;
+ assert.deepEqual(Hits.map(H=>[H.page,H.chapter_hint]),[[7,"第二章 投影"],[23,"第三章 误差"]]);
+ assert.ok(B.Data.Locations[0].Checked);
+ const Terms=await Fresh.update(B,D=>{
+  D.Locations[0].Concept={symbols:[{symbol:"\\Phi",meaning:"投影算子"}]};
+  D.Locations[1].Concept={symbols:[{symbol:"φ",meaning:"误差函数"}]};
+ });
+ assert.deepEqual(find_concepts(Terms.Data.Locations,"Φ").map(H=>H.Item.Page),[7]);
+ assert.deepEqual(find_concepts(Terms.Data.Locations,"$\\phi$").map(H=>H.Item.Page),[23]);
+ Fresh.close();
+});
 
 test("ordinary prose forms a linear preview or a branching graph with prerequisites and reverse uses, not co-occurrence",()=>{
  const U=question(), nav=(T:string)=>math_navigation(T,U,U.Sources!);
@@ -47,6 +165,18 @@ test("ordinary prose forms a linear preview or a branching graph with prerequisi
   assert.equal(nav(t).Edges.length,0,t);
  }
  assert.equal(message_index(U,{...Reply,CompletionStatus:"interrupted"},Identity).Links,undefined);
+});
+
+test("equivalent proof sentences keep both premises without turning a proof heading into a separate use",()=>{
+ const U=question(), intro=B+"。"+C+"。"+D+"。\n";
+ const read=(sentence:string)=>message_index(U,{...Reply,Text:intro+sentence},Identity).Links?.map(E=>E.From+"→"+E.To);
+ for(const sentence of [
+  "由引理 2.1 和引理 2.2 推出定理 3.4。","定理 3.4 的证明用到了引理 2.1 和引理 2.2。",
+  "证明定理 3.4 时，用到了引理 2.1 和引理 2.2。","结合引理 2.1 与引理 2.2 即得定理 3.4。",
+  "定理 3.4 是引理 2.1 和引理 2.2 的直接推论。","引理 2.1 和引理 2.2 共同推出定理 3.4。"
+ ]) { assert.deepEqual(read(sentence),["引理 2.1@9→定理 3.4@17","引理 2.2@10→定理 3.4@17"],sentence); }
+ for(const t of ["证明定理 3.4 时，不用引理 2.1。","定理 3.4 不是引理 2.1 的推论。","证明定理 3.4 时，可以用引理 2.1 吗？"])
+ { assert.deepEqual(read(t),[]); }
 });
 
 test("a validated dependency map can join cited pages, but arbitrary diagrams, unseen endpoints and contradictory page labels cannot",()=>{

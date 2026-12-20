@@ -10,6 +10,7 @@ import { attach_followup_comparison } from "./followup-comparison-modal";
 import { ExplanationActionBar, explanation_draft, type ExplanationAction } from "./explanation-actions";
 import type { ChatMessage } from "./history";
 import { sidebar_panel, reveal_sidebar_panel, type SidebarPanel } from "./sidebar-layout";
+import { sidebar_appearance } from "./sidebar-appearance";
 import { SidebarContextPanel } from "./sidebar-context-panel";
 import { display_spot, watch_spot } from "./pdf/spot-view";
 import { observe_sidebar_footer } from "./sidebar-footer";
@@ -197,7 +198,7 @@ export class CodexView extends ItemView
 		this.NavigationSummary = Title.createSpan();
 		this.ConnectionLight = Summary.createSpan({cls:"codex-connection-light"});
 		const Header = Navigation.Body.createDiv({ cls: "codex-header" });
-		this.button(Header, "新会话", () => void this.Owner.choose_session());
+		const New=this.button(Header, "新会话", () => void this.Owner.choose_session());
 		this.CheckButton = this.button(Header, "环境检查", () => void this.Owner.diagnose_environment());
 		this.ReconnectButton = this.button(Header, "手动重连", () => void this.Owner.reconnect());
 		this.ConnectionRow = Navigation.Body.createDiv({ cls: "codex-connection-picker" });
@@ -273,8 +274,9 @@ export class CodexView extends ItemView
 		this.CatalogElement = Composer.createDiv({ cls: "codex-catalog-status" });
 		this.UsageKey = "";
 		this.UsageElement = OptionsPanel.Body.createDiv({ cls: "codex-usage" });
-		this.ComposePanel = Panel(Composer, "codex-send-tools", "提问与发送");
-		this.Input = this.ComposePanel.Body.createEl("textarea", { attr: { placeholder: "随时提问... Enter 提问, Shift+Enter 换行" } });
+		const Dock=Composer.createDiv({cls:"codex-dock"});
+		this.ComposePanel = Panel(Dock, "codex-send-tools", "提问与发送");
+		this.Input = this.ComposePanel.Body.createEl("textarea", { attr: { placeholder: "继续提问…", "aria-keyshortcuts":"Enter Shift+Enter" } });
 		if(PreviousText && PreviousKey === this.draft_key()) { this.Input.value = PreviousText; }
 		accessible_name(this.Input, "向 Codex 提问");
 		this.DraftStatus = this.ComposePanel.Body.createDiv({ cls: "codex-draft-state", attr: { role: "status" } });
@@ -286,6 +288,10 @@ export class CodexView extends ItemView
 		this.button(this.SkillHelp,"配置 API",()=>this.Owner.open_api_setup());
 		const Actions = this.ComposePanel.Body.createDiv({ cls: "codex-compose-actions" });
 		this.ComposeActions = new ComposerActions(Actions, this.Input, Mode => void this.send_input(Mode), () => void this.Owner.stop_turn());
+		sidebar_appearance({Root,Toolbar,Header,Session:Summary,Light:this.ConnectionLight,New,
+			Reconnect:this.ReconnectButton,Dock,Options:OptionsPanel.Details!},this.app.vault.getName(),()=>{
+			this.refresh_controls();this.refresh_connections();this.refresh_compose_summary();
+		});
 		const CaptureAnswer = () => this.capture_answer_selection();
 		this.ExplanationBar?.dispose();
 		this.ExplanationBar = new ExplanationActionBar(Root, (Action, Quote) => this.explain_selection(Action, Quote));
@@ -353,7 +359,8 @@ export class CodexView extends ItemView
 		if(this.QuoteValue === Quote && this.QuoteCommitted === !!this.Owner.AnswerQuote) { return; }
 		this.QuoteValue = Quote; this.QuoteCommitted = !!this.Owner.AnswerQuote;
 		this.QuoteElement.hidden = !Quote;
-		this.Input.placeholder = this.Owner.AnswerQuote ? "针对选中的回答继续提问... Enter 提问, Shift+Enter 换行" : "随时提问... Enter 提问, Shift+Enter 换行";
+		this.Input.placeholder = this.Owner.AnswerQuote ? "追问选段 · Enter 提问" :
+			Platform.isMobile ? "继续提问…" : "Enter 提问，Shift+Enter 换行";
 		this.QuoteElement.empty();
 		if(!Quote)
 		{
@@ -398,7 +405,8 @@ export class CodexView extends ItemView
 	private refresh_compose_summary(): void
 	{
 		const Summary = this.ComposePanel?.Summary;
-		const Label = this.Input.value.trim() ? "提问与发送 · 有草稿" : this.Owner.AnswerQuote ? "提问与发送 · 已引用" : "提问与发送";
+		const State=this.Input.value.trim()?"有草稿":this.Owner.AnswerQuote?"已引用":"";
+		const Label = State ? (this.ComposePanel?.Details?.closest(".is-native-compact")?"提问":"提问与发送")+" · "+State : "提问与发送";
 		if(Summary && Summary.textContent !== Label) { Summary.setText(Label); }
 	}
 
@@ -442,7 +450,23 @@ export class CodexView extends ItemView
 		const AllowUltra = this.Owner.supports_ultrafast?.() ?? false;
 		const Available = speed_options(Selected, AllowUltra), SpeedAvailable = Available.includes(Speed);
 		const SpeedText = !SpeedAvailable ? `${speed_label(Speed)}（不可用）` : speed_label(Speed);
-		this.OptionsSummary?.setText(`模型与选项 · ${[Settings.Model || (Setup ? "待配置 API" : "加载中"), Settings.Effort, !Alternate && Speed !== "default" ? SpeedText : ""].filter(Boolean).join(" / ")}`);
+		const Model=Settings.Model || (Setup ? "待配置 API" : "加载中");
+		const Run=[Settings.Effort,!Alternate && Speed!=="default"?SpeedText:""].filter(Boolean).join(" / ");
+		const Compact=this.contentEl.classList.contains("is-native-compact");
+		const Summary=this.OptionsSummary;
+		const SummaryText="模型与选项 · "+Model+(Run?" / "+Run:"");
+		if(Summary && Summary.dataset.label!==(Compact?"compact:":"")+SummaryText)
+		{
+			Summary.dataset.label=(Compact?"compact:":"")+SummaryText;
+			if(Compact)
+			{
+				Summary.empty();
+				Summary.createSpan({text:"模型与选项 · ",cls:"codex-sr-only"});
+				Summary.createSpan({text:Model,cls:"codex-model-name"});
+				if(Run) { Summary.createSpan({text:Run,cls:"codex-model-run"}); }
+			}
+			else { Summary.setText(SummaryText); }
+		}
 		const ModelOptions = this.Owner.Models.map(Value => ({ Value: Value.model, Label: Value.displayName }));
 		if(Settings.Model && !ModelOptions.some(Value => Value.Value === Settings.Model))
 		{
@@ -523,7 +547,8 @@ export class CodexView extends ItemView
 	{
 		if(this.ReconnectButton)
 		{
-			this.ReconnectButton.setText(this.Owner.needs_api_setup ? "配置 API" : "手动重连");
+			this.ReconnectButton.setText(this.Owner.needs_api_setup ? "配置 API" :
+				this.contentEl.classList.contains("is-native-compact")?"重连":"手动重连");
 			this.ReconnectButton.disabled=this.input_blocked() && this.Owner.RuntimeState?.Stage!=="submission-unknown" || this.Owner.Busy;
 		}
 		if(this.CheckButton) { this.CheckButton.disabled=this.input_blocked() || this.Owner.needs_api_setup; }

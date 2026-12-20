@@ -7,7 +7,9 @@ import { heading_label, math_label } from "../interactive/math-labels";
 import type { PdfReadDocument } from "./lookup";
 import type { BookStore } from "./book-store";
 import type { PdfReader } from "./reader";
-import { calibrate, from_outline, location_id, merge_book, printed_locations, type BookSnapshot } from "./textbook";
+import { calibrate, from_outline, location_id, merge_book, printed_locations, type BookSnapshot, type Location } from "./textbook";
+import { chapter_hint, find_concepts, keywords } from "./concepts";
+import { term } from "../interactive/math-protocol";
 import { message_index } from "./book-turn";
 
 interface BookOptions
@@ -84,12 +86,12 @@ export class TextbookDialog extends Modal
 		catch(E) { this.Status.setText(error_text(E)); }
 		finally { this.Busy=false;this.Body.removeAttribute("aria-busy"); }
 	}
-	private openPage(Page:number,Trigger:HTMLElement)
+	private openPage(Page:number,Trigger:HTMLElement,Through?:number)
 	{
 		try
 		{
 			this.check();
-			this.Preview.textbook(this.Options.Path,this.Book.Version,Page,Trigger);
+			this.Preview.textbook(this.Options.Path,this.Book.Version,Page,Trigger,Through);
 		}
 		catch(E) { this.Status.setText(error_text(E)); }
 	}
@@ -152,10 +154,11 @@ export class TextbookDialog extends Modal
 		{
 			const Graph=this.Body.createDiv({cls:"codex-book-network"});
 			Graph.createDiv({cls:"codex-reading-hint",text:Edges.length ? Edges.length+" 条关系 · 已核对 "+Edges.filter(E=>E.Confirmed).length+" 条" : "暂时没有明确的依赖。可在条目中补录当前会话。"});
-			const Entries=Data.Locations.map(L=>({Id:location_id(L),Label:L.Label,Place:"第 "+L.Page+" 页"}));
-			const Places=new Map(Entries.map((E,I)=>[E.Id,Data.Locations[I].Page]));
+			const Places=new Map(Data.Locations.map(L=>[location_id(L),L]));
+			const Entries=Data.Locations.map(L=>({Id:location_id(L),Label:L.Label,Place:"第 "+L.Page+(L.Through?"–"+L.Through:"")+" 页",
+				Hint:[L.Owner && Places.get(L.Owner)?.Label,L.Concept?.aliases?.[0]??L.Concept?.terms?.[0]].filter(Boolean).join(" · ")}));
 			render_network(Graph,Entries,Edges,{
-				Open:(Id,B)=>this.openPage(Places.get(Id)!,B),
+				Open:(Id,B)=>{ const L=Places.get(Id)!;this.openPage(L.Page,B,L.Through); },
 				Review:(Root,E)=>{
 					if(Book.Paused) { return; }
 					const Edge=Edges.find(Link=>Link.From===E.From && Link.To===E.To)!;
@@ -187,27 +190,42 @@ export class TextbookDialog extends Modal
 	{
 		const {Store}=this.Options,Book=this.Book,Data=Book.Data;
 		const Table=this.Body.createDiv({cls:"codex-book-list"});
-		const Input=Table.createEl("input",{type:"search",attr:{placeholder:"名称、式号或 PDF 页码"}});
+		const Input=Table.createEl("input",{type:"search",attr:{placeholder:"概念、符号、式号或页码"}});
 		accessible_name(Input,"查教材条目");
 		Input.value=this.Filter;
 		const Rows=Table.createDiv();
+		const ById=new Map(Data.Locations.map(L=>[location_id(L),L]));
+		const Captions=new Map(Data.Chapters.map(C=>[(heading_label(C.Title)??C.Title)+"@"+C.Page,C.Title]));
+		const Terms=Data.Locations.map(L=>({Title:Captions.get(location_id(L))??L.Label,Page:L.Page,Item:L}));
+		const Names=new Set(Terms.map(L=>L.Title+"@"+L.Page));
+		const All=[...Terms,...Data.Chapters.filter(C=>!Names.has(C.Title+"@"+C.Page)).map(C=>({Title:C.Title,Page:C.Page,Item:undefined}))];
 		const Draw=()=>{
 			Rows.empty();
 			const Origin={answer:"曾引用",text:"文字层",bookmark:"书签",user:"已核对"};
-			const Captions=new Map(Data.Chapters.map(C=>[(heading_label(C.Title)??C.Title)+"@"+C.Page,C.Title]));
-			const Terms=Data.Locations.map(L=>({Title:Captions.get(location_id(L))??L.Label,Page:L.Page,Tag:L.Checked?"已核对":Origin[L.Via],Item:L}));
-			const Names=new Set(Terms.map(L=>L.Title+"@"+L.Page));
 			const Needle=this.Filter.toLowerCase().replace(/\s+/g,"");
-			const Entries=[...Terms,...Data.Chapters.filter(C=>!Names.has(C.Title+"@"+C.Page)).map(C=>({Title:C.Title,Page:C.Page,Tag:"目录",Item:undefined}))]
-				.filter(R=>R.Title.toLowerCase().replace(/\s+/g,"").includes(Needle) || String(R.Page)===Needle)
-				.sort((A,B)=>A.Page-B.Page);
+			const Hits=new Map(find_concepts(Data.Locations,this.Filter).map(H=>[H.Item,H]));
+			const Score=(L?:Location)=>L?Hits.get(L)?.Score??0:0;
+			const Entries=All.filter(R=>Score(R.Item) || R.Title.toLowerCase().replace(/\s+/g,"").includes(Needle) ||
+				String(R.Page)===Needle || R.Item?.Through && Number(Needle)>R.Page && Number(Needle)<=R.Item.Through)
+				.sort((A,B)=>Score(B.Item)-Score(A.Item) || A.Page-B.Page);
 			if(!Entries.length) { Rows.createDiv({cls:"codex-book-empty",text:this.Filter?"没有匹配条目":"阅读后会积累同版位置。也可以先读取目录。"}); }
 			for(const E of Entries.slice(0,this.Limit))
 			{
 				const Row=Rows.createDiv({cls:"codex-book-row"});
-				const Open=button(Row,E.Title,()=>this.openPage(E.Page,Open));
-				Open.createSpan({text:E.Tag+" · 第 "+E.Page+" 页"});
 				const Item=E.Item;
+				const Match=Item && Hits.get(Item)?.Match;
+				const Topic=Item && (Match && Match!==Item.Label?Match:keywords(Item.Concept)[0]);
+				const Parent=Item?.Owner && ById.get(Item.Owner);
+				const Tag=Item?(Item.Checked?"已核对":Origin[Item.Via]):"目录";
+				const Open=button(Row,E.Title,()=>this.openPage(E.Page,Open,Item?.Through));
+				const Place="第 "+E.Page+(Item?.Through?"–"+Item.Through:"")+" 页";
+				const OriginLine=Open.createSpan({text:Place});
+				OriginLine.createSpan({cls:"codex-book-origin",text:" · "+Tag});
+				const Hint=[Parent && Parent.Label,Topic && !E.Title.includes(Topic) && Topic].filter(Boolean).join(" · ");
+				if(Hint) { Open.createSpan({text:Hint}); }
+				const Chapter=Item && Hits.size>1 && chapter_hint(Data.Chapters,E.Page);
+				if(Chapter) { Open.createSpan({text:Chapter}); }
+				if(Item && !Book.Paused) { this.conceptEditor(Row,Item); }
 				if(!Book.Paused && Item && Item.Via!=="user")
 				{
 					button(Row,Item.Checked?"撤销核对":"核对无误",()=>void this.run(()=>Store.update(Book,D=>{
@@ -224,6 +242,7 @@ export class TextbookDialog extends Modal
 						const Confirm=button(Row,"移除条目和连线",()=>void this.run(()=>Store.update(Book,D=>{
 							const Id=location_id(Item);
 							D.Locations=D.Locations.filter(L=>location_id(L)!==Id);
+							for(const L of D.Locations) { if(L.Owner===Id) { delete L.Owner; } }
 							D.Links=D.Links.filter(L=>L.From!==Id && L.To!==Id);
 						}),"已移除本机标记和相关连线"));
 					});
@@ -231,13 +250,54 @@ export class TextbookDialog extends Modal
 			}
 			if(Entries.length>this.Limit) { button(Rows,"查看更多",()=>{ this.Limit+=32;Draw(); }); }
 		};
-		Input.addEventListener("input",()=>{ this.Filter=Input.value;this.Limit=32;Draw(); });Draw();
+		const Search=()=>{ this.Filter=Input.value;this.Limit=32;Draw();Rows.scrollTop=0; };
+		Input.addEventListener("input",E=>{ if(!(E as InputEvent).isComposing) { Search(); } });
+		Input.addEventListener("compositionend",Search);Draw();
 		if(!Book.Paused)
 		{
 			const Actions=this.Body.createDiv({cls:"codex-book-tools"});
 			button(Actions,this.Next?"继续读目录":"读取目录",()=>void this.run(()=>this.directory(),"已从本机 PDF 读取书签与页标签"));
 			button(Actions,"补录当前会话",()=>void this.run(()=>this.collect(),"已整理当前会话中已加载的同版引用"));
 		}
+	}
+	private conceptEditor(Row:HTMLElement,Item:Location)
+	{
+		const Open=button(Row,"检索词",()=>{
+			if(Panel) { Panel.remove();Panel=undefined;Open.setAttribute("aria-expanded","false");Open.setText("检索词");return; }
+			const Form=Panel=Row.createDiv({cls:"codex-concept-edit"});
+			Open.setAttribute("aria-expanded","true");
+			Open.setText("取消");
+			const Field=(Title:string,Value:string,Example:string)=>{
+				const F=Form.createEl("label",{text:Title}).createEl("input",{type:"text",attr:{placeholder:Example}});
+				F.value=Value;
+				return F;
+			};
+			const Aliases=Field("别名",Item.Concept?.aliases?.join("；")??"","正交投影；最佳逼近");
+			const Terms=Field("关键词",Item.Concept?.terms?.join("；")??"","误差最小；正交性");
+			const Symbols=Field("符号：含义",Item.Concept?.symbols?.map(S=>S.symbol+"："+S.meaning).join("；")??"","P：投影算子；M：子空间");
+			const Split=(V:string)=>{
+				const Parts=V.split(/[;；]/).map(X=>X.trim()).filter(Boolean);
+				if(Parts.length>6) { throw Error("每栏最多 6 项，请用分号分隔"); }
+				return Parts;
+			};
+			const Book=this.Book;
+			button(Form,"保存检索词",()=>void this.run(()=>this.Options.Store.update(Book,D=>{
+				const L=D.Locations.find(X=>location_id(X)===location_id(Item));
+				if(!L || L.Curated!==Item.Curated || JSON.stringify(L.Concept)!==JSON.stringify(Item.Concept))
+				{ throw Error("检索词有变化，请重新打开核对"); }
+				L.Concept={aliases:Split(Aliases.value).map(S=>term(S)),terms:Split(Terms.value).map(S=>term(S)),
+					symbols:Split(Symbols.value).map(S=>{
+						const I=S.search(/[:：]/);
+						if(I<=0) { throw Error("请按「符号：含义」填写"); }
+						return {symbol:term(S.slice(0,I),24),meaning:term(S.slice(I+1),48)};
+					})};
+				L.Curated=true;
+			}),"已保存到本机，后续回答不会改动这些检索词"));
+			Row.parentElement!.scrollTop=0;
+			Aliases.focus();
+		});
+		let Panel:HTMLElement|undefined;
+		Open.setAttribute("aria-expanded","false");
 	}
 	private calibration()
 	{

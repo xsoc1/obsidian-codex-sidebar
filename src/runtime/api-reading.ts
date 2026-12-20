@@ -131,12 +131,13 @@ export function source_tool(H:Host):SourceTool|undefined
 	const Basic=PdfReadTool.inputSchema.properties;
 	const Tool={name:PdfReadTool.name,
 		description:"Read only this turn's PDF. Use index, outline, locate, search and read for navigation and text."+
-			(H.Vision?" Use focus for the pointed object, nearby for surrounding lines, image for any page. The images action takes pages: a list of 1–4 specific page numbers.":" This model cannot receive images."),
+			(H.Vision?" Use focus for the pointed object, nearby for surrounding lines, track for a derivation or adjacent proof segment, image for any page. The images action takes pages: a list of 1–4 specific page numbers.":" This model cannot receive images."),
 		inputSchema:{...PdfReadTool.inputSchema,properties:{...Basic,action:{type:"string",enum:H.Vision?
-			[...Basic.action.enum,"images"]:Basic.action.enum.filter(S=>!["image","focus","nearby"].includes(S))},
+			[...Basic.action.enum,"images"]:Basic.action.enum.filter(S=>!["image","focus","nearby","track"].includes(S))},
 			...(H.Vision?{pages:{type:"array",items:{type:"integer",minimum:1},minItems:1,maxItems:4}}:{})}}};
 	return {Tool,Instructions:ReadOnly+"本轮的 obsidian_pdf_read 只读提问绑定的这一份 PDF。页码按实际 PDF 页。目录、索引与旧引用仅用于定位。"+
-		(H.Vision?"有具体落点时先用 focus，可带 with_outline:true；要看上一步用 nearby。知道多个依据页时用 images 一次取回所需的 pages，逐一注明实际页码。":"不能读图，扫描页没有文字层时请如实说明。"),
+		"按概念、别名或符号找条目先用 index 的 query。"+
+		(H.Vision?"有具体落点时先用 focus，可带 with_outline:true；要看上一步用 nearby。连式和跨页证明用 track（默认当前，direction:previous 取提问页前一页末段，next 取后一页开头）。归属须核对，不能按相邻猜测。知道多个依据页时用 images 一次取回所需的 pages，逐一注明实际页码。":"不能读图，扫描页没有文字层时请如实说明。"),
 		async Read(Args)
 		{
 			H.Check();

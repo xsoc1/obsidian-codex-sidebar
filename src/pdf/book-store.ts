@@ -1,4 +1,4 @@
-import { empty_book, merge_book, valid_book, type BookData, type BookDelta, type BookIdentity, type BookSnapshot } from "./textbook";
+import { empty_book, merge_book, restore_titles, valid_book, type BookData, type BookDelta, type BookIdentity, type BookSnapshot } from "./textbook";
 import { safe_source_path } from "../safe-source-path";
 
 interface Meta { Generation:number; Paused:boolean; }
@@ -63,6 +63,7 @@ export class BookStore
 					if(Lease && Lease.Generation!==Meta.Generation) { throw Error("索引已清除或切换，请重新打开"); }
 					const Data:BookData=Control==="clear" ? empty_book(B) : DataRequest.result?.Data??empty_book(B);
 					if(!valid_book(B,Data)) { throw Error("教材索引格式无效，未覆盖记录"); }
+					if(!Control) { restore_titles(Data); }
 					if(Control)
 					{
 						Meta.Generation++;

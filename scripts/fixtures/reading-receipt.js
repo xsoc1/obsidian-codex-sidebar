@@ -37,7 +37,7 @@ window.reading_case=async function(Width)
 	const Captured={...Context,ReadingPage:undefined,Kind:"当前位置",Mapping:"PDF页图",Version,Text:"",SelectedText:"",
 		Pdf:{schemaVersion:1,ReadOnly:true,PageCount:3,Pages:[{Number:2,TextLayer:false,Image:{Id:"a".repeat(64),Width:1224,Height:1584,Bytes:100}}]}};
 	const Owner={Session,NoteSessions:{Shelf,Data:{Links},Path,flush(){}},
-		State:{Sessions:[...Old,Cold,Session],Settings:{AttachContext:true,AutoCapture:true,EditScope:"captured",Model:"fixture",Effort:"",ShowUsage:false,Completion:false}},
+		State:{Sessions:[...Old,Cold,Session],Settings:{AttachContext:true,AutoCapture:true,EditScope:"captured",Model:"gpt-6.3-astra",Effort:"high",ShowUsage:false,Completion:false}},
 		ConnectionState:{Label:"已连接",Request:"空闲",Tools:"可按需补读",Tone:"ready"},
 		Capture:{Snapshot:null,reading_path:()=>Path,draft_page:async(p,n,v)=>{
 			if(p!==Path||n!==2||v!==Version) { throw Error("wrong draft anchor"); }
@@ -286,6 +286,34 @@ window.reading_case=async function(Width)
 				JointFits:Root.scrollWidth<=Width+1};
 		},
 		network:async()=>window.testNetwork({Root,User,Answer,Session,View,Path,Width,wait,find}),
+		projection:async()=>{
+			const File="示例/三次测量.pdf";
+			Session.Title="三次测量，一个系数";
+			User.Text="定理里的两个引理各起什么作用？";
+			User.ContextLabel="三次测量.pdf · 第 4 页 · 仅位置";
+			User.Context=Sidebar.position_snapshot(File,"阅读",{Page:4});
+			User.Sources=[2,3,4].map(Page=>({Kind:"pdf",Host:"desktop-read",Id:"proof-"+Page,Path:File,Version,CapturedAt:"test",
+				VersionKind:"pdf-bytes",Purpose:"read",Page,ImageKind:"page",PathExact:true,Truncated:false}));
+			User.Reading={schemaVersion:1,Mode:"local",PdfVersion:Version,Entries:[2,3,4].map(Page=>({Kind:"pdf-image",Page,Outcome:"returned"}))};
+			Owner.Capture.Snapshot=null;Owner.Capture.reading_path=()=>File;
+			View.forget_attachment();View.Input.value="";View.Input.dispatchEvent(new Event("input"));
+			const math={nodes:[{id:"a",label:"引理 2.1",page:2},{id:"b",label:"引理 2.2",page:2},
+				{id:"c",label:"定理 3.1",page:3,through:4,aliases:["最佳逼近系数"]},{id:"d",label:"式 (3.3)",page:4,owner:"c"}],
+				edges:[{from:"a",to:"d",kind:"condition"},{from:"b",to:"d",kind:"basis"},{from:"d",to:"c",kind:"step"}]};
+			Answer.Text="引理 2.1 选出让残差正交的系数。引理 2.2 再把误差平方拆成两项，得到式 (3.3)。偏离这个系数，误差平方就会严格增大。这就证明了定理 3.1 中的最优性和唯一性。\n\n~~~codex-ui\n"+
+				JSON.stringify({schemaVersion:1,plots:[],symbols:[],math})+"\n~~~";
+			View.refresh();await View.render_messages();await wait();
+			const Network=find(".codex-answer-network");
+			Network.open=true;await wait();
+			const route=find(".codex-object-track");
+			route.open=true;await wait();
+			const title=route.querySelectorAll("button")[1].textContent;
+			route.open=false;
+			Root.style.height="980px";
+			View.MessagesElement.scrollTop=0;
+			return {TwoLemmas:Network.querySelectorAll(".codex-network-side:first-child .codex-network-item").length===2,
+				OwnerMatches:title.includes("定理 3.1")&&title.includes("式 3.3"),NativeDock:!!find(".codex-dock .codex-options")};
+		},
 		interrupt:async()=>{
 			User.CompletionStatus="interrupted";Session.Messages=[User];View.refresh();await View.render_messages();await wait();
 			return {KeepInterrupted:!!find(".codex-user .codex-reading-log") && !find(".codex-assistant")};

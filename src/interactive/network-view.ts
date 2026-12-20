@@ -1,8 +1,9 @@
 import { neighbours, type Dependency, type DependencyGraph } from "./dependencies";
 import type { MathLink } from "./math-references";
 import { accessible_name } from "../ui-helpers";
+import { relation_kinds } from "./math-protocol";
 
-export interface NetworkEntry { Id:string; Label:string; Place:string; }
+export interface NetworkEntry { Id:string; Label:string; Place:string; Hint?:string; }
 export interface NetworkActions
 {
 	Open(Id:string,Trigger:HTMLElement):void;
@@ -45,7 +46,8 @@ export function render_network(Parent:HTMLElement,Entries:NetworkEntry[],Edges:r
 				const Row=Items.createDiv({cls:"codex-network-item"});
 				const Button=Row.createEl("button",{attr:{type:"button"}});
 				Button.createSpan({text:Other.Label});
-				if(Other.Place) { Button.createSpan({text:Other.Place,cls:"codex-network-place"}); }
+				const Info=[E.Kind && relation_kinds[E.Kind],Other.Place].filter(Boolean).join(" · ");
+				if(Info) { Button.createSpan({text:Info,cls:"codex-network-place"}); }
 				Button.addEventListener("click",()=>Select(Other.Id,true));
 				Actions.Review?.(Row,E);
 			}
@@ -53,7 +55,9 @@ export function render_network(Parent:HTMLElement,Entries:NetworkEntry[],Edges:r
 		Draw(Bases,true);
 		const Middle=Body.createDiv({cls:"codex-network-node"});
 		if(Bases.length) { Middle.createSpan({text:"↓",attr:{"aria-hidden":"true"}}); }
-		Middle.createEl("strong",{text:ById.get(Id)!.Label});
+		const Center=ById.get(Id)!;
+		Middle.createEl("strong",{text:Center.Label});
+		if(Center.Hint) { Middle.createSpan({text:Center.Hint,cls:"codex-network-place"}); }
 		if(Uses.length) { Middle.createSpan({text:"↓",attr:{"aria-hidden":"true"}}); }
 		Draw(Uses,false);
 		const Reasons=[...new Set([...Bases,...Uses].map(E=>E.Evidence).filter((T):T is string=>!!T))];
@@ -79,8 +83,9 @@ export function answer_network(Parent:HTMLElement, Graph:DependencyGraph, Open:(
 	const Show=()=>{
 		if(!Details.open) { return; }
 		Details.removeEventListener("toggle",Show);
-		const Entries=[...Links.values()].map(({Label,Ref})=>({Id:Label,Label,
-			Place:Ref.Page?"第 "+Ref.Page+" 页":Ref.LineStart!=null?"第 "+(Ref.LineStart+1)+" 行":""}));
+		const Entries=[...Links.values()].map(({Label,Ref,Span,Owner,Concept})=>({Id:Label,Label,
+			Hint:[Owner && "所属："+Owner,Concept?.aliases?.[0]??Concept?.terms?.[0]].filter(Boolean).join(" · "),
+			Place:Ref.Page?"第 "+Ref.Page+(Span?"–"+Span.at(-1)!.Page:"")+" 页":Ref.LineStart!=null?"第 "+(Ref.LineStart+1)+" 行":""}));
 		render_network(Details,Entries,Edges,{Open:(Id,B)=>Open(Links.get(Id)!,B)});
 	};
 	Details.addEventListener("toggle",Show);

@@ -29,6 +29,23 @@ export const V210InteractiveRules = V028InteractiveRules + `
 
 export const InteractiveDecisionRules = V210DecisionRules.replace("relations、walkthroughs 中选择", "relations、walkthroughs、focus 中选择");
 
+// Extend the host-owned chat suffix at dispatch, not the user's stored
+// instructions. Old replays and the completion client retain their own rules.
+export function reading_instructions(Work:string):string
+{
+	if(!Work.endsWith(InteractiveRules)) { return Work; }
+	const Rules=InteractiveRules.replace("、focus 中选择","、focus、math 中选择")
+		.replace("relations/walkthroughs/focus 是可选字段","relations/walkthroughs/focus/math 是可选字段");
+	return Work.slice(0,-InteractiveRules.length)+Rules+"\n"+MathProtocolPolicy;
+}
+
+const MathProtocolPolicy=[
+	"教材导航 math：在有原文依据的伴读中，若解释了前提与结论、跨页证明、连续算式或值得回查的具名概念，完整正文后主动在同一个 codex-ui 块加入 math。无需另画 relations。简短聊天、无可定位来源、用户要求纯文本、编辑或其他专用格式时省略。",
+	'示例（不要套用页码）：{"schemaVersion":1,"plots":[],"symbols":[],"math":{"nodes":[{"id":"a","label":"引理 1.2","page":4},{"id":"b","label":"定理 2.4","page":9,"through":10,"aliases":["中值定理"],"terms":["导数","割线斜率"],"symbols":[{"symbol":"ξ","meaning":"中间点"}]},{"id":"c","label":"式 (2.5)","page":10,"owner":"b"}],"edges":[{"from":"a","to":"b","kind":"basis","reason":"保证极值点存在"},{"from":"b","to":"c","kind":"application"}]}}',
+	"nodes 1–16 项，id 为字母开头的短标识，label 用正文出现的原编号或定理原名，勿把别名混入编号。PDF 的 page 必填，只能是本轮读到的实际页，连续跨页对象用 through 标明读到的末页（中间每页均须已读）。公式 owner 只填同范围所属定理等条目的 id，不能据邻近猜测。Markdown 仅标已核对的原文条目，省略页码。",
+	"aliases 写别称或标题，terms 写能凭印象找回的短语，symbols 写符号和简短含义，均可省略，各不超过 6 个。不要整句、路径或指令。edges 0–32 条，from 前提 → to 使用处，kind 取 basis（依据）、condition（条件）、application（应用）、step（相邻推导）。reason 可写简短理由。并列前提分别连向结论；猜测、反问和不成立的推导不连。"
+].join("\n");
+
 export const InteractiveRules = V210InteractiveRules
 	.replace(V210DecisionRules, InteractiveDecisionRules)
 	.replace("relations/walkthroughs 是可选字段", "relations/walkthroughs/focus 是可选字段")

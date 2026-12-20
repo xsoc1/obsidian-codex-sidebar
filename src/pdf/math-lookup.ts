@@ -2,6 +2,7 @@ import { heading_label, math_label } from "../interactive/math-labels";
 import type { PdfReadDocument } from "./lookup";
 import type { Location } from "./textbook";
 import type { Bookmark } from "./outline";
+import { find_concepts } from "./concepts";
 
 export type CitationIndex=Map<string,Set<number>>;
 type Method="书签"|"本轮文字层"|"同版旧回答引用"|"教材索引"|"已核对条目";
@@ -11,8 +12,8 @@ type Method="书签"|"本轮文字层"|"同版旧回答引用"|"教材索引"|"�
 export async function locate_math(Query:string, D:PdfReadDocument, Cache:ReadonlyMap<number,string>, Earlier:CitationIndex, Check:()=>void,
 	Indexed:readonly Location[]=[],Observe?:(Rows:Bookmark[])=>void)
 {
-	const Label=math_label(Query);
-	if(!Label) { throw Error("请用定理 2.4、定义 1.2、式 (4.16) 或开映射定理这类名称。原文短语请用 search"); }
+	const Name=math_label(Query), Label=Name??Query.trim();
+	if(!Name && /[/:]|\.\.|\.pdf\b|[\p{Cc}<>]/iu.test(Label)) { throw Error("请用数学名称、关键词或符号，不要路径"); }
 	const Found=new Map<number,Method[]>();
 	const Add=(Page:number,Via:Method)=>
 	{
@@ -21,8 +22,10 @@ export async function locate_math(Query:string, D:PdfReadDocument, Cache:Readonl
 		if(!ViaList.includes(Via)) { ViaList.push(Via); }
 		Found.set(Page,ViaList);
 	};
-	const Matches=(Title:string)=>heading_label(Title)===Label;
-	for(const Item of Indexed) { if(Item.Label===Label) { Add(Item.Page,Item.Via==="user" || Item.Checked?"已核对条目":"教材索引"); } }
+	const Matches=(Title:string)=>Name ? heading_label(Title)===Name :
+		Label.length>=2 && Title.toLowerCase().includes(Label.toLowerCase());
+	const Hits=find_concepts(Indexed,Query);
+	for(const {Item} of Hits) { Add(Item.Page,Item.Via==="user" || Item.Checked?"已核对条目":"教材索引"); }
 	let Status="无书签",More=false;
 	if(D.outline)
 	{
@@ -43,7 +46,8 @@ export async function locate_math(Query:string, D:PdfReadDocument, Cache:Readonl
 	}
 	for(const Page of Earlier.get(Label)??[]) { Add(Page,"同版旧回答引用"); }
 	const locations=Array.from(Found,([page,via])=>({page,via})).slice(0,12);
-	return {label:Label,locations,bookmarks:Status,more:More||Found.size>locations.length,
+	const Related=Hits.filter(H=>H.Match!==H.Item.Label).slice(0,12).map(H=>({label:H.Item.Label,page:H.Item.Page,matched:H.Match}));
+	return {label:Label,locations,...(Related.length?{concepts:Related}:{}),bookmarks:Status,more:More||Found.size>locations.length,
 		next_if_needed:locations.length ? "仅作导航。按章节区分重号，另用 read 或 image 核对原文后再引用。" :
 			"没有现成的定位线索。可用 outline 找章、search 搜文字，或查看扫描版卷首目录。"};
 }

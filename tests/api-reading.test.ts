@@ -62,6 +62,7 @@ test("only explicit tool consent: opt-out, model switch, malformed arrays, unkno
 	assert.equal(select_api_model(profile(),"another").Profile.SourceTools,undefined);
 	for(const [Consent,Vision,name,args] of [
 		[false,true,"obsidian_pdf_read",{action:"image"}],
+		[false,true,"obsidian_pdf_read",{action:"track",direction:"previous"}],
 		[true,false,"obsidian_pdf_read",{action:"image"}],
 		[true,true,"obsidian_pdf_read",{action:"images",pages:[1,1]}],
 		[true,true,"obsidian_pdf_read",{action:"images",pages:[1,2,3,4,5]}],

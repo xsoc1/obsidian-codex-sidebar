@@ -18,7 +18,9 @@ window.require = Name =>
 {
 	if(Name === "obsidian")
 	{
-		return { Component, ItemView, Plugin: Component, PluginSettingTab: Component, Modal: Component, MarkdownView: Component, Notice: Component, Platform: { isMobile: false }, MarkdownRenderer: { render: async (_App, Text, Body, SourcePath) => { window.RenderCalls++; window.RenderPaths.push(SourcePath); await new Promise(Resolve => setTimeout(Resolve, 18)); Body.createEl("p", { text: Text }); if(Text.startsWith("现在展开")) { await window.StreamHook?.(Body); } } } };
+		return { Component, ItemView, Plugin: Component, PluginSettingTab: Component, Modal: Component, MarkdownView: Component, Notice: Component, Platform: { isMobile: false }, MarkdownRenderer: { render: async (_App, Text, Body, SourcePath) => { window.RenderCalls++; window.RenderPaths.push(SourcePath); await new Promise(Resolve => setTimeout(Resolve, 18)); const Pieces=Text.split("\n~~~codex-ui\n"); Body.createEl("p", { text: Pieces[0] });
+			if(Pieces.length===2 && Pieces[1].endsWith("~~~")){Body.createEl("pre").createEl("code",{text:Pieces[1].slice(0,-3)});}
+			if(Text.startsWith("现在展开")) { await window.StreamHook?.(Body); } } } };
 	}
 	if(Name === "@codemirror/state") { return { StateEffect: { define: Define }, StateField: { define: Define }, Prec: { highest: Define } }; }
 	if(Name === "@codemirror/view") { return { WidgetType: Component, keymap: { of: Define }, ViewPlugin: { fromClass: Define } }; }
@@ -172,7 +174,25 @@ window.run_simplified_sidebar_case = async (Keep = false, Width = 320) =>
 		}
 		const Actions = [...Root.querySelectorAll('.codex-compose-actions button')].map(Value => Value.textContent);
 		const Toolbar = Root.querySelector('.codex-toolbar'), Composer = Root.querySelector('.codex-composer');
-		const GlassScoped = !!Toolbar && Root.querySelector('.codex-options').parentElement === Toolbar && getComputedStyle(Toolbar).backdropFilter.includes('blur') && getComputedStyle(Composer).backdropFilter.includes('blur') && getComputedStyle(Root.querySelector('.codex-messages')).backdropFilter === 'none';
+		const Picker=Root.querySelector(".codex-appearance select"), Options=Root.querySelector(".codex-options"), SendPanel=Root.querySelector(".codex-send-tools");
+		const switchTo=skin=>{ Picker.value=skin;Picker.dispatchEvent(new Event("change")); };
+		const EditorBox=View.Input,TextBefore=EditorBox.value,CursorAt=EditorBox.selectionStart;
+		const native=()=>Picker.value==="native" && Root.classList.contains("is-native-compact") &&
+			Root.querySelector(".codex-titlebar").getBoundingClientRect().height>0 &&
+			Options.parentElement===SendPanel.parentElement && getComputedStyle(Composer).backdropFilter==="none" &&
+			getComputedStyle(Toolbar).backdropFilter==="none";
+		const rect=El=>El.querySelector("summary").getBoundingClientRect(),SendState=SendPanel.open;
+		const noOverlap=()=>rect(Options).right<=rect(SendPanel).left+1 && Math.abs(rect(Options).top-rect(SendPanel).top)<1;
+		const NativeDefault=native()&&noOverlap();
+		SendPanel.open=true;Options.open=true;
+		const DockUsable=noOverlap() && EditorBox.getBoundingClientRect().top>=Options.getBoundingClientRect().bottom-1 &&
+			EditorBox.getBoundingClientRect().bottom<=Root.querySelector(".codex-compose-actions").getBoundingClientRect().top+1;
+		Options.open=false;SendPanel.open=SendState;
+		switchTo("glass");
+		const GlassScoped = !!Toolbar && Options.parentElement === Toolbar && getComputedStyle(Toolbar).backdropFilter.includes('blur') && getComputedStyle(Composer).backdropFilter.includes('blur') && getComputedStyle(Root.querySelector('.codex-messages')).backdropFilter === 'none';
+		switchTo("native");
+		if(!NativeDefault || !DockUsable || !native() || !noOverlap() || EditorBox!==View.Input || TextBefore!==EditorBox.value ||
+			EditorBox.selectionStart!==CursorAt || SendState!==SendPanel.open) { throw Error("appearance or draft lost: "+JSON.stringify({NativeDefault,DockUsable,Width})); }
 		View.SelectedAnswer = { SessionId: 'deleted-context' }; View.EditingSession = 'deleted-context'; View.EditingId = 'old-edit'; View.EditText = 'cancelled-edit';
 		View.forget_session('deleted-context');
 		const DeletedReferencesCleared = !View.SelectedAnswer && !View.EditingSession && !View.EditingId && !View.EditText;

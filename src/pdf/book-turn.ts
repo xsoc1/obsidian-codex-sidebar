@@ -1,6 +1,7 @@
 import type { ChatMessage } from "../history";
 import { math_navigation } from "../interactive/math-navigation";
-import { heading_label } from "../interactive/math-labels";
+import { heading_label, math_tokens } from "../interactive/math-labels";
+import { join_concept, title_concept } from "./concepts";
 import type { BookStore } from "./book-store";
 import { book_hints, from_graph, from_outline, printed_locations, type BookSnapshot, type BookIdentity,
 	type BookDelta, type Location, type Printed } from "./textbook";
@@ -17,8 +18,28 @@ export function message_index(User:ChatMessage, Answer:ChatMessage, Book:BookIde
 {
 	if(User.Role!=="user" || !User.TurnId || Answer.Role!=="assistant" || Answer.TurnId!==User.TurnId ||
 		Answer.CompletionStatus!=="completed" || Answer.Phase==="commentary" || Answer.ArchivedOnly || User.Task ||
+		Answer.BackendResult && Answer.BackendResult.Status!=="completed" ||
 		User.Reading?.PdfVersion!==Book.Version || User.CompletionStatus && User.CompletionStatus!=="completed") { return {}; }
 	const Graph=math_navigation(Answer.Text,User,User.Sources??[]);
+	// Older, grounded replies often spell out a title after a theorem number.
+	// Import only that parenthetical name, never a sentence or a code block.
+	if(Graph.Links.size)
+	{
+		let Fence="";
+		for(const Line of Answer.Text.split("\n"))
+		{
+			const Mark=/^\s*(?:>\s*)*([~\x60]{3,})/.exec(Line)?.[1];
+			if(Mark) { Fence=!Fence?Mark:Mark.startsWith(Fence)?"":Fence; continue; }
+			if(Fence || Line.length>3200 || !/[（(]/.test(Line)) { continue; }
+			for(const T of math_tokens(Line))
+			{
+				const Link=Graph.Links.get(T.Label);
+				if(!Link || !/^\s*[（(]/.test(Line.slice(T.At+T.Raw.length))) { continue; }
+				const C=title_concept(Line.slice(T.At),T.Label);
+				if(C) { Link.Concept=join_concept(Link.Concept,C); }
+			}
+		}
+	}
 	return from_graph(Graph,Book);
 }
 
@@ -82,7 +103,7 @@ export class BookTurn
 		for(const Line of Text.split("\n").slice(Offset?1:0))
 		{
 			const Label=heading_label(Line);
-			if(Label) { (this.Pending.Locations??=[]).push({Label,Page,Via:"text"}); }
+			if(Label) { (this.Pending.Locations??=[]).push({Label,Page,Via:"text",Concept:title_concept(Line,Label)}); }
 		}
 	}
 	async complete(User:ChatMessage,Answer:ChatMessage)

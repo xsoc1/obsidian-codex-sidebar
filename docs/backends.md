@@ -2,7 +2,7 @@
 
 ## Codex 速度
 
-打开侧栏 **模型与选项 → 速度**。标准、Fast 和 Ultrafast 使用不同的 Codex 服务档位；思考档次单独选择。Ultrafast 仅在当前 Codex 模型目录报告支持时可选。直连 API 和非 Codex Agent 不显示这个控件。
+点侧栏底部模型名（经典磨砂的「模型与选项」），找到 **速度**。标准、Fast 和 Ultrafast 使用不同的 Codex 服务档位；思考档次单独选择。Ultrafast 仅在当前 Codex 模型目录报告支持时可选。直连 API 和非 Codex Agent 不显示这个控件。
 
 已确认模型只有标准速度且当前选择为标准时，隐藏速度一行。若原来保存的加速档暂不可用，保留入口，方便明确切回标准。
 
@@ -50,7 +50,7 @@ iPad 新配 OpenCode Go 时预选「原生整段」；已经保存的选择不�
 
 ### API 直连思考档次
 
-启用直连后, 在侧栏展开 **模型与选项** 并选择 **思考档次**.
+启用直连后, 在侧栏点模型名（经典磨砂的「模型与选项」） 并选择 **思考档次**.
 
 - **OpenCode Go** 从 [Go 模型目录](https://opencode.ai/v2/docs/console/go/#models) 读取当前模型的档次. Chat Completions 发送 `reasoning_effort`, Responses 发送 `reasoning.effort`; 依据 [OpenCode Chat](https://github.com/anomalyco/opencode/blob/59e95cc5394b7714451608099ef4db7bffc904b6/packages/ai/src/protocols/openai-chat.ts) 和 [Responses](https://github.com/anomalyco/opencode/blob/59e95cc5394b7714451608099ef4db7bffc904b6/packages/ai/src/protocols/openai-responses.ts) 的字段.
 - **DeepSeek** 读取 [模型目录](https://api-docs.deepseek.com/api/list-models/) 的 `effort.supported_levels`. 选择档次时发送 `thinking.type=enabled` 和 `reasoning_effort`; 对提供档次的模型, `none` 发送 `thinking.type=disabled`. 见 [Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/).

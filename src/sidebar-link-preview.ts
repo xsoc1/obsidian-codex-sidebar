@@ -69,15 +69,17 @@ export class SidebarLinkPreview
 	close(): void { this.Active?.close(); }
 
 	// An explicit click in the local index is navigation, not a read receipt.
-	textbook(Path:string,Version:string,Page:number,Trigger:HTMLElement):void
+	textbook(Path:string,Version:string,Page:number,Trigger:HTMLElement,Through=Page):void
 	{
 		this.show("教材条目",Trigger,async()=>{
 			const File=this.AppValue.vault.getFileByPath(safe_source_path(Path));
 			if(!File || File.extension.toLowerCase()!=="pdf" || !Version || !Number.isSafeInteger(Page) || Page<1) { throw Error("无法核对教材版本和页码"); }
 			const Stamp=File.stat.mtime,Size=File.stat.size;
-			return {File,PdfRange:[{Page,Version}],Open:()=>{
+			if(!Number.isSafeInteger(Through) || Through<Page || Through>10000) { throw Error("教材范围无效"); }
+			const PdfRange=Array.from({length:Through-Page+1},(_,I)=>({Page:Page+I,Version}));
+			return {File,PdfRange,Open:(N=0)=>{
 				if(this.AppValue.vault.getFileByPath(Path)!==File || File.stat.mtime!==Stamp || File.stat.size!==Size) { throw Error("教材已变化，请重新打开索引"); }
-				return this.AppValue.workspace.openLinkText(Path+"#page="+Page,"",true);
+				return this.AppValue.workspace.openLinkText(Path+"#page="+PdfRange[N].Page,"",true);
 			}};
 		});
 	}
@@ -86,6 +88,11 @@ export class SidebarLinkPreview
 	// number in prose can never extend a range or supply an extra file.
 	trail(Items:readonly MathLink[], Index:number, Trigger:HTMLElement):void
 	{
+		if(Items.some(I=>I.Span))
+		{
+			Index=Items.slice(0,Index).reduce((N,I)=>N+(I.Span?.length??1),0);
+			Items=Items.flatMap(I=>I.Span?.map(Ref=>({Label:I.Label,Ref}))??[I]);
+		}
 		const Ref=Items[Index]?.Ref;
 		if(!Ref) { return; }
 		this.show(Items[Index].Label,Trigger,async()=>{
