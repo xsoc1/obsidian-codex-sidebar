@@ -1,6 +1,22 @@
+import { expression } from "../math/expression";
+
 // Sparse mathematical features, not user claims. A shared feature is a
 // reason to compare statements, never an assertion of equivalence.
 const families:[string,RegExp][]=[
+	["一阶驻点",/驻点|一阶(?:必要)?条件|内(?:部|点).{0,9}极(?:小|大|值).{0,16}(?:导数|梯度)|梯度.{0,4}(?:为|等于)零/],
+	["区间二分",/二分法|区间二分|对半求根|(?:变号|异号|零点|求根).{0,24}(?:对半|一半|中点|折半)|bisect/],
+	["商空间",/商(?:线性|向量)?空间|(?:相差|差属于|模去|模掉|之差在).{0,8}子空间|quotientspace/],
+	["伴随表示",/伴随表示|adjointrepresentation|固定.{0,5}(?:李括号|[a-z].{0,12}\[[a-z][a-z]\])|ad\(?x\)?y/],
+	["李括号循环和",/雅可比恒等式|jacobiidentity|(?:循环|轮换|三重).{0,16}(?:李括号|括号)|\[[a-z]\[[a-z]{2}\]\]/],
+	["单调有界收敛",/单调有界|(?:递增|上升|不减|只升不降).{0,18}(?:有界|上界|受限|常数)|(?:递减|下降|不增).{0,18}(?:下界|有界)/],
+	["紧集取极值",/极值定理|(?:连续|紧集|闭区间).{0,20}(?:达到|取得|取到).{0,8}(?:极值|界|最大|最小)|(?:上下界|最大值|最小值).{0,10}(?:取到|达到|实现)/],
+	["割线与切线",/拉格朗日(?:微分)?中值|(?:割线|切线).{0,16}(?:平行|相同斜率).{0,8}(?:切线|割线)|f\(b\)-f\(a\).{0,14}f['′]/],
+	["局部多项式展开",/泰勒|taylor|(?:某点|一点|局部|附近).{0,10}多项式.{0,15}(?:误差|代替|逼近|近似|余项)|多项式.{0,14}余项/],
+	["非负重积分",/托内利|tonelli|(?<!不)(?:非负|正值).{0,28}(?:累次积分|重复积分|换序|交换次序|交换积分|二重积分)/],
+	["绝对可积换序",/富比尼|fubini|绝对可积.{0,26}(?:累次积分|换序|交换|次序|顺序)/],
+	["全方差分解",/全方差|方差分解|组(?:内|间).{0,12}组(?:间|内)|(?:变异|方差).{0,20}(?:各组|组间|组内)/],
+	["稠密开集的交",/贝尔纲|bair(?:e|es)category|(?:稠密.{0,4}开集|开.{0,6}稠密).{0,18}(?:求交|交集|仍稠密|还是稠密)|完备.{0,10}第一纲/],
+	["分离变量",/分离变量|变量分离|(?:空间.{0,10}时间|时间.{0,10}空间).{0,14}(?:乘积|相乘)|u\(xt\)=x\(x\)t\(t\)/],
 	["一致有界性",/一致有界(?:原理|定理|性)|共鸣定理|banach[-–—]?steinhaus|uniformboundedness|逐点有界.{0,18}(?:一致有界|范数有界)/],
 	["压缩映射与不动点",/压缩(?:映射|原理|变换|算子)|巴拿赫不动点|banachfixedpoint|contractionmapping|压缩.{0,12}(?:不动点|迭代)|迭代.{0,12}不动点/],
 	["开映射",/开映射|openmapping|满射.{0,12}(?:保持开集|开集的像)/],
@@ -38,7 +54,9 @@ export function semantic_features(Parts:readonly string[]):string[]
 {
 	const S=normalized_meaning(Parts.join("\n"));
 	if(!S || S.length<2) { return []; }
-	const Found:string[]=[];
+	const Shape=/[∑Σ∥∣|^∀∃\\²λ⁰]|[Mm]in|最|误差|范数|回归|正则|惩罚|[Ll]east|[Ll]asso|[Rr]idge|损失|逼近/.test(Parts.join(""))?
+		expression(Parts.join("\n")):undefined;
+	const Found:string[]=Shape?.Tags??[];
 	const Error=/误差|偏差|残差|偏离|差值|差距|损失|拟合|residual|error/.test(S);
 	const Minimum=/最小|最低|最短|最近|最少|尽量小|最接近|最优|最佳|越小|求极小|minimi[sz]|arg\\?min|\\min/.test(S);
 	const Squares=/平方|二次|二范数|2范数|\^2|squared|quadratic|∥(?:_[\w]+)?2/.test(S);
@@ -48,17 +66,17 @@ export function semantic_features(Parts:readonly string[]):string[]
 	const NormDifference=/∥[^∥]{1,40}[-−][^∥]{1,40}∥/.test(S);
 	// In a general normed space a best approximation need not minimize a
 	// quadratic loss. Require Euclidean/orthogonal or squared-error evidence.
-	if(!Absolute && (/最小(?:二乘|平方法)|least[-–—]?squares?|l2(?:拟合|损失|回归)/.test(S) ||
+	if(!Shape?.Loss && !Absolute && !Shape?.Penalty && (/最小(?:二乘|平方法)|least[-–—]?squares?|l2(?:拟合|损失|回归)/.test(S) ||
 		Minimum && Squares && (Error || NormDifference || /距离|范数|\\sum|∑/.test(S)) ||
 		Best && (Orthogonal || /内积|欧氏|hilbert/.test(S)))) { Found.push("二次误差最小化"); }
 	if(Orthogonal) { Found.push("正交投影"); }
 	if(!Absolute && (Best || Minimum && NormDifference)) { Found.push("最佳逼近"); }
-	if(Absolute && Minimum) { Found.push("绝对偏差最小化"); }
+	if(!Shape?.Loss && !Shape?.Penalty && Absolute && Minimum) { Found.push("绝对偏差最小化"); }
 	if(Minimum && Error && !Absolute) { Found.push("最小误差"); }
 	// The order of quantifiers matters: a shared N is stronger than a
 	// pointwise choice. Tags are suggestions, not proofs of convergence.
-	if(/∀x.{0,24}∀ε.{0,12}∃n/.test(S)) { Found.push("逐点收敛"); }
-	else if(/∀ε.{0,12}∃n.{0,20}∀x/.test(S)) { Found.push("一致收敛"); }
+	if(!Shape?.Scope && /∀x.{0,24}∀ε.{0,12}∃n/.test(S)) { Found.push("逐点收敛"); }
+	else if(!Shape?.Scope && /∀ε.{0,12}∃n.{0,20}∀x/.test(S)) { Found.push("一致收敛"); }
 	for(const [Name,Test] of families) { if(Test.test(S) && !Found.includes(Name)) { Found.push(Name); } }
 	return Found;
 }

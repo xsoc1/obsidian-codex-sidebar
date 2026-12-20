@@ -2,6 +2,8 @@ import { math_label, math_tokens, clean_heading, printed_heading } from "../inte
 import { term, type Concept } from "../interactive/math-protocol";
 import type { Chapter, Location } from "./textbook";
 import { semantic_features } from "./meaning";
+import { concept_vector, query_vector, similarity } from "./embeddings";
+import { topics } from "../math/topics";
 
 // Only take short headings and explicit parenthetical names. Neither
 // paragraph bodies nor generated definitions belong in a navigation index.
@@ -97,6 +99,30 @@ export function meanings(Item:Location)
 	return Keys;
 }
 
+const Topics=new WeakMap<Concept,ReturnType<typeof topics>>();
+function subjects(L:Location,Repeated?:Map<string,ReturnType<typeof topics>>)
+{
+	const C=L.Concept;
+	if(!C) { return []; }
+	const Old=Topics.get(C);
+	if(Old) { return Old; }
+	const Fields=C.aliases?.length?C.aliases:C.terms;
+	const heading=(S:string)=>{
+		const Old=Repeated?.get(S);
+		if(Old) { return Old; }
+		const Values=topics(S,true);
+		if(Repeated && Repeated.size<4096) { Repeated.set(S,Values); }
+		return Values;
+	};
+	const Result=Fields?.length ? [...heading(Fields[0])] : [];
+	if((!Result.length || Result[0].Weight<.85) && C.terms?.length)
+	{
+		for(const T of heading(C.terms.join("；")))
+		{ if(!Result.some(R=>R.Name===T.Name)) { Result.push(T); } }
+	}
+	Topics.set(C,Result);return Result;
+}
+
 function query_plan(Query:string)
 {
 	const Input=Query.trim().slice(0,100),Exact=math_label(Input);
@@ -107,9 +133,31 @@ function query_plan(Query:string)
 	const Pairs=new Set([...Needle.matchAll(/(?=([\p{Script=Han}]{2}))/gu)].map(M=>M[1]));
 	const Tokens=Input.toLowerCase().match(/[a-z]{3,}/g)??[];
 	const Features=Numbers.size || Printed ? [] : semantic_features([Input]);
-	return {Needle,Exact,Symbol,Numbers,Printed,Pairs,Tokens,Features};
+	const Long=Pairs.size>=5 || Tokens.length>=3;
+	const Vector=!Numbers.size && !Printed && Needle.length>=2 && !/^(?:[α-ωa-z][(_^]|[A-Z]\()/.test(Symbol) ? query_vector(Input) : undefined;
+	const Structured=Features.length && /[∥∫Σ∑ᵀλ^'→∀∃\\]|_i|^min/u.test(Input);
+	const Interests=!Numbers.size && !Printed && !Structured && (Pairs.size>=7 || Tokens.length>=3 || /[∥∫Σ∑ᵀλ^'→]/u.test(Input))?topics(Input):[];
+	return {Needle,Exact,Symbol,Numbers,Printed,Pairs,Tokens,Features,Long,Vector,Interests,
+		Structured,Threshold:Features.length?.63:Long?.18:.55};
 }
 type Plan=ReturnType<typeof query_plan>;
+
+function semantic_score(Item:Location,P:Plan)
+{
+	if(!P.Vector) { return 0; }
+	const V=concept_vector(Item);
+	return V?similarity(V,P.Vector):0;
+}
+
+const Alternatives=[
+	["二次误差最小化","绝对偏差最小化","最大误差最小化"],["二次正则化","一范数惩罚"],
+	["逐点收敛","一致收敛"],["逐点连续","一致连续"]
+];
+function incompatible(Ask:string[],Keys:string[])
+{
+	return Alternatives.some(Group=>Group.some(K=>Ask.includes(K))&&Group.some(K=>Keys.includes(K))&&
+		!Group.some(K=>Ask.includes(K)&&Keys.includes(K)));
+}
 
 function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 {
@@ -130,7 +178,8 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 		let Related:string|undefined;
 		const consider=(Key:string,Bonus:number,Display:string)=>{
 			if(!Needle || Needle.length===1 && !/\p{Script=Han}/u.test(Needle)) { return; }
-			let Weight=Key===Needle?100:Key.includes(Needle)?85:Key.length>=2 && Needle.includes(Key)?78:0;
+			let Weight=Key===Needle?100:Key.includes(Needle)?85:Key.length>=2 && Needle.includes(Key)?
+				Plan.Long?Math.min(78,32+Key.length*6):78:0;
 			if(!Weight && Pairs.size>=3)
 			{
 				let Common=0;
@@ -153,17 +202,41 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 				const Keys=meanings(Item);
 				const Common=Features.filter(K=>Keys.includes(K));
 				const Main=Features[0];
-				const Conflict=(Main==="逐点收敛" && Keys.includes("一致收敛") ||
-					Main==="一致收敛" && Keys.includes("逐点收敛") ||
-					Main==="绝对偏差最小化" && Keys.includes("二次误差最小化") ||
-					Main==="二次误差最小化" && Keys.includes("绝对偏差最小化")) && !Common.includes(Main);
-				if(Conflict) { continue; }
-				if(Common.length && Score<78)
+				if(incompatible(Features,Keys)) { continue; }
+				if(Common.length && (Score<78 || Plan.Structured))
 				{
 					Related=Common[0];
-					Score=(Common.includes(Main)?72:59)+Math.min(4,(Common.length-1)*2);
+					const Direct=Item.Concept?.aliases?.includes(Main);
+					const Specific=Plan.Structured || Plan.Long && !["正交投影","最佳逼近","最小误差"].includes(Main);
+					Score=(Common.includes(Main)?(Specific?Direct?98:95:72):55)+Math.min(4,(Common.length-1)*2);
 					Match=Item.Concept?.aliases?.[0]??Item.Concept?.terms?.[0]??Item.Label;
 				}
+			}
+			if(Plan.Vector && Score<95)
+			{
+				const Similar=semantic_score(Item,Plan);
+				if(Similar>=Plan.Threshold || Score>0 && Similar>.10)
+				{
+					if(!Score)
+					{
+						Related="本地语义向量";
+						Match=Item.Concept?.aliases?.[0]??Item.Concept?.terms?.[0]??Item.Label;
+					}
+					Score=Math.min(98,Math.max(Score,22+Math.round(42*Similar))+Math.round(Similar*22));
+				}
+			}
+			if(Plan.Interests.length && Score<100) for(const Topic of subjects(Item))
+			{
+				const Request=Plan.Interests.find(T=>T.Name===Topic.Name);
+				if(!Request) { continue; }
+				const W=Topic.Weight*Request.Weight;
+				const Boost=32+Math.round(56*W);
+				if(Boost>Score)
+				{
+					Match=Item.Concept?.aliases?.[0]??Item.Concept?.terms?.[0]??Item.Label;
+					Related="概念线索 · "+Topic.Name;
+				}
+				Score=Math.min(99,Math.max(Score,Boost)+Math.round(Score*.09*W));
 			}
 		}
 		if(Score) { Hits.push({Item,Match,...(Related?{Related}:{}),Score:Score+(Item.Curated||Item.Checked||Item.Via==="user"?2:0)}); }
@@ -187,6 +260,9 @@ export class ConceptIndex<T extends Location>
 {
 	private readonly Postings=new Map<string,T[]>();
 	private readonly Entries:T[]=[];
+	private readonly Order=new Map<T,number>();
+	private readonly Repeated=new Map<string,ReturnType<typeof topics>>();
+	private readonly Vectors=new Map<string,{Vector:Int8Array;Items:T[]}>();
 	add(Item:T)
 	{
 		const Keys=new Set(["n:"+Item.Label,"p:"+word(Item.Label)]);
@@ -195,12 +271,22 @@ export class ConceptIndex<T extends Location>
 		if(Label.length===2) { Keys.add("a:"+Label); }
 		if(printed_heading(Item.Label)) { Keys.add("p:"+Label.replace(/^§\d+(?:\.\d+)*/,"")); }
 		for(const K of meanings(Item)) { Keys.add("m:"+K); }
+		for(const T of subjects(Item,this.Repeated)) { Keys.add("t:"+T.Name); }
+		const V=concept_vector(Item);
+		if(V)
+		{
+			const Key=String.fromCharCode(...V);
+			const Row=this.Vectors.get(Key);
+			if(Row) { Row.Items.push(Item); }
+			else { this.Vectors.set(Key,{Vector:V,Items:[Item]}); }
+		}
 		if(Item.Concept) for(const F of fields(Item.Concept))
 		{
 			grams(F.Key,Keys);
 			if(F.Key.length>1) { Keys.add("a:"+F.Key); }
 			if(F.Symbol) { Keys.add("s:"+F.Symbol); }
 		}
+		this.Order.set(Item,this.Entries.length);
 		this.Entries.push(Item);
 		for(const Key of Keys)
 		{
@@ -227,6 +313,17 @@ export class ConceptIndex<T extends Location>
 			if(F.Key.length>1) { Add("a:"+F.Key,F.Display,90); }
 		}
 		for(const K of meanings(Item)) { Add("m:"+K,K,65); }
+		const Vector=concept_vector(Item);
+		if(Vector) for(const Row of this.Vectors.values())
+		{
+			const S=similarity(Vector,Row.Vector);
+			if(S<.73) { continue; }
+			for(const Other of Row.Items)
+			{
+				if(Other!==Item && !Pool.has(Other) && !incompatible(meanings(Item),meanings(Other)))
+				{ Pool.set(Other,{Item:Other,Match:"本地语义向量",Score:Math.round(60*S)}); }
+			}
+		}
 		return [...Pool.values()].sort((A,B)=>B.Score-A.Score || A.Item.Page-B.Item.Page);
 	}
 	search(Query:string)
@@ -252,9 +349,14 @@ export class ConceptIndex<T extends Location>
 			}
 			Keys.add("s:"+Plan.Symbol);
 			for(const K of Plan.Features) { Keys.add("m:"+K); }
+			for(const T of Plan.Interests) { Keys.add("t:"+T.Name); }
 		}
 		const Pool=new Set<T>();
 		for(const K of Keys) { for(const I of this.Postings.get(K)??[]) { Pool.add(I); } }
-		return rank(Pool,Plan);
+		if(Plan.Vector) for(const Row of this.Vectors.values())
+		{
+			if(similarity(Row.Vector,Plan.Vector)>=Plan.Threshold) { for(const I of Row.Items) { Pool.add(I); } }
+		}
+		return rank([...Pool].sort((A,B)=>this.Order.get(A)!-this.Order.get(B)!),Plan);
 	}
 }

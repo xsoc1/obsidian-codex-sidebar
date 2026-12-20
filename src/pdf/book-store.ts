@@ -1,5 +1,6 @@
 import { empty_book, location_id, merge_book, restore_titles, valid_book, type BookData, type BookDelta, type BookIdentity, type BookSnapshot } from "./textbook";
 import { safe_source_path } from "../safe-source-path";
+import { restore_vectors, save_vectors } from "./embeddings";
 import { math_label } from "../interactive/math-labels";
 import { endpoint, network, notation_table, pair, valid_version, verify_item, type BookEdge, type ConnectionKind, type Directory, type NamedItem } from "./book-network";
 
@@ -99,6 +100,7 @@ export class BookStore
 					const Data:BookData=Control==="clear" ? empty_book(B) : opened_book(DataRequest.result?.Data??empty_book(B));
 					if(!valid_book(B,Data)) { throw Error("教材索引格式无效，未覆盖记录"); }
 					if(!Control) { restore_titles(Data); }
+					const Cached=!Control && !Meta.Paused && restore_vectors(Data.Locations,DataRequest.result?.Vectors);
 					if(Control)
 					{
 						Meta.Generation++;
@@ -134,8 +136,9 @@ export class BookStore
 							}));
 							if(Count!==Shelf.Edges.length) { Controls.put(Shelf,ShelfKey); }
 						}
-						Store.put({Book:Key,Data:stored_book(Data)},Id);
 					}
+					if(Edit || Action==="visit" && !Meta.Paused && DataRequest.result && !Cached)
+					{ Store.put({Book:Key,Data:stored_book(Data),Vectors:save_vectors(Data.Locations)},Id); }
 					if(!Meta.Paused && B.Stamp && (Edit || Action==="visit" && DataRequest.result) &&
 						(Meta.Current?.Version!==B.Version || Meta.Current.Stamp!==B.Stamp))
 					{

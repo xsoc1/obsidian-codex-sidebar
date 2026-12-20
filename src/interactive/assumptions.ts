@@ -1,54 +1,15 @@
 import type { MathSpec, MathNode, ConditionCheck } from "./math-protocol";
 import type { MathLink } from "./math-references";
 
-type Bound=[bigint,bigint];
-function number(S:string):Bound|undefined
-{
-	const Parts=/^([+-]?)(\d{1,12})(?:([./])(\d{1,12}))?$/.exec(S);
-	if(!Parts) { return; }
-	const [,Sign,Whole,Sep,Tail]=Parts;
-	const Denominator=Sep==="."?10n**BigInt(Tail.length):Sep==="/"?BigInt(Tail):1n;
-	if(Denominator===0n) { return; }
-	const Numerator=Sep==="."?BigInt(Whole+Tail):BigInt(Whole);
-	return [Sign==="-"?-Numerator:Numerator,Denominator];
-}
-const normalize=(S:string)=>S.replace(/[₀-₉]+/g,V=>"_"+V).normalize("NFKC").replace(/\$|\\(?:left|right)\b/g,"")
-	.replace(/\\(?:[dt]?frac)\s*\{([+-]?\d+)\}\s*\{(\d+)\}/g,"$1/$2")
-	.replace(/_\{(\d+)\}/g,"_$1")
-	.replace(/(?:\\le(?:qslant|q)?(?![a-z])|<=)/g,"≤").replace(/(?:\\ge(?:qslant|q)?(?![a-z])|>=)/g,"≥").replace(/(?:\\neq?(?![a-z])|!=)/g,"≠")
-	.replaceAll("−","-").replace(/\s+/g,"").replace(/[。，；]$/,"");
+import { check_step } from "../math/check";
+import { compact as normalize } from "../math/notation";
+import type { Verdict } from "../math/conditions";
 
-// Compare only a complete scalar assertion with an explicit value of the
-// same scalar. Never evaluate TeX or guess at a multivariate condition.
+// Keep the old scalar-only API for callers interested in stated values.
 export function scalar_check(Condition:string,Fact:string):"conflict"|"consistent"|undefined
 {
-	// a₀=N/D=-13/15<0 gives a literal value for a₀. Ignore the symbolic
-	// fraction and check only that stated value, not the derivation of N/D.
-	const Assignment=/^([a-zA-Zα-ωΑ-Ω](?:_\d+)?)=(?:[A-Za-z]\/[A-Za-z]=)?([+-]?\d+(?:[./]\d+)?)(?:[<≤>≥]0)?$/.exec(normalize(Fact));
-	if(!Assignment) { return; }
-	const Actual=number(Assignment[2]);
-	if(!Actual) { return; }
-	const Parts=normalize(Condition).split(/([<>=≤≥≠])/);
-	if(Parts.length!==3 && Parts.length!==5) { return; }
-	if(Parts.filter(V=>V===Assignment[1]).length!==1) { return; }
-	const Values=Parts.filter((_,I)=>I%2===0).map(Value=>Value===Assignment[1]?Actual:number(Value));
-	let Good=true;
-	for(let I=1;I<Values.length;I++)
-	{
-		const A=Values[I-1],B=Values[I];
-		if(!A || !B || A!==Actual && B!==Actual) { return; }
-		const Diff=A[0]*B[1]-B[0]*A[1];
-		switch(Parts[2*I-1])
-		{
-			case "<":Good&&=Diff<0n;break;
-			case ">":Good&&=Diff>0n;break;
-			case "=":Good&&=Diff===0n;break;
-			case "≤":Good&&=Diff<=0n;break;
-			case "≥":Good&&=Diff>=0n;break;
-			case "≠":Good&&=Diff!==0n;break;
-		}
-	}
-	return Good?"consistent":"conflict";
+	const V=check_step(Condition,Fact);
+	if(Fact && V.Kind==="value" && (V.State==="consistent" || V.State==="conflict")) { return V.State; }
 }
 
 // Prompts for the usual versions only. Do not claim a converse or overrule
@@ -79,11 +40,12 @@ const common:Checklist[]=[
 	]]
 ];
 
-export type CheckState="missing"|"failed"|"unknown"|"conflict"|"unlocated"|"cited"|"reminder";
+export type CheckState="missing"|"failed"|"unknown"|"conflict"|"gap"|"unlocated"|"cited"|"reminder";
 export interface CheckRow
 {
 	Condition:string; State:CheckState; Fact?:string; Source?:MathLink;
 	Numeric?:ReturnType<typeof scalar_check>;
+	Local?:Verdict;
 }
 export interface Application
 {
@@ -97,14 +59,16 @@ export interface Application
 function assess(C:ConditionCheck,Rule:MathNode,Visible:ReadonlyMap<string,MathLink>):CheckRow
 {
 	const Source=C.by && C.by!==Rule.id?Visible.get(C.by):undefined;
-	const Numeric=C.fact?scalar_check(C.condition,C.fact):undefined;
+	const Local=C.fact?check_step(C.condition,C.fact):undefined;
+	const Numeric=Local?.Kind==="value" && (Local.State==="consistent" || Local.State==="conflict")?Local.State:undefined;
 	let State:CheckState;
-	if(Numeric==="conflict") { State="conflict"; }
+	if(Local?.State==="conflict" || Local?.State==="gap") { State=Local.State; }
 	else if(C.status!=="met") { State=C.status; }
 	else if(!C.fact) { State="missing"; }
 	else if(!Source) { State="unlocated"; }
+	else if(Local?.State==="unknown" && /[<≤≠≥>=∈∀∃]/.test(normalize(C.condition))) { State="unknown"; }
 	else { State="cited"; }
-	return {Condition:C.condition,State,Fact:C.fact,Source,Numeric};
+	return {Condition:C.condition,State,Fact:C.fact,Source,Numeric,Local};
 }
 
 export function review_applications(Spec:MathSpec,Visible:ReadonlyMap<string,MathLink>):Application[]

@@ -4,11 +4,12 @@ import type { InteractivePanelOptions } from "./panel";
 
 const states:Record<CheckState,string>={
 	cited:"有出处",missing:"缺少依据",unknown:"不确定",failed:"模型判断不满足",
-	conflict:"数值冲突",unlocated:"未定位依据",reminder:"常用版本需核对"
+	conflict:"条件冲突",gap:"依据不足",unlocated:"未定位依据",reminder:"常用版本需核对"
 };
 
 function describe(Row:CheckRow):string
 {
+	if(Row.Numeric==="conflict") { return "数值冲突"; }
 	return states[Row.State]+(Row.Numeric==="consistent"?" · 数值符合":"");
 }
 
@@ -58,6 +59,8 @@ export function render_applications(Root:HTMLElement,Reports:readonly Applicatio
 				if(R.Source && R.Source!==Report.UseRef) { Source(Top,R.Source.Label,R.Source); }
 				line(Cell,R.Condition);
 				if(R.Fact) { line(Cell,R.Fact); }
+				if(R.Local && (R.State==="unknown" || R.Local.State!=="unknown" && R.Local.State!=="match"))
+				{ Cell.createDiv({cls:"codex-local-result",text:"本地核验："+R.Local.Reason}); }
 			}
 			if(Report.Blocked)
 			{
@@ -73,6 +76,6 @@ export function render_applications(Root:HTMLElement,Reports:readonly Applicatio
 					"。若缺条件，指出证明断在哪里，并区分这一步失效与结论为假。",Report.Rule);
 			});
 		}
-		if(Rows.some(R=>R.Numeric)) { Details.createDiv({cls:"codex-shelf-note",text:"数值核对只比较回答中列出的取值与界限。"}); }
+		if(Rows.some(R=>R.Local)) { Details.createDiv({cls:"codex-shelf-note",text:"本地只核对列出的条件和实标量算式，原文仍需对照。"}); }
 	});
 }

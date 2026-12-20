@@ -27,7 +27,12 @@ assert.equal(new Set(Titles).size,122);
 assert.equal(new Set(Cases.map(L=>L[2])).size,122);
 const Index=new ConceptIndex<Location>();
 for(const E of Entries) { Index.add(E); }
-const Queries=Cases.map(([Name,,Q,Other],I)=>{
+const External:{concept:string;question:string;page:number;revision:number}[]|undefined=
+	process.argv[3]?JSON.parse(readFileSync(process.argv[3],"utf8")):undefined;
+const Questions=External?.map(R=>({...R,position:Titles.indexOf(R.concept)}))??
+	Cases.map((L,position)=>({question:L[2],position}));
+const Queries=Questions.map(({question:Q,position:I},J)=>{
+	const [Name,,,Other]=Cases[I];
 	assert.ok(Name!==Other && Titles.includes(Other));
 	const Ref=find_concepts(Entries,Q);
 	const Hits=Index.search(Q);
@@ -35,7 +40,8 @@ const Queries=Cases.map(([Name,,Q,Other],I)=>{
 	const Score=(N:number)=>Hits.find(H=>H.Item.Page===N+1)?.Score??0;
 	const Best=Score(I);
 	// Worst rank among ties: changing chapter order cannot improve a score.
-	return {name:Name,rank:Best?Hits.filter(H=>H.Score>=Best).length:null,ahead:Best>Score(Titles.indexOf(Other)),
+	return {name:Name,page:External?.[J].page,revision:External?.[J].revision,
+		rank:Best?Hits.filter(H=>H.Score>=Best).length:null,ahead:Best>Score(Titles.indexOf(Other)),
 		first:Hits.slice(0,3).map(H=>[Titles[H.Item.Page-1],H.Score]),reason:Hits[0]?.Related};
 });
 const Steps=data("inferences",5);
