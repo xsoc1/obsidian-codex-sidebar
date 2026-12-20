@@ -1,0 +1,245 @@
+# Original bilingual vocabulary for the offline encoder. Neighbouring phrases
+# in one row describe the *same topic*, not logically equivalent hypotheses.
+# Approximation and numerical analysis
+最小二乘法;普通线性回归;平方损失;残差平方和最小;均方误差;least squares
+加权最小二乘;加权线性回归;观测权重;异方差下线性拟合;weighted regression
+正交投影;内积下的最佳逼近;垂线足;残差正交;orthogonal projection
+最小绝对偏差;绝对误差之和;一范数回归;中位数回归;least absolute deviations
+一致最佳逼近;切比雪夫逼近;最大误差最小;最坏情形误差;uniform approximation;minimax
+最优化必要条件;驻点;一阶变分;梯度为零;first order optimality
+凸性;凸组合;割线在图像上方;凸函数;convexity
+严格凸;极小值唯一;正定二次型;strictly convex
+拉格朗日乘子;等式约束极值;梯度共线;lagrange multiplier
+法方程;最小二乘正规方程;设计矩阵的转置;normal equation
+奇异值分解;左右奇异向量;矩形矩阵正交分解;singular value decomposition;svd
+低秩逼近;截断奇异值;最优秩近似;low rank approximation
+广义逆;伪逆;最小范数解;moore penrose pseudoinverse
+罚函数;岭回归;二次正则化;ridge regression;tikhonov
+稀疏恢复;套索回归;一范数惩罚;lasso
+梯度下降;最速下降;步长;负梯度;gradient descent
+牛顿法;切线迭代求根;二阶收敛;newton iteration
+二分法;区间对半;零点包围;bisect
+拉格朗日插值;插值基函数;给定节点的多项式;lagrange interpolation
+分段三次样条;三次插值;节点光滑拼接;cubic spline
+梯形公式;数值求积;端点平均;trapezoid rule
+辛普森公式;三点抛物线求积;simpson rule
+条件数;输入扰动放大;病态方程;condition number
+稳定性;误差传播;扰动控制;numerical stability
+迭代收敛;谱半径小于一;定常迭代;iteration matrix
+# Linear algebra and Lie theory
+线性无关;线性独立;平凡线性组合;linear independence
+张成空间;生成子空间;线性组合的全体;linear span
+秩零度定理;核与像;零空间维数;维数公式;rank nullity
+基变换;过渡矩阵;坐标变换;change of basis
+直和分解;分量唯一;补子空间;direct sum
+商空间;陪集;模掉子空间;quotient space
+对偶空间;线性泛函;对偶基;dual space
+双对偶;自然嵌入;反身性;double dual
+线性映射的迹;循环不变性;对角元之和;矩阵迹;trace
+行列式;有向体积;置换展开;determinant
+克拉默法则;替换列求解方程;cramer rule
+相似变换;同一线性变换的不同矩阵;相似矩阵;similarity
+合同变换;二次型的基变换;矩阵合同;congruence
+正惯性指数;负惯性指数;符号差;西尔维斯特惯性定律;inertia
+施密特正交化;正交归一基;逐个减去投影;gram schmidt
+柯西施瓦茨不等式;内积上界;向量长度之积;cauchy schwarz
+三角不等式;范数次可加;距离之和;triangle inequality
+平行四边形恒等式;内积诱导的范数;parallelogram law
+极化恒等式;由范数恢复内积;polarization identity
+勾股定理;正交向量的平方和;pythagoras
+正交矩阵;保长度线性变换;转置等于逆;orthogonal matrix
+酉矩阵;保复内积;共轭转置等于逆;unitary matrix
+自伴算子;厄米矩阵;共轭对称矩阵;self adjoint;hermitian
+正规算子;与伴随交换;normal operator
+有限维谱定理;实对称矩阵;正交对角化;spectral theorem
+特征值;本征值;非零特征向量;不变直线;eigenvalue
+特征多项式;代数重数;根的重数;characteristic polynomial
+最小多项式;最低次数零化多项式;minimal polynomial
+凯莱哈密顿定理;矩阵满足自身特征方程;cayley hamilton
+若尔当标准形;约当块;广义特征向量链;jordan normal form
+可对角化;特征向量基;几何重数;diagonalization
+幂零算子;有限次幂为零;nilpotent
+幂等算子;投影算子;平方等于自身;idempotent
+酉三角化;舒尔分解;schur decomposition
+正定性;顺序主子式;二次型恒正;positive definite
+李括号;交换子;对易子;lie bracket;commutator
+雅可比恒等式;三重李括号循环和;jacobi identity
+伴随表示;伴随作用;固定一个自变量;adjoint representation
+李代数的中心;与一切元素交换;center of lie algebra
+导子;李括号上的乘积法则;derivation
+基灵型;伴随算子乘积的迹;嘉当判据;killing form
+可解李代数;导出列;导出代数;solvable lie algebra
+幂零李代数;下中心列;nilpotent lie algebra
+根空间分解;权空间;嘉当子代数;root decomposition
+极大可解子代数;玻雷尔子代数;borel subalgebra
+包络代数;普遍包络代数;有序单项式基;pbw
+群作用;轨道稳定子定理;稳定群的指数;orbit stabilizer
+正规子群;共轭不变子群;商群;normal subgroup
+第一同构定理;商去同态的核;像与商同构;first isomorphism
+拉格朗日定理;子群阶整除群阶;有限群的指数;group order
+循环群;单个生成元;cyclic group
+陪集;等价关系;剩余类;coset
+群同态;保持群运算的映射;group homomorphism
+主理想整环;单生成理想;principal ideal domain
+张量积;双线性映射的泛性质;tensor product
+# Analysis
+极限的唯一性;同一数列不能有不同极限;unique limit
+夹逼定理;两边极限相等;三明治定理;squeeze theorem
+极限的四则运算;乘积极限;商的极限;limit laws
+单调有界定理;递增有上界;单调数列极限;monotone sequence
+柯西收敛准则;尾项两两靠近;基本列;cauchy criterion
+聚点定理;有界数列的收敛子列;致密性;bolzano weierstrass
+上确界原理;最小上界;实数完备性;supremum
+上极限;尾部上确界;limsup
+下极限;尾部下确界;liminf
+逐点收敛;依点选取指标;点态极限;pointwise convergence
+一致收敛;误差对所有点同时小;上确界范数收敛;uniform convergence
+局部一致收敛;内闭一致;紧集上一致;locally uniform
+一致连续;同一个邻域尺度;增量与基点无关;uniform continuity
+连续性;原像是开集;极限与函数值;continuity
+康托定理;紧集上连续函数的一致连续性;heine cantor
+极值定理;紧集上连续函数取到最大最小值;extreme value
+介值定理;连续函数取遍中间值;零点存在;intermediate value
+可导性;差商极限;导数定义;differentiability
+链式法则;复合函数求导;chain rule
+乘法求导法则;乘积的导数;product rule
+隐函数定理;局部解出一个变量;偏导数非零;implicit function theorem
+反函数定理;局部可逆;雅可比行列式非零;inverse function theorem
+罗尔定理;两端函数值相同;内部水平切线;rolle theorem
+拉格朗日中值定理;微分中值定理;割线斜率等于导数;mean value theorem
+柯西中值定理;两个函数的增量之比;cauchy mean value
+洛必达法则;未定式;导数之比;lhopital
+泰勒公式;局部多项式逼近;拉格朗日余项;taylor expansion
+二次型配方;凑成完全平方;complete the square
+多元函数全微分;线性主部;高阶无穷小;total derivative
+方向导数;沿给定方向的变化率;directional derivative
+梯度;等值面的法向量;增长最快方向;gradient
+微积分基本定理;变上限积分;牛顿莱布尼茨;fundamental theorem of calculus
+积分中值定理;平均函数值;积分平均;integral mean value
+换元积分;变量代换;雅可比因子;change of variables
+分部积分;乘积求导的积分形式;integration by parts
+一致收敛与逐项积分;积分与级数交换;termwise integration
+逐项求导定理;导数列一致收敛;交换求导与求和;termwise differentiation
+正项级数比较判别法;收敛级数控制;comparison test
+达朗贝尔判别法;比值判别法;相邻两项之比;ratio test
+根值判别法;柯西审敛法;第n次方根;root test
+交错级数;莱布尼茨判别法;正负交替单调趋零;alternating series
+绝对收敛;取绝对值后级数收敛;absolute convergence
+条件收敛;重排改变级数和;conditional convergence
+魏尔斯特拉斯判别法;优级数;一致收敛的M判别法;weierstrass m test
+幂级数;收敛半径;收敛区间;power series
+傅里叶级数;三角级数;正弦余弦展开;fourier series
+傅里叶变换;频域表示;微分化乘法;fourier transform
+卷积定理;频域乘积;convolution
+狄利克雷收敛;跳跃处左右极限的平均;dirichlet kernel
+解析函数;全纯函数;复可微;holomorphic
+柯西黎曼方程;实部虚部的偏导;复可微条件;cauchy riemann
+柯西积分公式;边界积分恢复内部值;cauchy integral formula
+留数定理;极点;闭曲线积分;residue theorem
+刘维尔定理;有界整函数为常数;liouville
+最大模原理;模在内部取最大值;maximum modulus
+洛朗级数;孤立奇点;负幂项;laurent series
+# Integration and probability
+可测集;可测函数;勒贝格可测性;measurability
+零测集;几乎处处;测度为零;almost everywhere
+外测度;可数覆盖的长度和;outer measure
+测度的连续性;递增集列之并;递减集列之交;continuity of measure
+单调收敛定理;非负函数列递增;贝波列维;monotone convergence
+法图引理;下极限的积分;积分的下极限;fatou
+勒贝格控制收敛定理;支配收敛;统一可积上界;dominated convergence
+依测度收敛;偏差集合测度趋零;convergence in measure
+几乎处处收敛;除零测集外逐点收敛;almost everywhere convergence
+依范数收敛;平均收敛;强收敛;norm convergence
+依分布收敛;分布函数连续点;convergence in distribution
+依概率收敛;超出固定误差的概率趋零;convergence in probability
+几乎必然收敛;概率一的样本路径;almost sure convergence
+均方收敛;误差平方的期望趋零;mean square convergence
+控制收敛的逆问题;一致可积;uniform integrability
+富比尼定理;绝对可积;交换积分次序;fubini
+托内利定理;非负函数二重积分;tonelli
+赫尔德不等式;共轭指数;乘积可积;holder inequality
+闵可夫斯基不等式;积分范数三角不等式;minkowski
+詹森不等式;凸函数与期望;jensen
+拉东尼科迪姆定理;绝对连续测度;密度函数;radon nikodym
+叶戈罗夫定理;去掉小测度集合后的一致收敛;egorov
+卢津定理;可测函数在大闭集上连续;lusin
+条件概率;在事件已知下的概率;conditional probability
+全概率公式;完备事件组;按原因分解;total probability
+贝叶斯公式;后验概率;逆概率;bayes
+独立性;联合分布分解;independence
+不相关;协方差为零;uncorrelated
+条件期望;给定信息下的最佳平方预测;conditional expectation
+方差分解;全方差公式;条件方差;total variance
+概率生成函数;离散分布的幂级数;probability generating
+特征函数;分布的傅里叶变换;characteristic function
+马尔可夫不等式;非负随机变量的尾概率;markov inequality
+切比雪夫不等式;方差控制偏离均值的概率;chebyshev inequality
+弱大数定律;样本均值依概率收敛;weak law
+强大数定律;样本均值几乎必然收敛;strong law
+中心极限定理;标准化和;正态极限;central limit
+# Metric and functional analysis
+完备度量空间;柯西列都收敛;completeness
+紧致性;开覆盖有限子覆盖;compactness
+列紧性;序列紧;子列收敛;sequential compactness
+全有界;有限网;预紧;total boundedness
+连通性;开闭集;不能分成不交开集;connectedness
+道路连通;弧连通;连续曲线相连;path connected
+豪斯多夫空间;不同点的不交开邻域;hausdorff
+闭包;任意邻域相交;最小闭集;closure
+内部;最大开子集;内点;interior
+稠密;闭包是全空间;dense
+可分性;可数稠密子集;separable
+第二可数;可数拓扑基;second countable
+商拓扑;自然投影的开集原像;quotient topology
+积拓扑;坐标投影连续;有限个坐标受限;product topology
+连续映射的紧像;紧空间连续像;continuous image of compact
+贝尔纲定理;稠密开集的可数交;baire category
+一致有界原理;共鸣定理;逐点有界推出算子范数有界;banach steinhaus
+压缩映射原理;巴拿赫不动点;完备空间收缩迭代;banach fixed point
+开映射定理;有界线性满射;开球的像包含邻域;open mapping
+有界逆定理;有界双射的逆连续;逆算子定理;bounded inverse
+闭图像定理;图闭推出算子连续;closed graph
+哈恩巴拿赫定理;泛函保范延拓;hahn banach
+黎兹表示定理;内积表示连续线性泛函;riesz representation
+弱收敛;泛函逐点收敛;weak convergence
+弱星收敛;对偶空间逐点收敛;weak star convergence
+紧算子;有界集映成相对紧集;完全连续算子;compact operator
+伴随算子;内积中转移算子;adjoint operator
+正交分解;闭子空间及其正交补;orthogonal decomposition
+投影定理;闭子空间最近点;正交投影;projection theorem
+希尔伯特空间;完备内积空间;hilbert space
+巴拿赫空间;完备赋范线性空间;banach space
+完备正交系;希尔伯特基;正交基;orthonormal basis
+贝塞尔不等式;傅里叶系数平方和的上界;bessel inequality
+帕塞瓦尔等式;全部傅里叶系数与能量相等;parseval
+弱紧性;自反空间单位球;weak compactness
+紧自伴算子的谱定理;正交特征向量展开;compact spectral theorem
+算子范数;单位球上像的上确界;operator norm
+稠密定义算子;闭算子;无界算子;unbounded operator
+等度连续;阿尔泽拉阿斯科利;一致有界函数族;arzela ascoli
+# Differential equations
+一阶线性方程;积分因子;常数变易法;integrating factor
+常微分初值问题;局部存在唯一性;皮卡迭代;picard lindelof
+变量分离法;分离变量;乘积形式解;separation of variables
+特征线法;偏微分化常微分;沿曲线积分;characteristics
+热方程;扩散方程;抛物型;heat equation
+热核;高斯基本解;全空间热传导;heat kernel
+波动方程;双曲型;有限传播速度;wave equation
+达朗贝尔公式;左右行波;一维波动;dalembert formula
+拉普拉斯方程;调和函数;laplace equation
+泊松方程;非齐次拉普拉斯;poisson equation
+调和函数平均值性质;球平均;球面平均;mean value property
+极值原理;最大值原理;内部取极值;maximum principle
+狄利克雷问题;给定边界值;第一类边值;dirichlet problem
+诺伊曼问题;法向导数;第二类边值;neumann problem
+罗宾边界条件;混合边界;函数和法向导数的线性组合;robin boundary
+格林公式;散度定理;体积分与曲面积分;green identity
+格林函数;边值问题的积分表示;green function
+弱导数;分布导数;测试函数上分部积分;weak derivative
+弱解;积分恒等式;降低光滑性要求;weak solution
+磨光核;光滑逼近;单位逼近;mollifier
+索伯列夫空间;弱导数的可积性;sobolev
+庞加莱不等式;梯度估计函数本身;平均为零;poincare inequality
+拉克斯米尔格拉姆;强制双线性型;弱解存在唯一;lax milgram
+能量法;能量估计;乘以时间导数;energy method
+斯图姆刘维尔问题;特征函数正交;sturm liouville

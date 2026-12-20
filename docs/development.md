@@ -16,7 +16,13 @@ npm test
 
 构建仅生成移动安全入口和源映射。前端不能静态引入 Node/Electron，本机进程仅走桌面入口。移动端无 API 时仅引导配置，测试不得使用日常笔记、配对数据或真实凭据。
 
-构建时从仓库根目录的 [LICENSE](../LICENSE) 读取声明，作为注释随 `main.js` 交付给 BRAT 和手动安装用户。不要单独修改生成文件。
+构建时从仓库根目录的 [LICENSE](../LICENSE) 和 [BGE 声明](../scripts/encoding/BGE-LICENSE.txt) 读取声明，作为注释随 `main.js` 交付给 BRAT 和手动安装用户。不要单独修改生成文件。
+
+### 重建离线语义向量（普通构建不需要）
+
+内置表是 [BGE small zh v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) 在[自编双语数学词表](../scripts/encoding/vocabulary.txt)上的压缩表示。使用 [Xenova 的 ONNX 版](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781)，[上游许可](https://github.com/FlagOpen/FlagEmbedding/blob/897baa67c0ffddbfccf4e6776ff55310d67809d4/LICENSE)为 MIT。原模型权重不随插件分发。只在开发机上运行编码器，输入不含笔记、用户查询或验收题。
+
+将上述固定版本的 `vocab.txt` 和 `onnx/model_quantized.onnx` 放到同一个外部目录，用 Python 3.10、NumPy 2.2.6、ONNX Runtime 1.23.2 执行 `python scripts/encoding/distill.py <目录> src/pdf/math-vectors.json`。先对 512 维 CLS 表示去中心化，同主题短语与组均值混合，投影至 96 维并量化。结果是 237 个主题的 876 条词向量，不是完整句子模型。改变词表、权重或归一化时同时更新向量缓存版本，并重测召回和易混项。
 
 ## math-writing 是独立的私有依赖
 
