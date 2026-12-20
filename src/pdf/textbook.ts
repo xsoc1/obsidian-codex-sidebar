@@ -3,6 +3,7 @@ import type { DependencyGraph } from "../interactive/dependencies";
 import type { Bookmark } from "./outline";
 import { relation_kinds, valid_concept, type Concept, type RelationKind } from "../interactive/math-protocol";
 import { valid_criteria, type Criteria } from "../math/comparison";
+import { valid_phrases } from "./recall";
 import { chapter_hint, find_concepts, join_concept, title_concept } from "./concepts";
 
 export interface Location
@@ -10,6 +11,8 @@ export interface Location
 	Label:string; Page:number; Via:"bookmark"|"text"|"answer"|"user"; Checked?:boolean;
 	Concept?:Concept; Curated?:boolean; Through?:number; Owner?:string;
 	Criteria?:Criteria;
+	// Explicitly edited in the local index only. Not part of a model concept.
+	Phrases?:string[];
 }
 export interface Link { From:string; To:string; Confirmed?:boolean; Kind?:RelationKind; }
 export interface Chapter { Title:string; Page:number; Depth:number; }
@@ -43,6 +46,7 @@ export function valid_book(B:BookIdentity,Data:BookData):boolean
 			page(L.Page) && ["bookmark","text","answer","user"].includes(L.Via) && (L.Checked===undefined || typeof L.Checked==="boolean") &&
 			(L.Curated===undefined || typeof L.Curated==="boolean") && (L.Concept===undefined || valid_concept(L.Concept)) &&
 			(L.Criteria===undefined || valid_criteria(L.Criteria)) &&
+			(L.Phrases===undefined || valid_phrases(L.Phrases)) &&
 			(L.Through===undefined || page(L.Through) && L.Through>L.Page) &&
 			(L.Owner===undefined || typeof L.Owner==="string" && L.Owner.length<=78)) ||
 		!Array.isArray(Data.Chapters) || Data.Chapters.length>3000 ||

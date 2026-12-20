@@ -128,7 +128,7 @@ export class Bookshelf
 	{
 		if(!this.current(Item.Volume)) { return []; }
 		const Seen=new Set(this.peers(Item).map(R=>R.Item));
-		const Hits=Text.trim()?this.Index.search(Text):this.Index.related(Item);
+		const Hits=Text.trim()?this.Index.search(Text,true):this.Index.related(Item);
 		const Valid=new Map<string,boolean>();
 		return Hits.filter(H=>{
 			const Other=H.Item,Path=Other.Volume.Path;

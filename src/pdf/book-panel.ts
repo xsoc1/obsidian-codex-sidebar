@@ -12,6 +12,7 @@ import { chapter_hint, find_concepts, keywords } from "./concepts";
 import { term } from "../interactive/math-protocol";
 import { message_index, suggested_conditions } from "./book-turn";
 import { criteria } from "../math/comparison";
+import { phrase_key, reader_phrases } from "./recall";
 import { ShelfView } from "./shelf-view";
 
 interface BookOptions
@@ -217,7 +218,7 @@ export class TextbookDialog extends Modal
 			const Origin={answer:"曾引用",text:"文字层",bookmark:"书签",user:"已核对"};
 			const Needle=this.Filter.toLowerCase().replace(/\s+/g,"");
 			const Numbered=printed_heading(this.Filter.trim()) || !!math_tokens(this.Filter).next().value;
-			const Hits=new Map(find_concepts(Data.Locations,this.Filter).map(H=>[H.Item,H]));
+			const Hits=new Map(find_concepts(Data.Locations,this.Filter,true).map(H=>[H.Item,H]));
 			const Score=(L?:Location)=>L?Hits.get(L)?.Score??0:0;
 			const Entries=All.filter(R=>Score(R.Item) || !Numbered && R.Title.toLowerCase().replace(/\s+/g,"").includes(Needle) ||
 				String(R.Page)===Needle || R.Item?.Through && Number(Needle)>R.Page && Number(Needle)<=R.Item.Through)
@@ -291,6 +292,20 @@ export class TextbookDialog extends Modal
 			const Aliases=Field("别名",Item.Concept?.aliases?.join("；")??"","正交投影；最佳逼近");
 			const Terms=Field("关键词",Item.Concept?.terms?.join("；")??"","误差最小；正交性");
 			const Symbols=Field("符号：含义",Item.Concept?.symbols?.map(S=>S.symbol+"："+S.meaning).join("；")??"","P：投影算子；M：子空间");
+			const Previous=[Aliases.value,Terms.value,Symbols.value];
+			const Personal=Form.createEl("label",{text:"我的问法 · 仅本机查找"}).createEl("textarea",{
+				attr:{rows:2,placeholder:"每行一个问法，例如：为什么只有这个斜率合适？"}
+			});
+			Personal.value=Item.Phrases?.join("\n")??"";
+			const Query=this.Filter.trim();
+			if(phrase_key(Query).length>=2 && Query.length<=160 && !printed_heading(Query) && !math_tokens(Query).next().value &&
+				!Item.Phrases?.some(P=>phrase_key(P)===phrase_key(Query)))
+			{
+				const Remember=button(Form,"填入当前问法",()=>{
+					Personal.value=[Personal.value.trim(),Query].filter(Boolean).join("\n");
+					Remember.remove();Personal.focus();
+				});
+			}
 			const Split=(V:string)=>{
 				const Parts=V.split(/[;；]/).map(X=>X.trim()).filter(Boolean);
 				if(Parts.length>6) { throw Error("每栏最多 6 项，请用分号分隔"); }
@@ -299,8 +314,14 @@ export class TextbookDialog extends Modal
 			const Book=this.Book;
 			button(Form,"保存检索词",()=>void this.run(()=>this.Options.Store.update(Book,D=>{
 				const L=D.Locations.find(X=>location_id(X)===location_id(Item));
-				if(!L || L.Curated!==Item.Curated || JSON.stringify(L.Concept)!==JSON.stringify(Item.Concept))
+				if(!L || L.Curated!==Item.Curated || JSON.stringify(L.Concept)!==JSON.stringify(Item.Concept) ||
+					JSON.stringify(L.Phrases)!==JSON.stringify(Item.Phrases))
 				{ throw Error("检索词有变化，请重新打开核对"); }
+				const Phrases=reader_phrases(Personal.value);
+				if(Phrases.some(P=>printed_heading(P)||math_tokens(P).next().value))
+				{ throw Error("编号会直接查找原条目，请改用不含编号的问法。"); }
+				if(Phrases.length) { L.Phrases=Phrases; } else { delete L.Phrases; }
+				if([Aliases,Terms,Symbols].every((F,I)=>F.value===Previous[I])) { return; }
 				L.Concept={aliases:Split(Aliases.value).map(S=>term(S)),terms:Split(Terms.value).map(S=>term(S)),
 					symbols:Split(Symbols.value).map(S=>{
 						const I=S.search(/[:：]/);
@@ -308,7 +329,7 @@ export class TextbookDialog extends Modal
 						return {symbol:term(S.slice(0,I),24),meaning:term(S.slice(I+1),48)};
 					})};
 				L.Curated=true;
-			}),"已保存到本机，后续回答不会改动这些检索词"));
+			}),"已保存到本机教材索引"));
 			button(Form,"核对条件与结论",()=>this.criteria(Item));
 			Row.parentElement!.scrollTop=0;
 			Aliases.focus();

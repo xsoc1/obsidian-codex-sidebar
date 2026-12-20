@@ -267,6 +267,8 @@
 .codex-concept-edit input { width: 100%; min-width: 0; }
 .codex-concept-edit button { justify-self: end; }
 .codex-concept-edit input:focus { outline-offset: 0; }
+.codex-concept-edit textarea { min-width: 0; width: 100%; resize: vertical; line-height: 1.5; font-size: inherit; }
+.is-mobile .codex-concept-edit textarea { font-size: max(16px,var(--font-ui-small)); }
 .codex-book-row > button:first-child {
 	flex: 1; display: grid; gap: 1px; justify-content: start; text-align: start;
 	color: var(--text-accent); overflow-wrap: anywhere; box-shadow: none; background: transparent;

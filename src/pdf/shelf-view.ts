@@ -113,7 +113,9 @@ export class ShelfView
 		{
 			const Filter=Root.createEl("input",{type:"search",attr:{placeholder:"筛选出发条目（显示前 80 项）"}});
 			Row.before(Filter);accessible_name(Filter,"筛选出发条目");
-			Filter.addEventListener("input",()=>SetItems(Filter.value.trim()?find_concepts(Local,Filter.value).map(H=>H.Item as NamedItem):Local));
+			Filter.addEventListener("input",E=>{
+				if(!(E as InputEvent).isComposing) { SetItems(Filter.value.trim()?find_concepts(Local,Filter.value,true).map(H=>H.Item as NamedItem):Local); }
+			});
 		}
 		Picker.addEventListener("change",()=>this.choose(S.center(I.Volume.Path,I.Page,Picker.value)!));
 		const Open=button(Row,"看原页",()=>this.preview(I,Open));
