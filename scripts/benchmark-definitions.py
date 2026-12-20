@@ -1,5 +1,6 @@
 """Optional public Chinese reference transfer test. Never runs in the plug-in.
 Run once outside test/CI: python scripts/benchmark-definitions.py <temporary.json> [--390]
+For the independent reserve add --reserve <previous-390.json> instead of --390.
 Keep excerpts outside the repository. Rows record page/revision IDs for attribution.
 """
 import collections
@@ -33,15 +34,19 @@ with open("tests/fixtures/semantic-380.tsv", encoding="utf-8") as f:
     cases = list(csv.DictReader(f, delimiter="\t"))
 assert len(titles) == len(cases) == 122
 excluded = set()
-if sys.argv[2:] == ["--390"]:
-    with open("tests/fixtures/transfer-390.tsv", encoding="utf-8") as f:
+reserve = len(sys.argv) == 4 and sys.argv[2] == "--reserve"
+if sys.argv[2:] == ["--390"] or reserve:
+    group, size = ("reserve", 160) if reserve else ("transfer", 212)
+    with open(f"tests/fixtures/{group}-390.tsv", encoding="utf-8") as f:
         cases = list(csv.DictReader(f, delimiter="\t"))
     titles = [row["title"] for row in cases]
-    assert len(set(titles)) == len({row["concept"] for row in cases}) == 212
+    assert len(set(titles)) == len({row["concept"] for row in cases}) == size
     with open("docs/releases/3.8-transfer.tsv", encoding="utf-8") as f:
         excluded = {int(row["publicPageID"]) for row in csv.DictReader(f, delimiter="\t")}
+    if reserve:
+        excluded.update(r["page"] for r in json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")))
 elif sys.argv[2:]:
-    sys.exit("Expected an output path and optional --390 only.")
+    sys.exit("Expected an output path and optional --390 or --reserve <previous-390.json>.")
 output = Path(sys.argv[1]).resolve()
 if Path.cwd().resolve() in output.parents or output.exists():
     sys.exit("Choose a new output file outside the source checkout.")
@@ -52,7 +57,7 @@ def pages(names):
         action="query", prop="extracts|info|pageprops", exintro=1, explaintext=1, exlimit=10,
         titles="|".join(names), redirects=1, format="json", formatversion=2, variant="zh-cn"))
     request = urllib.request.Request("https://zh.wikipedia.org/w/api.php?" + query, headers={
-        "User-Agent": "ObsidianSidebarOfflineBenchmark/3.8 (https://github.com/xsoc1/obsidian-codex-sidebar)"})
+        "User-Agent": "ObsidianSidebarOfflineBenchmark/3.9 (https://github.com/xsoc1/obsidian-codex-sidebar)"})
     with urllib.request.urlopen(request, timeout=30) as response:
         data = json.load(response)["query"]
     redirects = {row["from"]: row["to"] for key in ("normalized", "converted", "redirects") for row in data.get(key, [])}
