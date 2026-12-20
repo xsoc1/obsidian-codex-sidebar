@@ -1,5 +1,45 @@
 # 在回答里逐步读懂一段推导
 
+## 逐条核对定理的假设（3.7）
+
+打开[过原点的标定线](../examples/pdf/calibration.pdf)第 5 页。步长为 $1/15$ 时，$G(t)=-t-26/15$，两点间距离的比值是 $1$。这不满足第 4 页压缩映射原理要求的严格不等式。虽然 $-13/15$ 仍是唯一不动点，从其他初值开始却会在两点间往返。
+
+有结构化检查结果时，展开「条件核对」：
+
+- **数值冲突**：例如 $0\le k<1$ 与 $k=1$。客户端会比较同一标量的整数、有限小数和简单分数。它不运行模型给出的表达式，也不替你证明这些数来自题设。
+- **缺少依据、未定位依据、不确定**：查看定理与使用处的原页。点「追问这一步」把待核对条件带入草稿；已有草稿时先处理原稿。
+- **有出处**：实际查过相应来源，模型列出了事实。还要核实原文是否支持该事实、是否足以推出结论。遗漏前提不等于找到了反例。
+
+常用版本会额外提示可能漏掉的条件。例如[压缩映射原理](https://live.ocw.mit.edu/courses/18-100a-real-analysis-fall-2020/mit18_100af20_basic_analysis.pdf#page=267)需要核对空间、映射范围与压缩常数；[开映射定理](https://live.ocw.mit.edu/courses/18-102-introduction-to-functional-analysis-spring-2021/038fc32ab9c1bb63a4f29bd9d7c97961_MIT18_102s21_lec4.pdf#page=1)需区分单射和满射。另有[控制收敛和闭子空间投影](https://live.ocw.mit.edu/courses/18-102-introduction-to-functional-analysis-spring-2021/8fb8d5c170f1613151aca71de21027bc_MIT18_102s21_full_lec.pdf)的常用假设提示。不同表述可能有不同的充分条件，以教材采用的版本为准。
+
+<details>
+<summary>每次应用的记录格式</summary>
+
+沿用下方的 `math`。定理节点用 `requires` 列出所用版本的假设；每条使用边用 `checks` 分别说明事实及来源。例如：
+
+```json
+{
+  "schemaVersion": 1, "plots": [], "symbols": [],
+  "math": {
+    "nodes": [
+      {"id":"p","label":"定理 3.1","page":4,"aliases":["压缩映射原理"],"requires":["非空完备度量空间","映射为自映射","0≤k<1"]},
+      {"id":"e","label":"例 3.2","page":5}
+    ],
+    "edges": [
+      {"from":"p","to":"e","kind":"application","checks":[
+        {"condition":"非空完备度量空间","status":"met","fact":"实数轴，通常距离","by":"e"},
+        {"condition":"映射为自映射","status":"met","fact":"每个实数都映到实数","by":"e"},
+        {"condition":"0≤k<1","status":"failed","fact":"k=1","by":"e"}
+      ]}
+    ]
+  }
+}
+```
+
+每份清单至多 12 项，每个条件或事实至多 160 字符。状态为 `met`、`missing`、`failed`、`unknown` 之一。`by` 指向本轮支持事实的来源节点，不能仅用正在应用的定理本身作证。条件遗漏、冲突、无法核对来源的受检应用，不进入这一轮的依据网络，也不能通过正文箭头重新写入。旧版没有条件清单的关系仍作导航。检查不等于形式化验证，不会自动确认关系。
+
+</details>
+
 ## 看一条公式在证明中起什么作用（3.6）
 
 在[三次测量，一个系数](../examples/pdf/projection-trail.pdf)中，式 (3.3) 属于定理 3.1 的证明。点「依据网络」里的式 (3.3)，上面可以是引理 2.1 和引理 2.2，下面是使用这一步的定理。**所属**表示公式写在哪里，**箭头**从前提指向用到它的结论。两种关系不能互换。

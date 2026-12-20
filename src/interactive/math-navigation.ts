@@ -9,6 +9,7 @@ import { locate_symbol } from "./symbols";
 import { valid_log } from "../reading-log";
 import { dependencies, prose_paths, type Dependency } from "./dependencies";
 import { answer_network } from "./network-view";
+import { review_applications, type Application } from "./assumptions";
 import { markdown_blocks } from "../markdown-blocks";
 
 function markdown_links(User:ChatMessage, Refs:readonly SourceReference[], Wanted:Set<string>):MathLink[]
@@ -63,7 +64,7 @@ function markdown_links(User:ChatMessage, Refs:readonly SourceReference[], Wante
 
 // IDs exist only inside a model response. Bind them to host receipts before
 // exposing anything to the preview, the textbook index or a future turn.
-function bind_math(Spec:MathSpec,Links:Map<string,MathLink>,Pages:Map<number,SourceReference>):Dependency[]
+function bind_math(Spec:MathSpec,Links:Map<string,MathLink>,Pages:Map<number,SourceReference>)
 {
 	const Visible=new Map<string,MathLink>();
 	for(const Node of Spec.nodes)
@@ -94,7 +95,7 @@ function bind_math(Spec:MathSpec,Links:Map<string,MathLink>,Pages:Map<number,Sou
 			Edges.push({From:A.Label,To:B.Label,Kind:E.kind,...(E.reason?{Evidence:A.Label+" → "+B.Label+"："+E.reason}:{})});
 		}
 	}
-	return Edges;
+	return {Edges,Applications:review_applications(Spec,Visible)};
 }
 
 // Keep explicit chains intact. Prose may also supply independently grounded
@@ -104,7 +105,8 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 	const Links=new Map<string,MathLink>(), Ambiguous=new Set<string>();
 	const Chains:MathLink[][]=[];
 	const Edges:Dependency[]=[];
-	if(!Refs.length || User.Task || Text.length>96000) { return {Links,Chains,Edges}; }
+	const Applications:Application[]=[];
+	if(User.Task || Text.length>96000) { return {Links,Chains,Edges,Applications}; }
 	const Control=Output??interactive_output(Text,true);
 	Text=interactive_markdown(Text,Control);
 	const Relations=Control.Status==="ready"?Control.Spec?.relations??[]:[];
@@ -136,7 +138,11 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 			if(Caption && /^式 \d/.test(N.label) && Plain.includes(Caption.normalize("NFKC")+"("+N.label.slice(2)+")")) { Wanted.add(N.label); }
 		}
 	}
-	if(!Wanted.size) { return {Links,Chains,Edges}; }
+	if(!Wanted.size || !Refs.length)
+	{
+		if(MathMap) { Applications.push(...review_applications(MathMap,new Map())); }
+		return {Links,Chains,Edges,Applications};
+	}
 	const Pages=returned_pages(User,Refs);
 	const Candidates=[...pdf_citations(Text,Pages,MathMap?Ambiguous:undefined),...markdown_links(User,Refs,Wanted)];
 	for(const R of Relations)
@@ -170,8 +176,20 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 			const Ref=Pages.get(N.page);
 			if(Ref && (!N.through || cited_pages(Pages,N.page,N.through).length)) { Links.set(N.label,{Label:N.label,Ref}); }
 		}
-		Edges.push(...bind_math(MathMap,Links,Pages));
+		const Bound=bind_math(MathMap,Links,Pages);
+		Applications.push(...Bound.Applications);
+		Edges.push(...Bound.Edges.filter(E=>!Blocked(E.From,E.To)));
 	}
+	// A failed application must not sneak back through an arrow, ordinary
+	// prose or a legacy diagram. Its individual source anchors stay usable.
+	function Blocked(From:string,To:string)
+	{
+		return Applications.some(A=>A.Blocked && A.Rule===From && A.Use===To);
+	}
+	// A rejected checklist cannot be superseded by a smooth-sounding claim
+	// in the same answer. Its individual page links are still usable.
+	if(Control.Status==="invalid" && /"(?:checks|requires)"\s*:/.test(Control.Raw??Text))
+	{ return {Links,Chains,Edges,Applications}; }
 	if(Links.size>=2)
 	{
 		let Fence="";
@@ -183,6 +201,7 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 			const Labels=math_chain(Line);
 			if(!Labels || !Labels.every(Name=>Links.has(Name))) { continue; }
 			const Chain=Labels.map(Name=>Links.get(Name)!);
+			if(Chain.some((Item,I)=>I>0 && Blocked(Chain[I-1].Label,Item.Label))) { continue; }
 			const First=Chain[0].Ref;
 			if(First.Kind==="pdf")
 			{
@@ -205,13 +224,14 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 	for(const E of dependencies(Text,Links,Chains,Relations))
 	{
 		if(Edges.length>=40) { break; }
+		if(Blocked(E.From,E.To)) { continue; }
 		if(!Edges.some(V=>V.From===E.From && V.To===E.To || V.Kind && V.From===E.To && V.To===E.From)) { Edges.push(E); }
 	}
 	for(const Path of prose_paths(Links,Edges))
 	{
 		if(!Chains.some(C=>C.some(I=>Path.includes(I)))) { Chains.push(Path); }
 	}
-	return {Links,Chains,Edges};
+	return {Links,Chains,Edges,Applications};
 }
 
 type Open=(Route:readonly MathLink[], Index:number, Trigger:HTMLElement)=>void;

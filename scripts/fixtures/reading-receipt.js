@@ -6,7 +6,8 @@ window.require=Name=>{
 	const SDK=hostRequire(Name);
 	if(Name!=="obsidian") { return SDK; }
 	return {...SDK,loadPdfJs:async()=>window.previewPdf,Modal:class {
-		constructor(){
+		constructor(app){
+			this.app=app;
 			this.container=document.body.createDiv({cls:"modal-container"});
 			this.container.createDiv({cls:"modal-bg"});
 			this.modalEl=this.container.createDiv({cls:"modal"});
@@ -286,6 +287,7 @@ window.reading_case=async function(Width)
 				JointFits:Root.scrollWidth<=Width+1};
 		},
 		network:async()=>window.testNetwork({Root,User,Answer,Session,View,Path,Width,wait,find}),
+		audit:async()=>window.auditFixture({Root,User,Answer,Session,View,Owner,Width,wait,find}),
 		projection:async()=>{
 			const File="示例/三次测量.pdf";
 			Session.Title="三次测量，一个系数";

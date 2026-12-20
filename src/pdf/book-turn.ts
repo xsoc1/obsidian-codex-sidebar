@@ -58,7 +58,7 @@ export class BookTurn
 		this.Started=true;
 		try
 		{
-			this.Snapshot=await this.Storage.read({Scope:this.Scope,Path:this.Path,Version:D.Version,Pages:D.Pages});
+			this.Snapshot=await this.Storage.read({Scope:this.Scope,Path:this.Path,Version:D.Version,Pages:D.Pages,Stamp:D.Stamp});
 		}
 		catch { this.Warn("此设备暂时无法使用教材索引，本轮仍可按需阅读"); }
 		Check();

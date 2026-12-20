@@ -51,7 +51,8 @@ export async function locate_math(Query:string, D:PdfReadDocument, Cache:Readonl
 	}
 	for(const Page of Earlier.get(Label)??[]) { Add(Page,"同版旧回答引用"); }
 	const locations=Array.from(Found,([page,via])=>({page,via})).slice(0,12);
-	const Related=Hits.filter(H=>H.Match!==H.Item.Label).slice(0,12).map(H=>({label:H.Item.Label,page:H.Item.Page,matched:H.Match}));
+	const Related=Hits.filter(H=>H.Match!==H.Item.Label || H.Related).slice(0,12).map(H=>({
+		label:H.Item.Label,page:H.Item.Page,matched:H.Match,...(H.Related?{related_by:H.Related}:{})}));
 	return {label:Label,locations,...(Related.length?{concepts:Related}:{}),bookmarks:Status,more:More||Found.size>locations.length,
 		next_if_needed:locations.length ? "仅作导航。按章节区分重号，另用 read 或 image 核对原文后再引用。" :
 			"没有现成的定位线索。可用 outline 找章、search 搜文字，或查看扫描版卷首目录。"};

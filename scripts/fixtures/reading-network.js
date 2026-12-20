@@ -1,0 +1,123 @@
+// Actual dialogs, indexing, validation and application checks. The browser
+// SDK shell supplies deterministic page images and a two-file test vault.
+window.openNetworkFixture=async()=>{
+	const wait=async predicate=>{
+		for(let i=0;i<160;i++){if(predicate())return;await new Promise(ok=>setTimeout(ok,20));}
+		throw Error("network control did not settle: "+document.querySelector(".codex-book-status")?.textContent);
+	};
+	const A="几何/三次测量.pdf",B="统计/标定线.pdf",Scope="isolated-"+crypto.randomUUID();
+	const files=new Map(),Books=[],Store=new Sidebar.BookStore(),reads=[];
+	for(const Path of [A,B]){
+		const bytes=new TextEncoder().encode("Original test "+Path);
+		const file={path:Path,extension:"pdf",stat:{mtime:10,size:bytes.length},bytes};
+		files.set(Path,file);
+		const Version=await Sidebar.pdf_hash(bytes.buffer);
+		const id={Scope,Path,Version,Pages:5,Stamp:"10:"+bytes.length};
+		const item=Path===A ?
+			{Label:"定理 3.1",Page:3,Through:4,Via:"answer",Concept:{aliases:["最佳逼近系数"],terms:["正交投影","误差平方最小"],symbols:[{symbol:"T(f)",meaning:"最佳逼近系数"}]}}:
+			{Label:"命题 1.1",Page:1,Via:"answer",Concept:{aliases:["加权最小二乘"],terms:["拟合直线"],symbols:[{symbol:"a₀",meaning:"最佳斜率"}]}};
+		await Store.merge(await Store.read(id),{Locations:[item]});
+		Books.push(id);
+	}
+	const app={vault:{getFileByPath:P=>files.get(P),readBinary:async F=>{reads.push(F.path);return F.bytes.slice().buffer;}}};
+	window.previewPdf={getDocument:({data})=>{
+		const Left=new TextDecoder().decode(data).includes("三次测量");
+		return {promise:Promise.resolve({numPages:5,getPage:async()=>({
+			getViewport:({scale})=>({width:400*scale,height:350*scale}),
+			render:({canvasContext:g})=>({promise:(async()=>{
+				const {width:w,height:h}=g.canvas;
+				if(window.originalPages){
+					const img=new Image();img.src=window.originalPages[Left?0:1];await img.decode();
+					g.drawImage(img,0,0,w,h);return;
+				}
+				g.fillStyle="white";g.fillRect(0,0,w,h);
+				g.fillStyle=Left?"#1e5266":"#6c3e28";g.font="40px sans-serif";
+				g.fillText(Left?"定理 3.1    最佳逼近系数":"命题 1.1    加权最小二乘",50,100);
+				g.fillRect(50,135,w-100,2);g.font="36px serif";
+				g.fillText(Left?"T(f) = B(f, q) / B(q, q)":"a₀ = ∑ wᵢ xᵢ yᵢ / ∑ wᵢ xᵢ²",96,300);
+			})()})
+		})}),destroy:async()=>{}};
+	}};
+	let D;
+	const one=s=>D.contentEl.querySelector(s),click=label=>{
+		const control=[...D.contentEl.querySelectorAll("button")].find(e=>e.textContent===label&&!e.disabled);
+		if(!control)throw Error("control missing: "+label);
+		control.click();
+	};
+	const open=async()=>{
+		D=new Sidebar.TextbookDialog(app,{Path:A,Page:3,Scope,Store,Reader:{open_lookup:async()=>({...Books[0],check(){}})},Messages:[],Current:()=>true},()=>{});
+		D.open();await D.ready;click("跨书");await wait(()=>one(".codex-shelf-results"));
+	};
+	const fits=()=>D.contentEl.scrollWidth<=D.contentEl.clientWidth+1&&D.modalEl.getBoundingClientRect().right<=innerWidth+1;
+	await open();
+	window.networkFixture={
+		async reopen(){D.close();Store.close();await open();},
+		async inspect(){return {reads:reads.length,edges:(await Store.directory(Scope)).Edges.length,fits:fits()};},
+		close(){D.close();Store.close();},
+		async compare(){
+			const input=one('.codex-shelf input[type=search]');
+			input.value="使偏差平方最小的参数";input.dispatchEvent(new Event("input"));
+			if(!one(".codex-shelf-results")?.textContent.includes(B)) throw Error("cross-book semantic match missing");
+			click("对照");
+			await wait(()=>one(".codex-shelf-pair")&&one(".codex-shelf-tools [role=status]")?.textContent.includes("放大"));
+			if(!one(".codex-shelf .mod-cta").disabled)throw Error("classification must be explicit");
+			const select=one(".codex-shelf-pair + .codex-shelf-tools select");
+			select.value="notation";select.dispatchEvent(new Event("change"));
+			if(one(".codex-shelf .mod-cta").disabled)throw Error("missing verified comparison");
+			return {twoPages:reads.join(",")===[A,B].join(","),choices:D.contentEl.querySelectorAll(".codex-shelf-side select:not([hidden])").length===2,compareFits:fits()};
+		},
+		async save(){
+			click("确认关联");await wait(()=>one(".is-linked"));
+			D.close();Store.close();await open();
+			const persisted=one(".is-linked")?.textContent.includes("T(f) ↔ a₀");
+			click("以此为中心");
+			return {persisted,peerFits:fits(),reversed:one(".is-linked").textContent.includes("a₀ ↔ T(f)")&&one(".codex-shelf-path").textContent===B};
+		},
+		async undo(){
+			one(".is-linked > button").click();
+			await wait(()=>one(".codex-shelf-pair + .codex-shelf-tools button:not(:disabled)"));
+			click("撤销关联");await wait(()=>one(".codex-shelf-results"));
+			const removed=(await Store.directory(Scope)).Edges.length===0;
+			click("回本书");click("对照");
+			const select=one(".codex-shelf-pair + .codex-shelf-tools select");
+			select.value="concept";select.dispatchEvent(new Event("change"));
+			await wait(()=>one(".codex-shelf .mod-cta:not(:disabled)"));
+			files.get(B).stat.mtime++;click("确认关联");
+			await wait(()=>one(".codex-book-status")?.textContent.includes("变化"));
+			const stale=(await Store.directory(Scope)).Edges.length===0;
+			D.close();Store.close();
+			return {removed,stale};
+		}
+	};
+	return {indexOnly:reads.length===0,suggestion:one(".codex-shelf-results").textContent.includes(B),
+		candidateOnly:!(await Store.directory(Scope)).Edges.length,listFits:fits()};
+};
+
+window.auditFixture=async({Root,User,Answer,Session,View,Owner,Width,wait,find})=>{
+	const File="统计/标定线.pdf",Version="b".repeat(64);
+	User.Text="这一步能用压缩映射原理吗？";
+	User.ContextLabel=File+" · 第 5 页";
+	User.Context=Sidebar.position_snapshot(File,"阅读",{Page:5});
+	User.Sources=[4,5].map(Page=>({Kind:"pdf",Host:"desktop-read",Id:"review-"+Page,Path:File,Version,CapturedAt:"test",
+		VersionKind:"pdf-bytes",Purpose:"read",Page,ImageKind:"page",PathExact:true,Truncated:false}));
+	User.Reading={schemaVersion:1,Mode:"local",PdfVersion:Version,Entries:[4,5].map(Page=>({Kind:"pdf-image",Page,Outcome:"returned"}))};
+	Session.Title="标定线 · 临界步长";Owner.Capture.Snapshot=null;Owner.Capture.reading_path=()=>File;
+	const requires=["非空完备度量空间","映射为自映射","0≤k<1"];
+	const math={nodes:[{id:"p",label:"定理 3.1",aliases:["压缩映射原理"],page:4,requires},{id:"e",label:"例 3.2",page:5}],
+		edges:[{from:"p",to:"e",kind:"application",checks:requires.map((condition,i)=>({condition,status:"met",fact:["实数轴满足条件","像仍是实数","k=1"][i],by:"e"}))}]};
+	Answer.Text="例 3.2 中，步长取临界值时，两点间的距离没有缩短。定理 3.1 要求严格压缩，不能由它推出迭代收敛。\n\n~~~codex-ui\n"+JSON.stringify({schemaVersion:1,plots:[],symbols:[],math})+"\n~~~";
+	View.refresh();await View.render_messages();await wait();
+	const box=find(".codex-audit");
+	if(!box)throw Error("no review");
+	box.open=true;await wait();View.MessagesElement.scrollTop=View.MessagesElement.scrollHeight;
+	const ask=box.querySelector(".codex-audit-group > button");
+	window.followCheck=async()=>{
+		View.Input.value="我的草稿";View.Input.dispatchEvent(new Event("input"));ask.click();await wait();
+		const protectedDraft=View.Input.value==="我的草稿"&&!Owner.AnswerQuote;
+		View.Input.value="";View.Input.dispatchEvent(new Event("input"));ask.click();await wait();
+		const staged=View.Input.value.includes("0≤k<1")&&Owner.AnswerQuote?.SourceText===Answer.Text;
+		return {protectedDraft,staged};
+	};
+	return {conflict:!!box.querySelector('[data-state="conflict"]'),noFalseEdge:!find(".codex-answer-network"),
+		sourceButtons:box.querySelectorAll(".codex-audit-links button").length===2,auditWidth:Root.scrollWidth<=Width+1};
+};

@@ -1478,7 +1478,8 @@ export class CodexView extends ItemView
 							const Refs = structuredClone(AnswerRefs);
 							const Contexts = interactive_contexts(Messages, Message);
 							const Dispose = await render_interactive(Card, Body, OriginalText, Output, {
-								Scope: RenderScope, SessionId: RenderSessionId, MessageId: Message.Id, Contexts, Sources: Refs, Storage: localStorage, Active, MathLinks:Navigation?.Links,
+								Scope: RenderScope, SessionId: RenderSessionId, MessageId: Message.Id, Contexts, Sources: Refs, Storage: localStorage, Active,
+								MathLinks:Navigation?.Links, Applications:Navigation?.Applications,
 								Markdown: async (Text, Root) => { await MarkdownRenderer.render(this.app, Text, Root, Path, RenderComponent); bind_sidebar_links(Root, RenderComponent, this.LinkPreview, Path, Moved || Missing); },
 								OpenSource: async (Ref, Button) => { this.LinkPreview.source(Ref, Button); return ""; },
 								Locate: Ref =>

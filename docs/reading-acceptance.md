@@ -39,6 +39,21 @@ Windows Obsidian 已安装的 3.3.2，独立临时会话，Codex CLI 0.179.0-alp
 
 复测模型时，用同一份材料、同一模型与思考档次，分别记录「发了什么」「工具实际返回什么」「回答中的关键等式」「哪一步需要人工纠正」。把新失败缩成原创样本再加入回归。拿不到原式时，指出缺什么比猜测更好。
 
+## 3.7 找回概念、跨书对照和检查证明
+
+**按意义找回定理。** 从 3.6 的[三次测量](../examples/pdf/projection-trail.pdf)实测条目开始，保留原检索词，不预填新查询。3.6 对“最小二乘”“最小化加权平方误差”“使偏差平方最小的参数”返回空；3.7 三次首项均为第 3 页定理 3.1。测试还核对平方范数最小化、绝对误差、量词次序、同名异章、大小写不同的记号和不存在的编号。
+
+**跨书。** 再读[过原点的标定线](../examples/pdf/calibration.pdf)，对照定理 3.1 与命题 1.1 的投影系数和斜率。确认不同记号后关闭并重开，从另一侧查看、改中心，再撤销。另测文件换版、暂停、清除、迟到提交、删去某个记号及其他连接。单书工具不得返回另一本书的名字、条目或页图。
+
+**条件核对。** 第 3 页例 2.1 的 $D=15,N=-13$ 没算错；用命题 1.2 保留负斜率缺少非负条件。第 5 页例 3.2 的 $k=1$ 不能用严格压缩推出收敛；唯一不动点仍存在。另用受控回复把 $k=1$ 错标为满足，检查本机是否提示冲突并拒绝将对应推导当成依据。
+
+### 重现实验
+
+- `node --import tsx --test tests/semantic-reading.test.ts tests/bookshelf.test.ts tests/assumptions.test.ts`。跨版本试验另见下文。
+- `node --import tsx scripts/benchmark-books.ts`：240 本原创模拟数据，每本 160 个条目。使用内存 IndexedDB 冷启，8 种检索各 4 次，在同一版对比完整扫描与候选索引，逐项比较结果与排序。一次本机测试中，建立索引用时约 2.8 秒；已建索引的查询中位数 0.82 毫秒、P95 3.44 毫秒，同语义完整扫描分别为 80.75 和 124.59 毫秒。首次实现把“定理”当作普通双字特征，使“共鸣定理”中位耗时达 66.8 毫秒。跳过最常见的一个双字组合并保留两字完整词后，该查询降至 0.94 毫秒。未计入打字或渲染耗时。
+- 同时设置 `CODEX_R04_BENCH=1`、`CODEX_SESSION_BENCH=1`、`CODEX_NOTE_BENCH=1`。用 `CODEX_SIDEBAR_TEST_BUNDLE` 指定测试包，执行 `node --import tsx --test --test-name-pattern "R04 host benchmark|session storage profile|note switching benchmark" tests/mobile-load.test.ts`。五轮交替 3.6 发行包与 3.7 候选。在 1,000 会话、10 万条模拟消息下，会话切换中位数 0.202 → 0.220 毫秒，重启恢复 24.85 → 21.15 毫秒，首次访问 4.09 → 6.56 毫秒，末条提交 39.67 → 37.97 毫秒，写入量均为 368,463 字节。使用模拟存储与宿主，不表示真机帧率或整个聊天都提速。
+- 运行 `node tests/material-browser.mjs` 后，在可加载 Playwright 的 Node 环境中，用它输出的临时目录执行 `node tests/tablet-reading.cjs <目录> webkit` 和 `node tests/tablet-reading.cjs <目录> chromium`。Windows WebKit 26.5 与 Chromium 159 的触屏模拟覆盖 834×1194、1194×834、320×670，验证双页对照、符号、确认、重开、反向与撤销、条件追问。使用插件代码与模拟 SDK、页图和模型数据，不等于 iPad 真机。
+
 ## 3.6 真实教材基准
 
 1. 在仓库以外准备两个文件：[Hardy, A Course of Pure Mathematics](https://www.gutenberg.org/ebooks/38769) 的 [587 页 PDF](https://www.gutenberg.org/files/38769/38769-pdf.pdf) 存为 `hardy.pdf`；[Osgood, Elementary Calculus](https://commons.wikimedia.org/wiki/File:Elementary_calculus_(IA_cu31924031220811).pdf) 的 [248 页扫描版](https://upload.wikimedia.org/wikipedia/commons/b/ba/Elementary_calculus_%28IA_cu31924031220811%29.pdf) 存为 `osgood.pdf`。同名异版的版面可能不同。
@@ -131,7 +146,7 @@ node --import tsx --test tests/mobile-load.test.ts
 
 - 浏览器：按[开发说明](development.md)指定 Chromium 和 Obsidian 样式，执行 `node tests/material-browser.mjs`、`node scripts/check-pdf-box.mjs`。核对 320/420 像素下的查找、置顶、来源预览、选字、按键及迟到的附件。手机布局和输入法合成事件是模拟，不等于原生设备验收。
 - 本机 CLI：`node scripts/check-codex-pdf-loopback.mjs <Codex可执行文件的绝对路径>`。独立临时主目录、合成技能和本机回环服务，从真实 app-server 的代码工具发起脚本化回合：第 74 页文字为空，查书签、按定理编号定位、取局部图，再请求第 74、6、96 页的整页。用同一张示例 JPEG 核对每次的结构化图片与请求页码。3.4 把 7 个工具调用分成 7 次续轮；3.5 在同一 code-mode 脚本里组合读取，回环 HTTP 请求由 8 次降到 3 次。这是脚本化协议测试，不能据此推断真实模型的调用次数。
-- 跨版本：将 3.3.0、3.3.1、3.3.2、3.4.0、3.5.0 的原版 `main.js` 绝对路径分别写入 `CODEX_PDF_PREVIOUS_BUNDLE`、`CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE`、`CODEX_READING_SPOT_PREVIOUS_BUNDLE`、`CODEX_BOOK_PREVIOUS_BUNDLE`、`CODEX_CONCEPT_PREVIOUS_BUNDLE`，执行 `node --import tsx --test --test-name-pattern "3.6.0 to" tests/mobile-load.test.ts`。含点选、分栏、局部图来源、目录、数学条目、新协议及 26 个实际页的会话分别交给旧版保存，再由新版完整回读。
+- 跨版本：将 3.3.0、3.3.1、3.3.2、3.4.0、3.5.0、3.6.0 的原版 `main.js` 绝对路径分别写入 `CODEX_PDF_PREVIOUS_BUNDLE`、`CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE`、`CODEX_READING_SPOT_PREVIOUS_BUNDLE`、`CODEX_BOOK_PREVIOUS_BUNDLE`、`CODEX_CONCEPT_PREVIOUS_BUNDLE`、`CODEX_NETWORK_PREVIOUS_BUNDLE`，执行 `node --import tsx --test --test-name-pattern "3.7.0 to" tests/mobile-load.test.ts`。含点选、分栏、局部图来源、目录、数学条目、新协议及 26 个实际页的会话分别交给旧版保存，再由新版完整回读。
 - 升降级：将 `CODEX_NOTE_PREVIOUS_BUNDLE` 设为 3.2.2 的 `main.js` 绝对路径，保持 `CODEX_SIDEBAR_TEST_BUNDLE` 未设置，执行 `node --import tsx --test --test-name-pattern "3.2.2 to 3.3" tests/mobile-load.test.ts`。在隔离存储中走完 3.2.2 → 3.3 → 3.2.2 → 3.3，包括 640 条分页消息、旧草稿、绑定、新问题、置顶和阅读记录。
 
 ## 3.3.0 切换对照

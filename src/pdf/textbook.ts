@@ -12,7 +12,7 @@ export interface Location
 export interface Link { From:string; To:string; Confirmed?:boolean; Kind?:RelationKind; }
 export interface Chapter { Title:string; Page:number; Depth:number; }
 export interface Printed { Actual:number; Number:number; }
-export interface BookIdentity { Scope:string; Path:string; Version:string; Pages:number; }
+export interface BookIdentity { Scope:string; Path:string; Version:string; Pages:number; Stamp?:string; }
 export interface BookData
 {
 	schemaVersion:1;
@@ -164,12 +164,13 @@ export function book_hints(Data:BookData,Page:number,Query?:string)
 {
 	const Cal=Data.Calibrations.find(P=>P.Actual===Page),Label=Data.PageLabels.find(P=>P.Actual===Page);
 	const Hits=Query ? find_concepts(Data.Locations,Query) :
-		Data.Locations.filter(L=>L.Page<=Page && (L.Through??L.Page)>=Page).map(Item=>({Item,Match:Item.Label}));
+		Data.Locations.filter(L=>L.Page<=Page && (L.Through??L.Page)>=Page).map(Item=>({Item,Match:Item.Label,Related:undefined}));
 	const Related=new Set(Hits.map(H=>location_id(H.Item))),ById=new Map(Data.Locations.map(L=>[location_id(L),L]));
 	const Edges=Data.Links.filter(E=>E.Confirmed && (Related.has(E.From)||Related.has(E.To))).slice(0,12);
 	const Compact=(L:Location)=>({name:L.Label,page:L.Page,via:L.Checked?"checked":L.Via});
 	return {printed:Cal?.Number??Label?.Number,number_source:Cal?"手动核对":Label?"PDF 页标签":undefined,
-		entries:Hits.slice(0,12).map(({Item:L,Match})=>({...Compact(L),through:L.Through,chapter_hint:Query?chapter_hint(Data.Chapters,L.Page):undefined,
+		entries:Hits.slice(0,12).map(({Item:L,Match,Related})=>({...Compact(L),through:L.Through,chapter_hint:Query?chapter_hint(Data.Chapters,L.Page):undefined,
+			...(Related?{related_by:Related}:{}),
 			...(L.Owner && ById.has(L.Owner)?{owner:Compact(ById.get(L.Owner)!)}:{}),
 			...(Match!==L.Label?{matched:Match}:{}),aliases:L.Concept?.aliases?.slice(0,2),terms:L.Concept?.terms?.slice(0,3),
 			symbols:L.Concept?.symbols?.slice(0,2),...(L.Curated?{user_keywords:true}:{})})),

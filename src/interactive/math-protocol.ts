@@ -16,8 +16,16 @@ export interface MathNode extends Concept
 	page?:number;
 	through?:number;
 	owner?:string;
+	requires?:string[];
 }
-export interface MathEdge { from:string; to:string; kind:RelationKind; reason?:string; }
+export interface ConditionCheck
+{
+	condition:string;
+	status:"met"|"missing"|"unknown"|"failed";
+	fact?:string;
+	by?:string;
+}
+export interface MathEdge { from:string; to:string; kind:RelationKind; reason?:string; checks?:ConditionCheck[]; }
 export interface MathSpec { nodes:MathNode[]; edges:MathEdge[]; }
 
 function identifier(Value:unknown):string
@@ -65,16 +73,49 @@ export function valid_concept(Value:unknown):boolean
 	catch { return false; }
 }
 
+// Inert mathematical text, not Markdown links or executable expressions.
+// Keep the original inequalities: 'k < 1' is not 'k ≤ 1'.
+function statement(Value:unknown):string
+{
+	if(typeof Value!=="string" || /<\/?[a-z][^>]*>|~~~/i.test(Value)) { throw Error("条件只能包含文字和算式"); }
+	term(Value.replaceAll("<","＜").replaceAll(">","＞").replaceAll("|","∣"),160);
+	return Value.trim();
+}
+function obligations(Values:unknown,Ids:Map<string,MathNode>):ConditionCheck[]
+{
+	const Seen=new Set<string>();
+	return data_list(Values,12).map(Value=>{
+		const V=data_record(Value,["condition","status","fact","by"],["condition","status"]);
+		const C=statement(V.condition);
+		if(Seen.has(C) || V.status!=="met" && V.status!=="missing" && V.status!=="unknown" && V.status!=="failed")
+		{ throw Error("条件重复或核对状态无效"); }
+		Seen.add(C);
+		const Result:ConditionCheck={condition:C,status:V.status};
+		if(V.fact!==undefined) { Result.fact=statement(V.fact); }
+		if(V.by!==undefined)
+		{
+			Result.by=identifier(V.by);
+			if(!Ids.has(Result.by)) { throw Error("条件依据未指向本次回答中的条目"); }
+		}
+		return Result;
+	});
+}
+
 export function validate_math(Value:unknown):MathSpec
 {
 	const V=data_record(Value,["nodes","edges"]);
 	const Nodes:MathNode[]=data_list(V.nodes,16,1).map(Item=>{
-		const N=data_record(Item,["id","label","page","through","owner","aliases","terms","symbols"],["id","label"]);
+		const N=data_record(Item,["id","label","page","through","owner","aliases","terms","symbols","requires"],["id","label"]);
 		// A section caption is a well-formed node, not necessarily a
 		// mathematical anchor. Validate its fields and all graph references
 		// here. Navigation resolves only actual numbered or named items.
 		const Title=term(N.label,72),Label=math_label(Title)??Title;
 		const Node:MathNode={id:identifier(N.id),label:Label,...fields(N)};
+		if(N.requires!==undefined)
+		{
+			Node.requires=data_list(N.requires,12).map(statement);
+			if(new Set(Node.requires).size!==Node.requires.length) { throw Error("定理条件重复"); }
+		}
 		if(N.page!==undefined) { Node.page=page(N.page); }
 		if(N.through!==undefined)
 		{
@@ -96,13 +137,14 @@ export function validate_math(Value:unknown):MathSpec
 	}
 	const Pairs=new Set<string>();
 	const Edges:MathEdge[]=data_list(V.edges,32).map(Item=>{
-		const E=data_record(Item,["from","to","kind","reason"],["from","to","kind"]);
+		const E=data_record(Item,["from","to","kind","reason","checks"],["from","to","kind"]);
 		const From=identifier(E.from),To=identifier(E.to),Key=From+":"+To;
 		if(!ById.has(From) || !ById.has(To) || From===To || Pairs.has(Key) ||
 			typeof E.kind!=="string" || !Object.hasOwn(relation_kinds,E.kind)) { throw Error("数学依赖端点或类型无效"); }
 		Pairs.add(Key);
 		const Link:MathEdge={from:From,to:To,kind:E.kind as RelationKind};
 		if(E.reason!==undefined) { Link.reason=term(E.reason,96); }
+		if(E.checks!==undefined) { Link.checks=obligations(E.checks,ById); }
 		return Link;
 	});
 	// An individual deduction must not use itself as a premise, even through

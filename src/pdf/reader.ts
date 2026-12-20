@@ -11,6 +11,10 @@ import { pdf_region, pdf_selected_text, validated_pdf_target, type PdfTarget } f
 import { combine_pdf_image } from "../composer-material";
 import { pdf_document_task, PdfByteLimit } from "./page-preview";
 
+// Cheaply discard known stale entries while listing the local indexes.
+// A stat match alone is never sufficient to verify a source or a link.
+export function pdf_stamp(File:TFile):string { return File.stat.mtime+":"+File.stat.size; }
+
 export function is_pdf_view(ViewValue: View | null | undefined): ViewValue is FileView & { getViewType(): "pdf" }
 {
 	return !!ViewValue && ViewValue.getViewType() === "pdf" && (ViewValue as FileView).file?.extension.toLowerCase() === "pdf";
@@ -134,7 +138,7 @@ export class PdfReader
 			finally { Canvas.width=Canvas.height=0; Page.cleanup?.(); }
 		};
 		return {
-			check, Version:Loaded.Version, Pages:Doc.numPages, outline:pdf_outline(Doc),
+			check, Version:Loaded.Version, Stamp:pdf_stamp(File), Pages:Doc.numPages, outline:pdf_outline(Doc),
 			labels:async()=>{
 				check();
 				const Labels=await Doc.getPageLabels?.().catch(()=>null);

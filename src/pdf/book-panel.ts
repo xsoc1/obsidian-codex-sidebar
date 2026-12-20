@@ -11,6 +11,7 @@ import { calibrate, from_outline, location_id, merge_book, printed_locations, ty
 import { chapter_hint, find_concepts, keywords } from "./concepts";
 import { term } from "../interactive/math-protocol";
 import { message_index } from "./book-turn";
+import { ShelfView } from "./shelf-view";
 
 interface BookOptions
 {
@@ -44,6 +45,7 @@ export class TextbookDialog extends Modal
 	private Selected?:string;
 	private Next=0;
 	private Busy=false;
+	private Shelf?:ShelfView;
 	constructor(AppValue:App, private Options:BookOptions, private Closed:()=>void) { super(AppValue); }
 	private check()
 	{
@@ -63,7 +65,7 @@ export class TextbookDialog extends Modal
 		{
 			this.Doc=await Reader.open_lookup(Path,this.Controller.signal);
 			this.check();
-			this.Book=await Store.read({Scope,Path,Version:this.Doc.Version,Pages:this.Doc.Pages});
+			this.Book=await Store.visit({Scope,Path,Version:this.Doc.Version,Pages:this.Doc.Pages,Stamp:this.Doc.Stamp});
 			this.check();
 			this.Status.setText("");
 			this.render();
@@ -134,21 +136,30 @@ export class TextbookDialog extends Modal
 	private render()
 	{
 		const {Page,Store}=this.Options,Book=this.Book,Data=Book.Data;
+		this.Shelf?.close();this.Shelf=undefined;
 		this.Body.empty();
 		const Summary=this.Body.createDiv({cls:"codex-book-toolbar"});
 		const Current=button(Summary,"第 "+Page+" 页",()=>this.openPage(Page,Current));
 		Summary.createSpan({text:Data.Locations.length+" 条目 · "+Data.Chapters.length+" 书签"+(Book.Paused?" · 已暂停":"")});
 		const Edges=Data.Links.filter(E=>E.Confirmed!==false);
-		if(this.Pane==="页码" && Book.Paused) { this.Pane="条目"; }
+		if((this.Pane==="页码" || this.Pane==="跨书") && Book.Paused) { this.Pane="条目"; }
+		this.modalEl.classList.toggle("is-cross-book",this.Pane==="跨书");
 		const Tabs=this.Body.createDiv({cls:"codex-book-tabs"});
-		for(const Name of ["条目","依赖","页码"])
+		for(const Name of ["条目","依赖","跨书","页码"])
 		{
 			const B=button(Tabs,Name,()=>{
-				this.Pane=Name;this.render();
+				this.Pane=Name;this.Status.setText("");this.render();
 				this.Body.querySelector<HTMLElement>(".codex-book-tabs [aria-pressed=true]")?.focus({preventScroll:true});
 			});
 			B.setAttribute("aria-pressed",String(this.Pane===Name));
-			B.disabled=Name==="页码" && Book.Paused;
+			B.disabled=(Name==="页码" || Name==="跨书") && Book.Paused;
+		}
+		if(this.Pane==="跨书")
+		{
+			this.Shelf=new ShelfView({App:this.app,Book,Root:this.Body.createDiv({cls:"codex-shelf"}),Store,Page,
+				Preview:this.Preview,Reader:this.Options.Reader,Check:()=>this.check(),Notify:M=>this.Status.setText(M)});
+			void this.Shelf.start();
+			return;
 		}
 		if(this.Pane==="依赖")
 		{
@@ -224,6 +235,8 @@ export class TextbookDialog extends Modal
 				OriginLine.createSpan({cls:"codex-book-origin",text:" · "+Tag});
 				const Hint=[Parent && Parent.Label,Topic && !E.Title.includes(Topic) && Topic].filter(Boolean).join(" · ");
 				if(Hint) { Open.createSpan({text:Hint}); }
+				const Related=Item && Hits.get(Item)?.Related;
+				if(Related) { Open.createSpan({text:"相关："+Related,cls:"codex-concept-match"}); }
 				const Chapter=Item && Hits.size>1 && chapter_hint(Data.Chapters,E.Page);
 				if(Chapter) { Open.createSpan({text:Chapter}); }
 				if(Item && !Book.Paused) { this.conceptEditor(Row,Item); }
@@ -342,13 +355,14 @@ export class TextbookDialog extends Modal
 		button(Tools,Book.Paused?"启用本书索引":"暂停本书索引",()=>void this.run(()=>Store.control(Book,Book.Paused?"enable":"pause"),Book.Paused?"已启用":"已暂停积累及向模型提供本书索引"));
 		const Clear=button(Tools,"清除本书索引",()=>{
 			Clear.hidden=true;
-			const Prompt=Tools.createDiv({text:"清除本连接下此路径各版本的索引和校准？不删除原文与会话。"});
+			const Prompt=Tools.createDiv({text:"清除此书各版本的索引、校准和跨书关联？保留原文、会话和其他书的条目。"});
 			button(Prompt,"取消",()=>{Prompt.remove();Clear.hidden=false;});
 			button(Prompt,"确认清除",()=>void this.run(()=>Store.control(Book,"clear"),"本书索引已清除"));
 		});
 	}
 	onClose()
 	{
+		this.Shelf?.close();
 		this.Controller.abort();
 		this.Preview.close();
 		this.contentEl.empty();

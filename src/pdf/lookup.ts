@@ -33,6 +33,7 @@ export const PdfReadTool = {
 };
 
 export const PdfReadPolicy = [
+	"用户只记得用途、误差目标、别名或符号时，先用 index 查询自然说法，必要时再换关键词。related_by 仅说明可能相关，不能把同名、类比或相近的优化问题当成等价结论。只查当前文件，跨书关系由读者在本机对照。",
 	"连续等式或跨页证明：有焦点时用 track 查看当前推导块，不传坐标或 page。若需看接页，track 配 direction:previous 取前一页末段，next 取后一页开头，每次只给一段。方向始终相对于提问页。检查定理开头、式号和证毕标志，不能仅凭邻页或 tracking 提示认定归属。更远或不清晰时直接读所需整页。",
 	"本机 PDF 自主补读：遵守用户明确的范围（如只解释框内、不补读）。材料充分就直接回答；若缺原式、符号定义、条件或上一步，用 obsidian_pdf_read 回到本轮绑定的 PDF 核对。",
 	"若在问“这里”且 pdf_view.focus_available，优先用 action:focus 取提问时的局部图，无需 page，转交方法同 image。tap 是相对整页的点选处；无点选时从可见范围中部入手。要看上下两步时优先用 action:nearby，需全页条件再用 image。对象类型、栏位都是定位线索，必须看返回的实际内容。公式有歧义时用式号或原式说明你指哪一步，仍不能判断再请用户轻点或框选。",
@@ -67,6 +68,7 @@ export function pdf_focus(Message: ChatMessage): Focus | null
 export interface PdfReadDocument
 {
 	Version:string;
+	Stamp?:string;
 	Pages:number;
 	check():void;
 	outline?:OutlineReader;

@@ -1,6 +1,8 @@
 import type { ContextSnapshot } from "../prompt";
 import type { SourceReference } from "../sources";
 import { interactive_markdown, type InteractiveOutput } from "./protocol";
+import { render_applications } from "./assumption-view";
+import type { Application } from "./assumptions";
 import { InteractiveStateStore, type InteractiveState } from "./state";
 import { plot_values } from "./plot";
 import { render_plot } from "./plot-view";
@@ -15,6 +17,7 @@ export interface InteractivePanelOptions
 	Scope: string; SessionId: string; MessageId: string;
 	Contexts: readonly ContextSnapshot[]; Sources: readonly SourceReference[];
 	MathLinks?:ReadonlyMap<string,import("./math-references").MathLink>;
+	Applications?:readonly Application[];
 	Storage: { getItem(Key: string): string | null; setItem(Key: string, Value: string): void };
 	Active: () => boolean;
 	Markdown: (Text: string, Root: HTMLElement) => Promise<void>;
@@ -58,6 +61,7 @@ export async function render_interactive(Parent: HTMLElement, Body: HTMLElement,
 	const Spec = Output.Spec, Disposers: (() => void)[] = [];
 	let Alive = true, Ticket = 0, Store: InteractiveStateStore | undefined, StorageError = "";
 	const Active = () => Alive && Options.Active();
+	if(Options.Applications?.length) { render_applications(Panel,Options.Applications,{...Options,Active}); }
 	let State: InteractiveState = { Values: Object.fromEntries(Spec.plots.map(P => [P.id, plot_values(P)])), Symbol: "" };
 	try { Store = new InteractiveStateStore(Options.Storage, Options.Scope, Options.SessionId, Options.MessageId, Spec); State = Store.load(); }
 	catch(E) { Store = undefined; StorageError = E instanceof Error ? E.message : "本设备交互状态无法读取"; Status.textContent = StorageError + "; 本次调整暂不保存"; }
