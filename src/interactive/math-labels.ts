@@ -17,6 +17,36 @@ const Named=/^[\p{L}][\p{L}\p{M}\-–—· ]{0,38}(?:定理|引理|原理|不等
 
 // Printed section numbers are part of the identifier. Never collapse
 // “§5 Theorem II” and “§6 Theorem II” into a generic theorem 2.
+const TrailingSection=/\b(theorem|lemma|proposition|corollary|definition|example|equation)[ \t]+([IVXLCDM]{1,9})[,，][ \t]*§[ \t]*(\d+(?:\.\d+)*)(?![a-z0-9]|\.\d)/gi;
+export function* trailing_sections(Text:string)
+{
+	for(const M of Text.matchAll(TrailingSection))
+	{
+		const Title=M[1][0].toUpperCase()+M[1].slice(1).toLowerCase();
+		const Label="§"+M[3]+" "+Title+" "+M[2].toUpperCase();
+		if(Label.length<=72) { yield {Raw:M[0],At:M.index!,Label}; }
+	}
+}
+export function section_first(Label:string)
+{
+	if(!Label.includes("§") || Label.length>72) { return Label; }
+	const Item=trailing_sections(Label).next().value;
+	return Item?.Raw===Label?Item.Label:Label;
+}
+
+export function printed_at(Text:string,Label:string)
+{
+	if(!Label) { return -1; }
+	let At=Text.indexOf(Label);
+	while(At>=0)
+	{
+		const Next=Text.slice(At+Label.length,At+Label.length+2);
+		if(!/[a-z0-9]$/i.test(Label) || !/^[a-z0-9]|\.\d/i.test(Next)) { return At; }
+		At=Text.indexOf(Label,At+Label.length);
+	}
+	return -1;
+}
+
 export function extended_heading(Label:string):boolean
 {
 	return Label.length<=72 && /^§\s*\d+(?:\.\d+)*(?:\s+(?:theorem|lemma|proposition)\s+[IVXLCDM]{1,9}[,，]\s*(?:remark|corollary))?$/i.test(Label);

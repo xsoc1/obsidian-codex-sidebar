@@ -84,6 +84,17 @@ test("a complete Markdown callout or selected equality chain keeps all intermedi
 	assert.throws(()=>selected_proof({...Q,SelectedTruncated:true},"s",[Msg]),/不完整/);
 });
 
+test("short TeX fractions in actual-looking aligned steps keep both arguments and their signs",()=>{
+	const Goal=String.raw` r\geq \frac{5}{2}`;
+	const Conditions=String.raw`|1-b|\leq r；|4+b|\leq r`;
+	const Steps=[String.raw`1-b\leq r`,String.raw`4+b\leq r`,String.raw`5\leq 2r`];
+	for(const End of [String.raw`r\geq\frac52`,String.raw`r\ge\frac 5 2`,String.raw`r\ge\frac{5}2`,String.raw`r\ge\tfrac5{2}`])
+	{ assert.equal(check(proof(Conditions,Goal,...Steps,End)).State,"verified"); }
+	assert.equal(check(proof(Conditions,Goal,...Steps,String.raw`r\ge\frac72`)).State,"conflict");
+	for(const Invalid of [String.raw`\frac123`,String.raw`\frac03.4`,String.raw`\fraction{1}{1}`,String.raw`\frac50`])
+	{ assert.notEqual(check(proof("","0=0",Invalid+"=1","0=0")).State,"verified"); }
+});
+
 test("none of the locked refusal cases or oversize inputs can be approved",()=>{
 	const Rows=readFileSync("tests/fixtures/proof-refusals-390.tsv","utf8").trimEnd().split(/\r?\n/).slice(1);
 	for(const Line of Rows)

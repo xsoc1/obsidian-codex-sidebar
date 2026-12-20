@@ -1,4 +1,4 @@
-import { math_label } from "./math-labels";
+import { math_label, section_first } from "./math-labels";
 import { data_list, data_record } from "./validation";
 
 export const relation_kinds={basis:"依据",condition:"条件",application:"应用",step:"推导步骤"} as const;
@@ -114,7 +114,7 @@ export function validate_math(Value:unknown):MathSpec
 		// A section caption is a well-formed node, not necessarily a
 		// mathematical anchor. Validate its fields and all graph references
 		// here. Navigation resolves only actual numbered or named items.
-		const Title=term(N.label,72);
+		const Title=section_first(term(N.label,72));
 		const Formula=N.page!==undefined && /^\((\d+(?:\.\d+){0,5}[a-z]?)\)$/i.exec(Title.normalize("NFKC"));
 		const Label=Formula?"式 "+Formula[1]:math_label(Title)??Title;
 		const Node:MathNode={id:identifier(N.id),label:Label,...fields(N)};

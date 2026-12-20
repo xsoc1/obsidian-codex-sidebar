@@ -1,4 +1,4 @@
-import { heading_label, math_label, printed_heading } from "../interactive/math-labels";
+import { heading_label, math_label, printed_heading, section_first, trailing_sections } from "../interactive/math-labels";
 import type { PdfReadDocument } from "./lookup";
 import type { Location } from "./textbook";
 import type { Bookmark } from "./outline";
@@ -12,7 +12,7 @@ type Method="书签"|"本轮文字层"|"同版旧回答引用"|"教材索引"|"�
 export async function locate_math(Query:string, D:PdfReadDocument, Cache:ReadonlyMap<number,string>, Earlier:CitationIndex, Check:()=>void,
 	Indexed:readonly Location[]=[],Observe?:(Rows:Bookmark[])=>void)
 {
-	const Name=math_label(Query), Label=Name??Query.trim();
+	const Name=math_label(Query), Label=Name??section_first(Query.trim());
 	if(!Name && /[/:]|\.\.|\.pdf\b|[\p{Cc}<>]/iu.test(Label)) { throw Error("请用数学名称、关键词或符号，不要路径"); }
 	const Found=new Map<number,Method[]>();
 	const Add=(Page:number,Via:Method)=>
@@ -26,6 +26,7 @@ export async function locate_math(Query:string, D:PdfReadDocument, Cache:Readonl
 	const Matches=(Title:string)=>{
 		if(Name) { return heading_label(Title)===Name; }
 		if(Label.length<2) { return false; }
+		if(Printed && Title.includes("§") && [...trailing_sections(Title)].some(M=>M.Label.toLowerCase()===Label.toLowerCase())) { return true; }
 		const At=Title.toLowerCase().indexOf(Label.toLowerCase());
 		return At!==-1 && (!Printed || !/[a-z0-9]/i.test(Title[At+Label.length]??""));
 	};

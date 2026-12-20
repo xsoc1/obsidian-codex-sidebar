@@ -23,6 +23,11 @@ export function notation(Text:string)
 			const C=Raw.slice(1);
 			return C==="|"?"∥":/^[,;:! ]$/.test(C)?" ":Object.hasOwn(Commands,C)?Commands[C]:Raw;
 		})
+		// Unbraced TeX fraction arguments consume one token each, not the
+		// whole decimal that a plain-text number tokenizer would consume.
+		.replace(/\\frac\s*(\d)\s*(\d)(?![\d.])/g,"\\frac{$1}{$2}")
+		.replace(/\\frac\s*(\d)\s*(?=\{)/g,"\\frac{$1}")
+		.replace(/\\frac\s*(\{[^{}]+\})\s*(\d)(?![\d.])/g,"\\frac$1{$2}")
 		.replace(/[−–]/g,"-").replace(/[×·]/g,"*").replace(/÷/g,"/").replace(/[∣]/g,"|").replace(/‖/g,"∥")
 		.replace(/<=/g,"≤").replace(/>=/g,"≥").replace(/!=/g,"≠").replace(/_\{(\d+)\}/g,"_$1")
 		.replace(/\\mathbb\{R\}/g,"ℝ").trim().replace(/[。；;]$/,"");

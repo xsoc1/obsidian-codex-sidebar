@@ -102,6 +102,27 @@ test("an exercise caption in a genuine dependency map does not invalidate the nu
  assert.doesNotMatch(JSON.stringify(Data),/不应保存|继续想一想/);
 });
 
+test("postfixed section numbers identify the same Roman theorem without borrowing an adjacent number or another book",()=>{
+ const U=question([4,9,10]);
+ const map={nodes:[{id:"sum",label:"§5 Theorem I",page:4},{id:"product",label:"Theorem II, §5",page:9,through:10}],
+  edges:[{from:"sum",to:"product",kind:"basis"}]};
+ const Text="**Theorem II, §5**（[[教材/投影.pdf#page=9|PDF 第 9–10 页]]）要用 **Theorem I, §5**（PDF 第 4 页）。";
+ const Reader=(V:string)=>math_navigation(protocol(map,V),U,U.Sources!);
+ const Valid=Reader(Text);
+ assert.equal(Valid.Edges.length,1);
+ assert.equal(Valid.Links.get("§5 Theorem II")?.Span?.length,2);
+ assert.equal(Valid.Links.get("§5 Theorem I")?.Ref.Page,4);
+ assert.ok(!Reader(Text.replace("Theorem I, §5","Theorem I, §50")).Links.has("§5 Theorem I"));
+ assert.ok(!Reader(Text.replace("Theorem I, §5","Theorem III, §5")).Links.has("§5 Theorem I"));
+ assert.ok(!Reader(Text.replace("第 4 页","第 9 页")).Links.has("§5 Theorem I"));
+ assert.ok(!Reader(Text.replace("投影.pdf","别的.pdf")).Links.has("§5 Theorem II"));
+ const Info=message_index(U,{...Reply,Text:protocol(map,Text)},Identity);
+ const List=Info.Locations!;
+ assert.deepEqual(find_concepts(List,"Theorem I, §5").map(H=>H.Item.Page),[4]);
+ assert.deepEqual(find_concepts(List,"Theorem II，§ 5").map(H=>H.Item.Page),[9]);
+ assert.deepEqual(find_concepts(List,"Theorem II, §6"),[]);
+});
+
 test("a bare formula or subheading needs a visible page-specific citation in addition to the model label",async()=>{
  const U=question([4,9,10,17]);
  const map={nodes:[{id:"s",label:"§113",page:4},{id:"eq",label:"(6)",page:9},

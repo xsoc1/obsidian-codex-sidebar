@@ -10,7 +10,7 @@ export type Expr=
 export type Relation="="|"≠"|"<"|"≤"|">"|"≥";
 export interface Assertion { Terms:Expr[]; Relations:Relation[]; }
 export const variable=/^[a-zA-Zα-ωΑ-Ω](?:_\d{1,4})?$/;
-const tokens=/\\(?:frac|sqrt)|√|D_[a-zA-Zα-ωΑ-Ω](?:_\d{1,4})?|[a-zA-Zα-ωΑ-Ω](?:_\d{1,4})?|\d+(?:\.\d+)?|[()+\-*/^{}|=<>≤≥≠]|\s+/gy;
+const tokens=/\\(?:frac|sqrt)(?![a-zA-Z])|√|D_[a-zA-Zα-ωΑ-Ω](?:_\d{1,4})?|[a-zA-Zα-ωΑ-Ω](?:_\d{1,4})?|\d+(?:\.\d+)?|[()+\-*/^{}|=<>≤≥≠]|\s+/gy;
 
 function tokenize(Input:string):string[]
 {

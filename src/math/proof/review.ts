@@ -1,4 +1,4 @@
-import { compact } from "../notation";
+import { compact, notation } from "../notation";
 import { Budget } from "./linear";
 import { Scalars } from "./scalars";
 import { Logic, logical_goal } from "./logic";
@@ -35,7 +35,7 @@ const clean=(Text:string)=>{
 function item(Text:string,Line:number):Line
 {
 	const S=clean(Text);
-	if(!S || S.length>320 || /[\x60$\p{Cf}\p{Cc}]/u.test(S) || /\d\s+\d/.test(S)) { throw Error("第 "+Line+" 行需要完整的短算式（至多 320 字）。"); }
+	if(!S || S.length>320 || /[\x60$\p{Cf}\p{Cc}]/u.test(S) || /\d\s+\d/.test(notation(S))) { throw Error("第 "+Line+" 行需要完整的短算式（至多 320 字）。"); }
 	return {Text:S,Line};
 }
 function read(Body:string,Where:(L:Line)=>void):Request

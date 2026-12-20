@@ -3,7 +3,7 @@ import type { ChatMessage } from "../history";
 import { SidebarLinkPreview } from "../sidebar-link-preview";
 import { render_network } from "../interactive/network-view";
 import { accessible_name, error_text } from "../ui-helpers";
-import { heading_label, math_label, math_tokens, printed_heading } from "../interactive/math-labels";
+import { heading_label, math_label, math_tokens, printed_heading, section_first } from "../interactive/math-labels";
 import type { PdfReadDocument } from "./lookup";
 import type { BookStore } from "./book-store";
 import type { PdfReader } from "./reader";
@@ -217,7 +217,7 @@ export class TextbookDialog extends Modal
 			Rows.empty();
 			const Origin={answer:"曾引用",text:"文字层",bookmark:"书签",user:"已核对"};
 			const Needle=this.Filter.toLowerCase().replace(/\s+/g,"");
-			const Numbered=printed_heading(this.Filter.trim()) || !!math_tokens(this.Filter).next().value;
+			const Numbered=printed_heading(section_first(this.Filter.trim())) || !!math_tokens(this.Filter).next().value;
 			const Hits=new Map(find_concepts(Data.Locations,this.Filter,true).map(H=>[H.Item,H]));
 			const Score=(L?:Location)=>L?Hits.get(L)?.Score??0:0;
 			const Entries=All.filter(R=>Score(R.Item) || !Numbered && R.Title.toLowerCase().replace(/\s+/g,"").includes(Needle) ||
@@ -298,7 +298,7 @@ export class TextbookDialog extends Modal
 			});
 			Personal.value=Item.Phrases?.join("\n")??"";
 			const Query=this.Filter.trim();
-			if(phrase_key(Query).length>=2 && Query.length<=160 && !printed_heading(Query) && !math_tokens(Query).next().value &&
+			if(phrase_key(Query).length>=2 && Query.length<=160 && !printed_heading(section_first(Query)) && !math_tokens(Query).next().value &&
 				!Item.Phrases?.some(P=>phrase_key(P)===phrase_key(Query)))
 			{
 				const Remember=button(Form,"填入当前问法",()=>{
@@ -318,7 +318,7 @@ export class TextbookDialog extends Modal
 					JSON.stringify(L.Phrases)!==JSON.stringify(Item.Phrases))
 				{ throw Error("检索词有变化，请重新打开核对"); }
 				const Phrases=reader_phrases(Personal.value);
-				if(Phrases.some(P=>printed_heading(P)||math_tokens(P).next().value))
+				if(Phrases.some(P=>printed_heading(section_first(P))||math_tokens(P).next().value))
 				{ throw Error("编号会直接查找原条目，请改用不含编号的问法。"); }
 				if(Phrases.length) { L.Phrases=Phrases; } else { delete L.Phrases; }
 				if([Aliases,Terms,Symbols].every((F,I)=>F.value===Previous[I])) { return; }

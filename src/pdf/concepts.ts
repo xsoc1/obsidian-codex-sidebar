@@ -1,4 +1,4 @@
-import { math_label, math_tokens, clean_heading, printed_heading } from "../interactive/math-labels";
+import { math_label, math_tokens, clean_heading, printed_heading, section_first } from "../interactive/math-labels";
 import { term, type Concept } from "../interactive/math-protocol";
 import type { Chapter, Location } from "./textbook";
 import { semantic_features } from "./meaning";
@@ -139,7 +139,7 @@ function subjects(L:Location,Repeated?:Map<string,ReturnType<typeof topics>>)
 
 function query_plan(Query:string,Reader=false)
 {
-	const Input=Query.trim().slice(0,240),Exact=math_label(Input);
+	const Input=section_first(Query.trim().slice(0,240)),Exact=math_label(Input);
 	const Target=trim_query(clean(Input)),Needle=Target.toLowerCase();
 	const Symbol=sym(trim_query(clean(scripts(Input))));
 	const Normal=Input.normalize("NFKC");

@@ -1,6 +1,6 @@
 import type { ChatMessage } from "../history";
 import type { SourceReference } from "../sources";
-import { answer_labels, declarations, joint_proof, math_chain, math_label, math_tokens, printed_heading, extended_heading } from "./math-labels";
+import { answer_labels, declarations, joint_proof, math_chain, math_label, math_tokens, printed_heading, extended_heading, printed_at, trailing_sections } from "./math-labels";
 import { interactive_markdown, interactive_output, type InteractiveOutput } from "./protocol";
 import { pdf_citations, type MathLink } from "./math-references";
 import { cited_pages, returned_pages } from "./pdf-reading";
@@ -159,6 +159,19 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 		const Captions=Plain.replace(/\[\[([^\[\]\n]{1,1024})#page=(\d+)\|PDF\s*第\s*\2\s*页\]\]/gi,
 			(_,Path,Page)=>Pages.get(Number(Page))?.Path.normalize("NFKC")===Path?"PDF 第 "+Page+" 页":"");
 		const Names=new Map<string,string>();
+		for(const Tag of trailing_sections(Plain))
+		{
+			const Node=MathMap.nodes.find(N=>N.label===Tag.Label);
+			if(!Node?.page) { continue; }
+			const Ref=Pages.get(Node.page);
+			if(!Ref) { continue; }
+			const Rest=Plain.slice(Tag.At+Tag.Raw.length,Tag.At+Tag.Raw.length+1300);
+			const Adjacent=/^\s*\(?\s*(?:\[\[([^|\]\n]{1,1024})#page=(\d+)\|)?PDF\s*第\s*(\d+)/i.exec(Rest);
+			if(Adjacent && (Number(Adjacent[3])!==Node.page || Adjacent[1] &&
+				(Adjacent[1]!==Ref.Path.normalize("NFKC") || Number(Adjacent[2])!==Node.page))) { Ambiguous.add(Node.label);continue; }
+			if(!Adjacent && /^\s*\(?\s*\[\[/.test(Rest)) { continue; }
+			Wanted.add(Node.label);Names.set(Node.id,Tag.Raw);
+		}
 		for(const N of MathMap.nodes)
 		{
 			if(!/\d/.test(N.label) && math_label(N.label) && Prose.includes(N.label)) { Wanted.add(N.label); }
@@ -167,10 +180,8 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 			if(extended_heading(N.label)) { continue; }
 			if(!printed_heading(N.label)) { continue; }
 			const Visible=[N.label,...N.aliases??[]].find(Name=>{
-				const Key=Name.normalize("NFKC"),At=Plain.indexOf(Key);
-				if(At<0 || Key.length<3) { return false; }
-				// “Theorem I” cannot borrow the mention of “Theorem II”.
-				return !/[a-z0-9]$/i.test(Key) || !/[a-z0-9]/i.test(Plain[At+Key.length]??"");
+				const Key=Name.normalize("NFKC");
+				return Key.length>=3 && printed_at(Plain,Key)>=0;
 			});
 			if(Visible) { Wanted.add(N.label); Names.set(N.id,Visible); }
 		}
@@ -341,12 +352,11 @@ export function bind_math_navigation(Root:HTMLElement, Answer:string, User:ChatM
 		{
 			const Direct=math_chain(Line.trim());
 			const Explicit=Direct && Chains.find(C=>C.length===Direct.length && C.every((I,K)=>I.Label===Direct[K]));
-			const Items=Array.from(math_tokens(Line));
+			const Items=[...math_tokens(Line),...trailing_sections(Line)];
 			for(const I of Links.values())
 			{
 				if(/\d/.test(I.Label) && !printed_heading(I.Label)) { continue; }
-				const At=Line.indexOf(I.Label);
-				if(extended_heading(I.Label) && /[\d.]/.test(Line[At+I.Label.length]??"")) { continue; }
+				const At=printed_at(Line,I.Label);
 				if(At>=0) { Items.push({At,Raw:I.Label,Label:I.Label}); }
 			}
 			const Stops:{At:number;End:number;Button:HTMLElement}[]=[];
