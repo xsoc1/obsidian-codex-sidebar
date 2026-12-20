@@ -112,3 +112,7 @@ npm test
 ```
 
 构建只生成插件文件. 技能依赖与验证方法见 [开发说明](docs/development.md), 维护约束见 [AGENTS.md](AGENTS.md).
+
+## 许可证
+
+本仓库中由 xsoc1 持有版权的原创内容采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)。第三方内容及依赖仍适用其各自的许可；引用不构成再授权。

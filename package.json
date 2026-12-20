@@ -2,6 +2,7 @@
 	"name": "codex-sidebar",
 	"version": "3.5.0",
 	"private": true,
+	"license": "SEE LICENSE IN LICENSE",
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/xsoc1/obsidian-codex-sidebar.git"
