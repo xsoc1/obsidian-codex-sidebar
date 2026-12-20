@@ -17,6 +17,7 @@ test("roles follow the summation and optimization binders, not the literal lette
 	assert.equal(expression("min_t ∥u-tv∥").Loss,undefined);
 	assert.equal(expression("∥x+y∥²+∥x-y∥²").Penalty,undefined);
 	assert.equal(expression("limsup |a_n|^(1/n)").Loss,undefined);
+	assert.equal(expression("∑ |a_i| < ∞").Loss,undefined);
 	assert.equal(expression("min_b Σ r_i²+λ∥b∥₁").Penalty,"一范数惩罚");
 	assert.deepEqual(expression("0≤q<1").Domain,["0≤q<1"]);
 	assert.equal(expression("∀ε>0 ∃N ∀s ∀n≥N: P").Scope,"一致收敛");

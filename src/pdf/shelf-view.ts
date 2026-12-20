@@ -8,6 +8,8 @@ import { location_id, type BookSnapshot } from "./textbook";
 import { find_concepts, keywords } from "./concepts";
 import { pdf_stamp, type PdfReader } from "./reader";
 import { open_pdf_preview } from "./page-preview";
+import { comparison, path_view, trail_names } from "./path-view";
+import { destination, notation_path, type Trail } from "./book-routes";
 
 interface ShelfOptions
 {
@@ -20,6 +22,7 @@ interface ShelfOptions
 	Reader:PdfReader;
 	Check:()=>void;
 	Notify:(Message:string)=>void;
+	Criteria:(I:NamedItem)=>void;
 }
 function button(Root:HTMLElement,Label:string,Click:()=>void)
 {
@@ -114,6 +117,10 @@ export class ShelfView
 		}
 		Picker.addEventListener("change",()=>this.choose(S.center(I.Volume.Path,I.Page,Picker.value)!));
 		const Open=button(Row,"看原页",()=>this.preview(I,Open));
+		if(I.Volume.Path===Book.Path)
+		{
+			button(Row,I.Criteria?"已录条件 · "+I.Criteria.Requires.length:"核对条件",()=>this.Options.Criteria(I));
+		}
 		const Topics=keywords(I.Concept).slice(0,5);
 		if(Topics.length) { Root.createDiv({text:Topics.join(" · "),cls:"codex-shelf-note"}); }
 		const Peers=S.peers(I);
@@ -129,6 +136,20 @@ export class ShelfView
 				View.createSpan({text:Kind+Symbols+" · "+position(Item)});
 				button(Card,"以此为中心",()=>this.choose(Item));
 			}
+		}
+		const {Results,Cut}=S.routes(I);
+		if(Results.length)
+		{
+			const Paths=Root.createEl("details",{cls:"codex-shelf-routes"});
+			Paths.createEl("summary",{text:"跨书路径 · "+Results.length+(Cut?"+":"")});
+			for(const T of Results)
+			{
+				const Target=destination(T),Card=Paths.createDiv({cls:"codex-shelf-row"});
+				const Pick=button(Card,Target.Volume.Path,()=>void this.route(T));
+				const Mapping=notation_path(T).join(" ↔ ");
+				Pick.createSpan({text:[trail_names[T.Kind],T.Steps.length+" 步",Mapping||Target.Label].join(" · ")});
+			}
+			if(Cut) { Paths.createDiv({cls:"codex-shelf-note",text:"仅列出部分短路径，可选择中间条目继续查找。"}); }
 		}
 		const Input=Root.createEl("input",{type:"search",attr:{placeholder:"跨书搜概念、符号或编号"}});
 		accessible_name(Input,"跨书查找");Input.value=this.Text;
@@ -179,6 +200,27 @@ export class ShelfView
 			});
 		}
 	}
+	private async route(T:Trail)
+	{
+		this.Compare?.abort();
+		const Stop=this.Compare=new AbortController();
+		const {Root,Notify}=this.Options;
+		Root.empty();Notify("");
+		const Bar=Root.createDiv({cls:"codex-shelf-tools"});
+		const Back=button(Bar,"返回列表",()=>this.browse());
+		const Status=Bar.createSpan({attr:{role:"status"},text:"核对路径…"});
+		try
+		{
+			await this.Shelf.inspect(T,()=>{
+				this.check();if(Stop.signal.aborted) { throw Error("已退出路径"); }
+			});
+			if(Stop.signal.aborted) { return; }
+			Status.remove();
+			path_view(Root,T,(I,B)=>this.preview(I,B),I=>this.choose(I));
+			Back.focus({preventScroll:true});
+		}
+		catch(E) { if(!Stop.signal.aborted) { Status.setText(error_text(E)); } }
+	}
 	private preview(I:NamedItem,Trigger:HTMLElement)
 	{
 		try {
@@ -225,7 +267,16 @@ export class ShelfView
 			if(Symbol && Edge) { Symbol.value=(Side?Edge.Right.Symbol:Edge.Left.Symbol)??"";Symbol.disabled=true; }
 			return {Canvas,Symbol,Item};
 		});
-		const Symbols=()=>{ for(const M of Menus) { if(M.Symbol) { M.Symbol.hidden=Select.value!=="notation"; } } };
+		const Difference=Root.createDiv();
+		const Symbols=()=>{
+			const Mapping=Select.value==="notation";
+			for(const M of Menus) { if(M.Symbol) { M.Symbol.hidden=!Mapping; } }
+			Difference.empty();
+			const A=Menus[0].Symbol?.value,B=Menus[1].Symbol?.value;
+			comparison(Difference,Left,Right,Mapping && A && B?{Left:A,Right:B}:undefined);
+			Difference.hidden=!Difference.childElementCount;
+		};
+		for(const M of Menus) { M.Symbol?.addEventListener("change",Symbols); }
 		Symbols();
 		// Limit peak memory on a tablet: never have both PDF.js previews open.
 		const Save=button(Controls,Edge?"撤销关联":"确认关联",async()=>{

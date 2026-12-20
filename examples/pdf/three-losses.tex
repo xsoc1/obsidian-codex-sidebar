@@ -1,0 +1,83 @@
+% Build with XeLaTeX twice. The links refer only to this document.
+\documentclass[12pt]{article}
+\usepackage[paperwidth=168mm,paperheight=174mm,left=14mm,right=14mm,top=12mm,bottom=11mm]{geometry}
+\usepackage{amsmath,amssymb,xeCJK,xcolor}
+\setCJKmainfont{FandolSong-Regular.otf}
+\setCJKsansfont{FandolHei-Regular.otf}
+\definecolor{ink}{HTML}{095858}
+\definecolor{rulecolor}{HTML}{AACCC6}
+\usepackage[unicode,colorlinks,linkcolor=ink,pdftitle={同一组数据，三个斜率}]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\pagestyle{empty}
+\newcommand{\topic}[3]{%
+ \pdfbookmark[1]{命题 #1 #2}{#3}%
+ {\sffamily\small\color{ink} 同一组数据，三个斜率\hfill 命题 #1\quad /\quad\thepage}\par
+ \vspace{-3mm}\textcolor{rulecolor}{\rule{\linewidth}{.45pt}}\par\medskip
+ {\sffamily\LARGE\color{ink} #2}\par\smallskip}
+\newcommand{\result}[1]{\par\medskip{\sffamily\color{ink} #1}\par}
+\newcommand{\back}[1]{\hyperlink{square.1}{第\,1\,页}#1}
+\begin{document}
+\topic{1.1}{加权最小二乘}{square}
+用过原点的直线 $y=bx$ 拟合三组读数。令 $b\in\mathbb R$。
+\[
+\begin{array}{c|rrr}
+i&1&2&3\\ \hline
+x_i&1&-1&2\\
+y_i&1&4&-1\\
+w_i&1&2&3
+\end{array}
+\]
+残差为 $r_i(b)=y_i-bx_i$。取加权平方和，得到
+\begin{align*}
+L_2(b)&=\sum_{i=1}^3 w_i r_i(b)^2\\
+&=(1-b)^2+2(4+b)^2+3(-1-2b)^2\\
+&=15b^2+26b+36.
+\end{align*}
+记 $b_*=-13/15$。配方即得
+\begin{equation*}
+ L_2(b)-L_2(b_*)=15(b-b_*)^2.\tag{1.1}
+\end{equation*}
+右端非负，且仅当 $b=b_*$ 时为零。因此唯一的最佳斜率是 $b_*$。
+\result{改看误差的绝对值，这个斜率还最优吗？}
+先看第三个残差在哪一点为零，再读\hyperlink{absolute.1}{命题 2.1}。
+\newpage
+\topic{2.1}{最小绝对偏差}{absolute}
+沿用\back{的读数和权重。}改取
+\begin{equation*}
+ L_1(b)=|1-b|+2|4+b|+6\left|b+\tfrac12\right|.\tag{2.1}
+\end{equation*}
+第三项在 $c=-1/2$ 处为零。若从 $c$ 移到 $b$，第三项增加 $6|b-c|$。前两项合起来至多能减少多少？
+\result{用三角不等式估计减少量}
+由 $|s|-|t|\geqslant-|s-t|$，有
+\begin{align*}
+ |1-b|-|1-c|&\geqslant -|b-c|,\\
+ 2|4+b|-2|4+c|&\geqslant -2|b-c|.
+\end{align*}
+再计入第三项的增量，得
+\begin{equation*}
+ L_1(b)-L_1(c)\geqslant (6-1-2)|b-c|=3|b-c|.\tag{2.2}
+\end{equation*}
+当 $b\ne c$ 时右端严格为正，所以唯一的最佳斜率是 $-1/2$。
+\result{权重为什么从 3 变成 6？}
+第三个残差为 $-1-2b$。对它取绝对值后，提取系数 $2$，再乘权重 $3$。
+\newpage
+\topic{3.1}{最小化最大误差}{worst}
+还是\back{的三组读数。}这一次去掉权重，只看最大的绝对残差：
+\begin{equation*}
+ L_\infty(b)=\max\bigl\{|1-b|,\ |4+b|,\ |-1-2b|\bigr\}.\tag{3.1}
+\end{equation*}
+前两个残差之和恒为 $5$。于是
+\[
+ 5\leqslant |1-b|+|4+b|\leqslant 2L_\infty(b).
+\]
+若要达到下界 $5/2$，须有 $1-b\leqslant 5/2$ 且 $4+b\leqslant 5/2$。第一个条件给出 $b\geqslant-3/2$，第二个给出 $b\leqslant-3/2$。
+\result{还要核对第三个残差}
+代入 $b=-3/2$，三个残差依次为
+\[
+ 5/2,\qquad 5/2,\qquad 2 .
+\]
+故下界可以达到，且 $-3/2$ 是唯一的最佳斜率。
+\result{回看三种选择}
+\hyperlink{square.1}{平方和}用配方，\hyperlink{absolute.1}{绝对值之和}比较增量，最大误差先找公共下界再验证能否达到。三次计算中允许选取的斜率始终是任意实数。
+\end{document}

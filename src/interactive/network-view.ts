@@ -2,6 +2,7 @@ import { neighbours, type Dependency, type DependencyGraph } from "./dependencie
 import type { MathLink } from "./math-references";
 import { accessible_name } from "../ui-helpers";
 import { relation_kinds } from "./math-protocol";
+import { basis_tree, type ReadingPlan } from "./reading-plan";
 
 export interface NetworkEntry { Id:string; Label:string; Place:string; Hint?:string; }
 export interface NetworkActions
@@ -74,19 +75,45 @@ export function render_network(Parent:HTMLElement,Entries:NetworkEntry[],Edges:r
 	Select(Start && Degree.has(Start) ? Start : First.Id);
 }
 
-export function answer_network(Parent:HTMLElement, Graph:DependencyGraph, Open:(Link:MathLink,Trigger:HTMLElement)=>void)
+export function answer_network(Parent:HTMLElement, Graph:DependencyGraph, Open:(Link:MathLink,Trigger:HTMLElement)=>void,Plan?:ReadingPlan)
 {
 	const {Links,Edges}=Graph;
 	const Ids=new Set(Edges.flatMap(E=>[E.From,E.To]));
 	const Details=Parent.createEl("details",{cls:"codex-answer-network"});
-	Details.createEl("summary",{text:"依据网络 · "+Ids.size+" 项"});
+	const Tree=Edges.length>=2 && Edges.length<=64?basis_tree(Edges):[];
+	const Primary=Plan==="tree" && Tree.length>0;
+	Details.createEl("summary",{text:(Primary?"依据树":"依据网络")+" · "+Ids.size+" 项"});
+	if(Primary) { Parent.querySelector(".codex-interactive")?.before(Details); }
 	const Show=()=>{
 		if(!Details.open) { return; }
 		Details.removeEventListener("toggle",Show);
 		const Entries=[...Links.values()].map(({Label,Ref,Span,Owner,Concept})=>({Id:Label,Label,
 			Hint:[Owner && "所属："+Owner,Concept?.aliases?.[0]??Concept?.terms?.[0]].filter(Boolean).join(" · "),
 			Place:Ref.Page?"第 "+Ref.Page+(Span?"–"+Span.at(-1)!.Page:"")+" 页":Ref.LineStart!=null?"第 "+(Ref.LineStart+1)+" 行":""}));
-		render_network(Details,Entries,Edges,{Open:(Id,B)=>Open(Links.get(Id)!,B)});
+		const Render=(Host:HTMLElement)=>render_network(Host,Entries,Edges,{Open:(Id,B)=>Open(Links.get(Id)!,B)});
+		if(!Tree.length) { Render(Details);return; }
+		const Toggle=Details.createEl("button",{attr:{type:"button"}});
+		const Content=Details.createDiv();
+		let TreeMode=Primary;
+		const Draw=()=>{
+			Content.empty();Toggle.setText(TreeMode?"逐点查看":"按依据展开");
+			if(!TreeMode) { Render(Content);return; }
+			const List=Content.createEl("ol",{cls:"codex-basis-tree"});
+			for(const T of Tree)
+			{
+				const Item=Links.get(T.Name);
+				if(!Item) { continue; }
+				const Entry=List.createEl("li");
+				Entry.style.paddingInlineStart=Math.min(T.Depth,5)*12+"px";
+				const B=Entry.createEl("button",{attr:{type:"button"}});
+				const Label=T.Via?.Kind?relation_kinds[T.Via.Kind]:T.Depth?"依据":"结论";
+				B.createSpan({text:Label+(T.Repeat?" · 已列":"")});
+				B.createSpan({text:T.Name+(Item.Ref.Page?" · 第 "+Item.Ref.Page+" 页":"")});
+				B.addEventListener("click",()=>Open(Item,B));
+			}
+		};
+		Toggle.addEventListener("click",()=>{TreeMode=!TreeMode;Draw();});
+		Draw();
 	};
 	Details.addEventListener("toggle",Show);
 }

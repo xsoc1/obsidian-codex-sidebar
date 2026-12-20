@@ -1,6 +1,7 @@
 import { empty_book, location_id, merge_book, restore_titles, valid_book, type BookData, type BookDelta, type BookIdentity, type BookSnapshot } from "./textbook";
 import { safe_source_path } from "../safe-source-path";
 import { restore_vectors, save_vectors } from "./embeddings";
+import type { Trail } from "./book-routes";
 import { math_label } from "../interactive/math-labels";
 import { endpoint, network, notation_table, pair, valid_version, verify_item, type BookEdge, type ConnectionKind, type Directory, type NamedItem } from "./book-network";
 
@@ -198,6 +199,48 @@ export class BookStore
 		});
 	}
 
+	// Re-read all legs in the same read transaction. Another open dialog
+	// may have removed a bridge or changed just one intermediate statement.
+	async inspect(T:Trail,Check:()=>void)
+	{
+		const DB=await this.database(),Scope=T.Start.Volume.Scope;
+		const Volumes=new Set([T.Start.Volume,...T.Steps.map(S=>S.Item.Volume)]);
+		if([...Volumes].some(V=>V.Scope!==Scope)) { throw Error("不能跨连接核对教材"); }
+		Check();
+		const Tx=DB.transaction(["books","controls"],"readonly");
+		const Meta=Tx.objectStore("controls"),Books=Tx.objectStore("books");
+		const Requests=[...Volumes].map(V=>{
+			const Key=JSON.stringify([Scope,V.Path]);
+			return {V,Meta:Meta.get(Key),Book:Books.get([Key,V.Version])};
+		});
+		const Shelf=Meta.get(JSON.stringify([Scope]));
+		await new Promise<void>((resolve,reject)=>{
+			Tx.oncomplete=()=>resolve();
+			Tx.onabort=()=>reject(Error("无法核对教材关联"));
+		});
+		Check();
+		const Data=new Map<string,BookData>();
+		for(const R of Requests)
+		{
+			const V=R.V,M=R.Meta.result as Meta|undefined;
+			if(!V.Stamp || !M || M.Paused || !M.Current || M.Generation!==V.Generation ||
+				M.Current.Version!==V.Version || M.Current.Stamp!==V.Stamp || !R.Book.result)
+			{ throw Error("路径中的教材已变化或已暂停，请刷新"); }
+			const Actual=opened_book(R.Book.result.Data);
+			if(!valid_book(V,Actual)) { throw Error("索引格式已变化，请重新核对"); }
+			restore_titles(Actual);Data.set(V.Path,Actual);
+		}
+		const Edges=new Set(network(Shelf.result).Edges.map(E=>JSON.stringify(E)));
+		for(const {Bridge:{From,To,Edge,Internal}} of T.Steps)
+		{
+			const A=Data.get(From.Volume.Path)!,B=Data.get(To.Volume.Path)!;
+			verify_item(From,A,Edge.Left.Symbol);
+			verify_item(To,B,Edge.Right.Symbol);
+			if(Internal?!A.Links.some(L=>L.From===Internal.From && L.To===Internal.To && L.Kind===Internal.Kind && L.Confirmed):
+				!Edges.has(JSON.stringify(Edge))) { throw Error("路径中的关联已变化，请刷新"); }
+		}
+	}
+
 	// Commit the two checked identities and the network decision together.
 	// No transaction is kept open while the reader is comparing the pages.
 	async relate(Left:NamedItem,Right:NamedItem,Choice:{Kind:ConnectionKind;LeftSymbol?:string;RightSymbol?:string}|{Remove:BookEdge},
@@ -234,6 +277,7 @@ export class BookStore
 						{ throw Error("教材已变化、已暂停或已清除，请重新核对"); }
 						const Data=opened_book(Record.result.Data);
 						if(!valid_book(V,Data)) { throw Error("教材索引有变化，请重新核对"); }
+						restore_titles(Data);
 						verify_item(Item,Data,Item===Left?Requested.Left.Symbol:Requested.Right.Symbol);
 					}
 					const Shelf=network(Graph.result);

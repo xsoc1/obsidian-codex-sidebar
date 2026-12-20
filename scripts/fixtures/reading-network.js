@@ -53,6 +53,33 @@ window.openNetworkFixture=async()=>{
 	window.networkFixture={
 		async reopen(){D.close();Store.close();await open();},
 		async inspect(){return {reads:reads.length,edges:(await Store.directory(Scope)).Edges.length,fits:fits()};},
+		async chain(){
+			D.close();
+			const Names=["压缩原理.pdf","迭代估计.pdf","非扩张映射.pdf"],Vars=["k","q","r"];
+			const Items=[];
+			for(const [i,Path] of Names.entries()){
+				const bytes=new TextEncoder().encode("Original theorem "+Path);
+				files.set(Path,{path:Path,extension:"pdf",stat:{mtime:10,size:bytes.length},bytes});
+				const id={Scope,Path,Version:await Sidebar.pdf_hash(bytes.buffer),Pages:5,Stamp:"10:"+bytes.length};
+				const symbol=Vars[i];
+				const L=await Store.merge(await Store.read(id),{Locations:[{
+					Label:"引理 "+(i+1)+".1",Page:i+1,Via:"user",Concept:{aliases:["距离估计"],symbols:[{symbol,meaning:"距离上界中的常数"}]}
+				}]});
+				const S=i!==0?await Store.update(L,R=>{R.Locations[0].Criteria={Requires:["空间完备","0≤"+symbol+"≤1"]};}):L;
+				const item=S.Data.Locations[0];
+				Items.push({...item,Volume:{...id,Generation:S.Generation},Notations:item.Concept.symbols});
+			}
+			for(let i=0;i<2;i++)await Store.relate(Items[i],Items[i+1],{Kind:"notation",LeftSymbol:Vars[i],RightSymbol:Vars[i+1]},()=>{});
+			const First=Items[0].Volume;
+			D=new Sidebar.TextbookDialog(app,{Path:First.Path,Page:1,Scope,Store,Reader:{open_lookup:async()=>({...First,check(){}})},Messages:[],Current:()=>true},()=>{});
+			D.open();await D.ready;click("跨书");await wait(()=>one(".codex-shelf-routes"));
+			click("核对条件");one(".codex-criteria-form textarea").value="空间完备\n0≤k<1";click("确认保存");
+			await wait(()=>one(".codex-shelf-routes"));
+			one(".codex-shelf-routes").open=true;
+			one(".codex-shelf-routes button").click();await wait(()=>one(".codex-path-list"));
+			return {three:one(".codex-path-list").children.length===3,aligned:one(".codex-path-symbols").textContent==="k ↔ q ↔ r",
+				strict:one(".codex-comparison summary").textContent.includes("左侧条件更严"),fits:fits()};
+		},
 		close(){D.close();Store.close();},
 		async compare(){
 			const input=one('.codex-shelf input[type=search]');

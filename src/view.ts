@@ -38,6 +38,8 @@ import { bind_sidebar_links, SidebarLinkPreview } from "./sidebar-link-preview";
 import { interactive_output } from "./interactive/protocol";
 import { render_interactive } from "./interactive/panel";
 import { interactive_contexts } from "./interactive/context";
+import { reading_plan } from "./interactive/reading-plan";
+import { reader_verdict } from "./interactive/reader-step";
 import { followup_index, operation_label } from "./history-view-state";
 import { HistoryRenderState } from "./history-render-state";
 import { EditViewState } from "./edit-view-state";
@@ -234,6 +236,12 @@ export class CodexView extends ItemView
 		const Questions = ContextPanel.Body.createDiv({ cls: "codex-context-actions codex-context-questions" });
 		this.button(Questions, "解释选区", Leave(() => void this.Owner.ask_selection(ExplainPrompt)));
 		this.button(Questions, "检查证明", Leave(() => void this.Owner.ask_selection(ProofPrompt)));
+		this.button(Questions, "核验一步", Leave(() => {
+			const Material=this.current_material();
+			const Source=Material.Quote??Material.Context;
+			const Text=Source&&!Source.SelectedTruncated?Source.SelectedText:"";
+			this.Owner.open_check(Text && Text.length<=320?Text:"");
+		}));
 		this.MessagesElement = Reading.createDiv({ cls: "codex-messages", attr: { role: "log" } });
 		accessible_name(this.MessagesElement, "Codex 对话");
 		this.ActivityElement = Root.createDiv({ cls: "codex-activity", attr: { role: "status", "aria-live": "polite" } });
@@ -1457,6 +1465,7 @@ export class CodexView extends ItemView
 						const Navigation=WorkUser && !WorkTask && Message.CompletionStatus==="completed" && Message.Phase!=="commentary" &&
 							(!Message.BackendResult || Message.BackendResult.Status==="completed") ?
 							math_navigation(OriginalText,WorkUser,AnswerRefs,Output) : undefined;
+						const Plan=reading_plan(WorkUser?.Text??"",Output.Spec,Navigation?.Applications,Navigation?.Edges);
 						const Active = () => RenderScope === this.draft_scope() && RenderSessionId === this.Owner.Session.Id && this.Owner.Session.Messages.some(M => M.Id === Message.Id && M.Text === OriginalText);
 						const Correct = WorkUser && !WorkUser.Task && !WorkUser.Quote ? () =>
 						{
@@ -1480,6 +1489,7 @@ export class CodexView extends ItemView
 							const Dispose = await render_interactive(Card, Body, OriginalText, Output, {
 								Scope: RenderScope, SessionId: RenderSessionId, MessageId: Message.Id, Contexts, Sources: Refs, Storage: localStorage, Active,
 								MathLinks:Navigation?.Links, Applications:Navigation?.Applications,
+								Plan,Check:(Goal,Fact)=>{ if(Active()) { this.Owner.open_check(Goal,Fact); } },
 								Markdown: async (Text, Root) => { await MarkdownRenderer.render(this.app, Text, Root, Path, RenderComponent); bind_sidebar_links(Root, RenderComponent, this.LinkPreview, Path, Moved || Missing); },
 								OpenSource: async (Ref, Button) => { this.LinkPreview.source(Ref, Button); return ""; },
 								Locate: Ref =>
@@ -1513,10 +1523,14 @@ export class CodexView extends ItemView
 						}
 						if(WorkUser && Navigation)
 						{
+							if(Plan!=="plain" && !Navigation.Applications.length)
+							{
+								reader_verdict(Card,WorkUser,(Goal,Given)=>{ if(Active()) { this.Owner.open_check(Goal,Given); } });
+							}
 							const Refs=AnswerRefs;
 							bind_math_navigation(Body,OriginalText,WorkUser,Refs,(Route,Index,Trigger)=>{
 								if(Active()) { this.LinkPreview.trail(Route,Index,Trigger); }
-							},VerifiedLinks,Navigation);
+							},VerifiedLinks,Navigation,Plan);
 							if(WorkUser.Reading)
 							{
 								bind_pdf_pages(Body,WorkUser,Refs,(Ref,Trigger,Range)=>{

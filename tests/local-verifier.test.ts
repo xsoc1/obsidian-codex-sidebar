@@ -47,7 +47,7 @@ test("a symbolic gap is not a false conclusion; no sampling success, implicit do
 	for(const [Goal,Fact=""] of [
 		["x>0","x=0/0"],["x=3","x=f(3)"],["x=x","x=1;x=2"],["x=x","x>2;x≤1"],["x=x","x=1=2"],
 		["x>0","x=1;globalThis.__probe=true"],["x>0","x=1（此式不成立）"],["x>0","x=1≈2"],
-		["x≤1","y=1"],["A(B)=AB"],["NaN=0"],["sin(x)=x"],["1/(1-1)=1"],
+		["x≤1","y=1"],["AB=BA"],["A(B)=AB"],["NaN=0"],["sin(x)=x"],["1/(1-1)=1"],
 		["x/x=0","x=0"],["x²≥0"],["x+2=3","x≈1"],["x=0",String.raw`x=\sqrt{-1}`],["x=0","x=√(3)"],
 		["x=1","x=5/2x"],["2^1000000=1"],["(a+b+c+d+e+f)^16=1"],["(".repeat(44)+"1"+")".repeat(44)+"=1"],
 		["\\input{secret}=0"],["eval(2)=2"],["x=1"+" ".repeat(321)],["1=1","x=1;x≠1"]

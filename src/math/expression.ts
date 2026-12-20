@@ -33,10 +33,10 @@ function loss(S:string):Loss|undefined
 	const Bars=/\|[^|∥]{1,64}\|/.test(S);
 	const Abs=/最小绝对(?:误差|偏差)|绝对(?:值|误差|偏差|损失)|一范数|1范数|leastabsolute|leastsabsolute|l1(?:损失|拟合|回归)|∥_?1(?!\d)/.test(S);
 	const Sq=/平方|二次|二范数|2范数|\^2|squared|quadratic|∥_?2/.test(S);
-	if(Worst || Max && (Bars || Residual || Objective && /∥/.test(S))) { return "最大误差最小化"; }
-	if(Abs && (Objective || Residual) || Sum && Bars && !/\|\^2/.test(S)) { return "绝对偏差最小化"; }
+	if(Worst || Max && Objective && (Bars || Residual || /∥/.test(S))) { return "最大误差最小化"; }
+	if(Abs && (Objective || Residual) || Sum && Bars && (Objective||Residual) && !/\|\^2/.test(S)) { return "绝对偏差最小化"; }
 	if(/最小(?:二乘|平方法|平方)|least[-–—]?squares?|l2(?:拟合|损失|回归)|平方损失|残差平方和/.test(S) ||
-		Sq && (Sum || (Residual || /∥[^∥]{1,64}-[^∥]{1,64}∥/.test(S)) && Objective) ||
+		Sq && (Sum || Residual || /∥[^∥]{1,64}-[^∥]{1,64}∥/.test(S)) && Objective ||
 		/最佳逼近|最优逼近|最近点|bestapproximation/.test(S) && /正交投影|orthogonalprojection|内积|欧氏|hilbert/.test(S)) { return "二次误差最小化"; }
 }
 

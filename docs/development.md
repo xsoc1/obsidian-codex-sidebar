@@ -2,7 +2,7 @@
 
 ## 构建与验收
 
-[3.7 伴读验收](reading-acceptance.md)列出跨书索引、数学条件、公开教材、原生回放、平板交互、跨版本回读、切换基准和独立 CLI 回环检测。
+[3.8 伴读验收](reading-acceptance.md)列出检索与核验题库、公开教材、原生回放、平板交互、跨版本回读、切换基准和独立 CLI 回环检测。
 
 使用 **Node 24**。CI 在 Ubuntu 与 Windows 上构建并运行离线测试。
 
@@ -14,7 +14,7 @@ npm test
 
 已审阅并提交源码后, 可用 PowerShell 7 执行 `./scripts/package-candidate.ps1`. 它重新构建, 按固定白名单生成单个插件 zip, 回读每个成员并核对 SHA-256, 另存含 source commit 的 `candidate-manifest.json`. 输出在忽略的 `dist/candidates/` 下, 不部署、不读取日常数据或发布. 重复路径已有包时拒绝覆盖.
 
-构建仅生成移动安全入口和源映射。前端不能静态引入 Node/Electron，本机进程仅走桌面入口。移动端无 API 时仅引导配置，测试不得使用日常笔记、配对数据或真实凭据。
+构建仅生成移动安全入口和源映射。前端不能静态引入 Node/Electron，本机进程仅走桌面入口。移动端无需 API 即可查教材索引、对照原页和核验一步；发送问题需要配置连接。测试不得使用日常笔记、配对数据或真实凭据。
 
 构建时从仓库根目录的 [LICENSE](../LICENSE) 和 [BGE 声明](../scripts/encoding/BGE-LICENSE.txt) 读取声明，作为注释随 `main.js` 交付给 BRAT 和手动安装用户。不要单独修改生成文件。
 

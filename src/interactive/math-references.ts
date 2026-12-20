@@ -12,6 +12,7 @@ export interface MathLink
 	Span?:SourceReference[];
 	Owner?:string;
 	Concept?:Concept;
+	Requires?:string[];
 }
 
 // Associate mathematical names with explicitly cited, actually returned pages.

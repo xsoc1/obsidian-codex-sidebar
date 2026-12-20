@@ -11,6 +11,7 @@ import { render_relation, render_walkthrough, structures_reading } from "./struc
 import { mount_proof_basis } from "./proof-basis-view";
 import { mount_focus } from "./focus-view";
 import { proof_blocks } from "./proof-basis";
+import type { ReadingPlan } from "./reading-plan";
 
 export interface InteractivePanelOptions
 {
@@ -18,6 +19,8 @@ export interface InteractivePanelOptions
 	Contexts: readonly ContextSnapshot[]; Sources: readonly SourceReference[];
 	MathLinks?:ReadonlyMap<string,import("./math-references").MathLink>;
 	Applications?:readonly Application[];
+	Plan?:ReadingPlan;
+	Check?:(Goal:string,Fact?:string)=>void;
 	Storage: { getItem(Key: string): string | null; setItem(Key: string, Value: string): void };
 	Active: () => boolean;
 	Markdown: (Text: string, Root: HTMLElement) => Promise<void>;
@@ -38,6 +41,36 @@ function element<K extends keyof HTMLElementTagNameMap>(Root: HTMLElement, Tag: 
 export async function render_interactive(Parent: HTMLElement, Body: HTMLElement, Text: string, Output: InteractiveOutput, Options: InteractivePanelOptions): Promise<() => void>
 {
 	if(Output.Status === "none") { return () => {}; }
+	if(Output.Status==="ready" && Output.Spec)
+	{
+		const S=Output.Spec;
+		const Heavy=!!(S.plots.length||S.symbols.length||S.relations?.length||S.walkthroughs?.length);
+		const Plain=Options.Plan==="plain";
+		const Primary=Options.Plan==="tree" || Options.Plan==="conditions"&&Options.Applications?.length;
+		if(Plain || Primary && Heavy)
+		{
+			// The primary check is cheap. Charts, math and interactive state
+			// for secondary views need not delay the first readable answer.
+			const Raw=[...Body.querySelectorAll("pre code")].filter(C=>C.textContent?.trim()===Output.Raw);
+			if(Raw.length===1) { Raw[0].closest("pre")!.hidden=true; }
+			const Host=element(Parent,"section","codex-interactive is-navigation-only");
+			let Alive=true,Dispose:(()=>void)|undefined;
+			const Active=()=>Alive && Options.Active();
+			if(!Plain && Options.Applications?.length) { render_applications(Host,Options.Applications,{...Options,Active}); }
+			const More=element(Host,"details","codex-optional-reading");
+			element(More,"summary","",Plain?"可选阅读工具":"其他阅读工具");
+			More.addEventListener("toggle",function mount(){
+				if(!More.open || !Active()) { return; }
+				More.removeEventListener("toggle",mount);
+				void render_interactive(More,Body,Text,Output,{
+					...Options,Plan:"default",Applications:Plain?Options.Applications:undefined,Active
+				}).then(Stop=>{ if(Active()) { Dispose=Stop; } else { Stop(); } }).catch(()=>{
+					if(Active()) { element(More,"div","codex-interactive-status","阅读工具未能打开，正文仍可阅读。"); }
+				});
+			});
+			return ()=>{Alive=false;Dispose?.();Host.remove();};
+		}
+	}
 	const Panel = element(Parent, "section", "codex-interactive"), Status = element(Panel, "div", "codex-interactive-status"); Status.setAttribute("role", "status");
 	if(Output.Status !== "ready" || !Output.Spec)
 	{

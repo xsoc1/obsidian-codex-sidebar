@@ -49,6 +49,10 @@ window.reading_case=async function(Width)
 		connection_choices:()=>[{Id:"local",Label:"本机 Codex",Active:true}],connection_label:()=>"本机 Codex · 文字 / 图片",
 		choose_session:async x=>{Selected=x;},send_chat:async()=>{sent++;return false;}};
 	const View=new Sidebar.CodexView({},Owner);View.contentEl=Root;View.app={vault:{getName:()=>Scope}};
+	let Dialog;
+	Owner.open_check=(Goal="",Given="")=>{
+		Dialog=new Sidebar.CheckDialog(View.app,Goal,Given,()=>{Dialog=null;});Dialog.open();
+	};
 	await View.onOpen();await View.render_messages();
 	const wait=()=>new Promise(r=>setTimeout(r,45));
 	const find=s=>Root.querySelector(s), Nav=find(".codex-navigation"), Report={};
@@ -288,6 +292,24 @@ window.reading_case=async function(Width)
 		},
 		network:async()=>window.testNetwork({Root,User,Answer,Session,View,Path,Width,wait,find}),
 		audit:async()=>window.auditFixture({Root,User,Answer,Session,View,Owner,Width,wait,find}),
+		closeCheck:()=>Dialog.close(),
+		check:async()=>{
+			const events=sent;
+			find(".codex-check[data-state=conflict] .codex-check-state button").click();await wait();
+			const D=Dialog.contentEl;
+			const state=()=>D.querySelector(".codex-check-output").dataset.verdict;
+			const conflict=state()==="conflict";
+			const Fact=D.querySelectorAll("textarea")[1];
+			Fact.value="k=1/2";Fact.dispatchEvent(new Event("input"));D.querySelector(".mod-cta").click();
+			const trueStep=state()==="consistent";Dialog.close();
+			find(".codex-context-questions button:last-child").click();await wait();
+			Dialog.contentEl.querySelector("details").open=true;
+			Dialog.contentEl.querySelector("details button").click();await wait();
+			const sample=Dialog.contentEl.querySelector(".codex-check-output").dataset.verdict==="conflict";
+			const fits=Dialog.contentEl.scrollWidth<=Dialog.contentEl.clientWidth+1;
+			window.closeAfterShot=()=>Dialog.close();
+			return {conflict,trueStep,sample,fits,offline:events===sent};
+		},
 		projection:async()=>{
 			const File="示例/三次测量.pdf";
 			Session.Title="三次测量，一个系数";
@@ -307,13 +329,15 @@ window.reading_case=async function(Width)
 			View.refresh();await View.render_messages();await wait();
 			const Network=find(".codex-answer-network");
 			Network.open=true;await wait();
+			const Shape=Network.querySelectorAll(".codex-basis-tree li").length===4;
+			Network.querySelector(":scope > button").click();await wait();
 			const route=find(".codex-object-track");
 			route.open=true;await wait();
 			const title=route.querySelectorAll("button")[1].textContent;
 			route.open=false;
 			Root.style.height="980px";
 			View.MessagesElement.scrollTop=0;
-			return {TwoLemmas:Network.querySelectorAll(".codex-network-side:first-child .codex-network-item").length===2,
+			return {Shape,TwoLemmas:Network.querySelectorAll(".codex-network-side:first-child .codex-network-item").length===2,
 				OwnerMatches:title.includes("定理 3.1")&&title.includes("式 3.3"),NativeDock:!!find(".codex-dock .codex-options")};
 		},
 		interrupt:async()=>{

@@ -75,7 +75,7 @@ export function valid_concept(Value:unknown):boolean
 
 // Inert mathematical text, not Markdown links or executable expressions.
 // Keep the original inequalities: 'k < 1' is not 'k ≤ 1'.
-function statement(Value:unknown):string
+export function statement(Value:unknown):string
 {
 	if(typeof Value!=="string" || /<\/?[a-z][^>]*>|~~~/i.test(Value)) { throw Error("条件只能包含文字和算式"); }
 	term(Value.replaceAll("<","＜").replaceAll(">","＞").replaceAll("|","∣"),160);

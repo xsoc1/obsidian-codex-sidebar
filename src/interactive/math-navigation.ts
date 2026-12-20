@@ -79,6 +79,7 @@ function bind_math(Spec:MathSpec,Links:Map<string,MathLink>,Pages:Map<number,Sou
 		}
 		const {aliases,terms,symbols}=Node;
 		if(aliases?.length || terms?.length || symbols?.length) { Item.Concept={aliases,terms,symbols}; }
+		if(Node.requires?.length) { Item.Requires=Node.requires; }
 		Visible.set(Node.id,Item);
 	}
 	for(const N of Spec.nodes)
@@ -237,13 +238,13 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 
 type Open=(Route:readonly MathLink[], Index:number, Trigger:HTMLElement)=>void;
 export function bind_math_navigation(Root:HTMLElement, Answer:string, User:ChatMessage, Refs:readonly SourceReference[], Open:Open,
-	VerifiedLinks:Map<HTMLAnchorElement,()=>void>, Navigation?:ReturnType<typeof math_navigation>):void
+	VerifiedLinks:Map<HTMLAnchorElement,()=>void>, Navigation?:ReturnType<typeof math_navigation>,Plan?:import("./reading-plan").ReadingPlan):void
 {
 	const {Links,Chains,Edges}=Navigation??math_navigation(Answer,User,Refs);
 	if(!Links.size) { return; }
 	if(Edges.length && Root.parentElement)
 	{
-		answer_network(Root.parentElement,{Links,Edges},(Link,Trigger)=>Open([Link],0,Trigger));
+		answer_network(Root.parentElement,{Links,Edges},(Link,Trigger)=>Open([Link],0,Trigger),Plan);
 	}
 	const Tracked=[...Links.values()].filter(I=>I.Span || I.Owner);
 	if(Tracked.length && Root.parentElement)

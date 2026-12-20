@@ -14,12 +14,35 @@ export function page_labels(Labels:unknown,Pages:number):Printed[]
 	return Labels.flatMap((T,I)=>typeof T==="string" && /^[1-9]\d{0,5}$/.test(T) ? [{Actual:I+1,Number:Number(T)}] : []);
 }
 
-export function message_index(User:ChatMessage, Answer:ChatMessage, Book:BookIdentity):BookDelta
+function completed(User:ChatMessage, Answer:ChatMessage, Book:BookIdentity)
 {
 	if(User.Role!=="user" || !User.TurnId || Answer.Role!=="assistant" || Answer.TurnId!==User.TurnId ||
 		Answer.CompletionStatus!=="completed" || Answer.Phase==="commentary" || Answer.ArchivedOnly || User.Task ||
 		Answer.BackendResult && Answer.BackendResult.Status!=="completed" ||
-		User.Reading?.PdfVersion!==Book.Version || User.CompletionStatus && User.CompletionStatus!=="completed") { return {}; }
+		User.Reading?.PdfVersion!==Book.Version || User.CompletionStatus && User.CompletionStatus!=="completed") { return false; }
+	return true;
+}
+
+// Called only on explicit request from the local criteria editor. The
+// returned suggestion does not enter book_hints or an automatic merge.
+export function suggested_conditions(Messages:readonly ChatMessage[],Book:BookIdentity,L:Location)
+{
+	const Users=new Map(Messages.filter(M=>M.Role==="user"&&M.TurnId).map(M=>[M.TurnId,M]));
+	for(let I=Messages.length-1;I>=0;I--)
+	{
+		const M=Messages[I],U=M.Role==="assistant" && M.TurnId && Users.get(M.TurnId);
+		if(!U || !completed(U,M,Book) || !M.Text.includes('"requires"')) { continue; }
+		const Link=math_navigation(M.Text,U,U.Sources??[]).Links.get(L.Label);
+		const R=Link?.Ref;
+		if(Link?.Requires && R?.Kind==="pdf" && R.Page===L.Page && R.Version===Book.Version &&
+			R.PathExact && R.Purpose==="read" && R.VersionKind==="pdf-bytes" && (R.CurrentPath??R.Path)===Book.Path)
+		{ return Link.Requires; }
+	}
+}
+
+export function message_index(User:ChatMessage, Answer:ChatMessage, Book:BookIdentity):BookDelta
+{
+	if(!completed(User,Answer,Book)) { return {}; }
 	const Graph=math_navigation(Answer.Text,User,User.Sources??[]);
 	// Older, grounded replies often spell out a title after a theorem number.
 	// Import only that parenthetical name, never a sentence or a code block.

@@ -40,6 +40,8 @@ export function reading_instructions(Work:string):string
 }
 
 const MathProtocolPolicy=[
+	"按阅读需要选最小的一项：普通解释只给正文。对比相邻算式时优先 focus.formula；多步证明先区分条件和依据，在有定位时优先 math 的有向边；有适用性疑问时列 checks，撤去假设才用 focus.condition。相同动作不堆叠。检索提示不是原文，优先核对最相关页，不重复读取已返回的材料。不要为了展示而追加往返。",
+	"分清求和或极值的变量、参数、权重、绝对值/平方/最大偏差、正则项、定义域及量词顺序。可核算的 condition 写成完整单一关系，fact 优先写实际赋值（如 k=|1-30/15|，多项用分号），推理在正文。客户端只做有限的实标量核验，不代替证明；不写入其他书，也不请求其他教材路径。",
 	"教材导航 math：在有原文依据的伴读中，若解释了前提与结论、跨页证明、连续算式或值得回查的具名概念，完整正文后主动在同一个 codex-ui 块加入 math。无需另画 relations。简短聊天、用户要求纯文本、编辑或其他专用格式时省略。没有可定位来源时仍应在正文核对前提，除非用户明确要检查证明，否则不附图。",
 	'示例（不要套用页码）：{"schemaVersion":1,"plots":[],"symbols":[],"math":{"nodes":[{"id":"a","label":"引理 1.2","page":4},{"id":"b","label":"定理 2.4","page":9,"through":10,"aliases":["中值定理"],"terms":["导数","割线斜率"],"symbols":[{"symbol":"ξ","meaning":"中间点"}]},{"id":"c","label":"式 (2.5)","page":10,"owner":"b"}],"edges":[{"from":"a","to":"b","kind":"basis","reason":"保证极值点存在"},{"from":"b","to":"c","kind":"application"}]}}',
 	"nodes 1–16 项，id 为字母开头的短标识，label 用正文出现的原编号或定理原名，勿把别名混入编号。PDF 的 page 必填，只能是本轮读到的实际页，连续跨页对象用 through 标明读到的末页（中间每页均须已读）。公式 owner 只填同范围所属定理等条目的 id，不能据邻近猜测。Markdown 仅标已核对的原文条目，省略页码。",

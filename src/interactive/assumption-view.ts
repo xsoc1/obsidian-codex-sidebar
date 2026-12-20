@@ -22,6 +22,12 @@ export function render_applications(Root:HTMLElement,Reports:readonly Applicatio
 	Details.dataset.severity=Conflicts?"conflict":Issues?"missing":"review";
 	const Note=Conflicts?Conflicts+" 项冲突":Issues?Issues+" 项待补":Rows.length+" 项有出处，待复核";
 	Details.createEl("summary",{text:"条件核对 · "+Note});
+	const Problem=Rows.find(R=>R.Local?.State==="conflict")??Rows.find(R=>R.Local?.State==="gap");
+	if(Options.Plan==="conditions" && Problem?.Local)
+	{
+		const Cue=Details.createDiv({cls:"codex-check-cue",text:Problem.Local.Reason});
+		Details.querySelector("summary")!.appendChild(Cue);
+	}
 	Details.addEventListener("toggle",function mount(){
 		if(!Details.open || !Options.Active()) { return; }
 		Details.removeEventListener("toggle",mount);
@@ -61,6 +67,11 @@ export function render_applications(Root:HTMLElement,Reports:readonly Applicatio
 				if(R.Fact) { line(Cell,R.Fact); }
 				if(R.Local && (R.State==="unknown" || R.Local.State!=="unknown" && R.Local.State!=="match"))
 				{ Cell.createDiv({cls:"codex-local-result",text:"本地核验："+R.Local.Reason}); }
+				if(Options.Check && R.Fact && (R.Local?.Kind!=="unsupported" || /[<>=≤≥≠∈∃∀]/.test(R.Condition)))
+				{
+					const Check=Top.createEl("button",{text:"改值核对",attr:{type:"button"}});
+					Check.addEventListener("click",()=>{ if(Options.Active()) { Options.Check!(R.Condition,R.Fact); } });
+				}
 			}
 			if(Report.Blocked)
 			{

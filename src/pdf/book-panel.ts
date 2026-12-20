@@ -10,7 +10,8 @@ import type { PdfReader } from "./reader";
 import { calibrate, from_outline, location_id, merge_book, printed_locations, type BookSnapshot, type Location } from "./textbook";
 import { chapter_hint, find_concepts, keywords } from "./concepts";
 import { term } from "../interactive/math-protocol";
-import { message_index } from "./book-turn";
+import { message_index, suggested_conditions } from "./book-turn";
+import { criteria } from "../math/comparison";
 import { ShelfView } from "./shelf-view";
 
 interface BookOptions
@@ -157,7 +158,8 @@ export class TextbookDialog extends Modal
 		if(this.Pane==="跨书")
 		{
 			this.Shelf=new ShelfView({App:this.app,Book,Root:this.Body.createDiv({cls:"codex-shelf"}),Store,Page,
-				Preview:this.Preview,Reader:this.Options.Reader,Check:()=>this.check(),Notify:M=>this.Status.setText(M)});
+				Preview:this.Preview,Reader:this.Options.Reader,Check:()=>this.check(),Notify:M=>this.Status.setText(M),
+				Criteria:I=>this.criteria(I)});
 			void this.Shelf.start();
 			return;
 		}
@@ -307,11 +309,49 @@ export class TextbookDialog extends Modal
 					})};
 				L.Curated=true;
 			}),"已保存到本机，后续回答不会改动这些检索词"));
+			button(Form,"核对条件与结论",()=>this.criteria(Item));
 			Row.parentElement!.scrollTop=0;
 			Aliases.focus();
 		});
 		let Panel:HTMLElement|undefined;
 		Open.setAttribute("aria-expanded","false");
+	}
+	private criteria(Item:Location)
+	{
+		const Book=this.Book,Id=location_id(Item);
+		this.Shelf?.close();this.Shelf=undefined;
+		this.Body.empty();this.Status.empty();
+		const Header=this.Body.createDiv({cls:"codex-shelf-tools"});
+		button(Header,"‹ 返回",()=>this.render());
+		const Source=button(Header,Item.Label+" · 第 "+Item.Page+" 页",()=>this.openPage(Item.Page,Source,Item.Through));
+		const Form=this.Body.createDiv({cls:"codex-criteria-form"});
+		const Need=Form.createEl("label",{text:"原文条件（每行一项）"}).createEl("textarea",{attr:{rows:4,placeholder:"空间完备\n0 ≤ k < 1"}});
+		Need.value=Item.Criteria?.Requires.join("\n")??"";
+		const Claim=Form.createEl("label",{text:"结论（选填）"}).createEl("input",{type:"text",attr:{placeholder:"例如：迭代收敛到唯一不动点"}});
+		Claim.value=Item.Criteria?.Conclusion??"";
+		Form.createDiv({text:"仅保存在本机，用于跨书对照。两栏留空可清除此记录。",cls:"codex-shelf-note"});
+		const Bar=Form.createDiv({cls:"codex-shelf-tools"});
+		const Import=button(Bar,"从本次会话带入",()=>{
+			try
+			{
+				this.check();
+				const Values=suggested_conditions(this.Options.Messages,Book,Item);
+				if(!Values) { this.Status.setText("没有找到标注本页、同版且来源可核对的条件。");return; }
+				Need.value=Values.join("\n");Import.disabled=true;
+				this.Status.setText("来自已有回答，尚未保存。请对照原页确认条件。");
+			}
+			catch(E) { this.Status.setText(error_text(E)); }
+		});
+		Import.disabled=!!Need.value;
+		Need.addEventListener("input",()=>{Import.disabled=!!Need.value;});
+		const Save=button(Bar,"确认保存",()=>void this.run(()=>this.Options.Store.update(Book,D=>{
+			const L=D.Locations.find(X=>location_id(X)===Id);
+			if(!L || L.Through!==Item.Through || JSON.stringify(Item.Criteria)!==JSON.stringify(L.Criteria))
+			{ throw Error("原条目有变化，请重新核对"); }
+			const Value=criteria(Need.value,Claim.value);
+			if(Value) { L.Criteria=Value; } else { delete L.Criteria; }
+		}),Need.value.trim()?"已保存本机对照条件":"已清除本条条件"));
+		Save.addClass("mod-cta");Need.focus();
 	}
 	private calibration()
 	{

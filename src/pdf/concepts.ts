@@ -159,6 +159,11 @@ function incompatible(Ask:string[],Keys:string[])
 		!Group.some(K=>Ask.includes(K)&&Keys.includes(K)));
 }
 
+const bonus=(Item:Location)=>Item.Curated||Item.Checked||Item.Via==="user"?2:0;
+const hybrid=(Score:number,Similar:number)=>Math.min(98,Math.max(Score,22+Math.round(42*Similar))+Math.round(Similar*22));
+const title=(Item:Location)=>Item.Concept?.aliases?.[0]??Item.Concept?.terms?.[0]??Item.Label;
+const by_score=(A:ConceptHit,B:ConceptHit)=>B.Score-A.Score || A.Item.Page-B.Item.Page;
+
 function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 {
 	const {Needle,Exact,Symbol,Numbers,Printed,Pairs,Tokens,Features}=Plan;
@@ -209,7 +214,7 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 					const Direct=Item.Concept?.aliases?.includes(Main);
 					const Specific=Plan.Structured || Plan.Long && !["正交投影","最佳逼近","最小误差"].includes(Main);
 					Score=(Common.includes(Main)?(Specific?Direct?98:95:72):55)+Math.min(4,(Common.length-1)*2);
-					Match=Item.Concept?.aliases?.[0]??Item.Concept?.terms?.[0]??Item.Label;
+					Match=title(Item);
 				}
 			}
 			if(Plan.Vector && Score<95)
@@ -220,9 +225,9 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 					if(!Score)
 					{
 						Related="本地语义向量";
-						Match=Item.Concept?.aliases?.[0]??Item.Concept?.terms?.[0]??Item.Label;
+						Match=title(Item);
 					}
-					Score=Math.min(98,Math.max(Score,22+Math.round(42*Similar))+Math.round(Similar*22));
+					Score=hybrid(Score,Similar);
 				}
 			}
 			if(Plan.Interests.length && Score<100) for(const Topic of subjects(Item))
@@ -233,15 +238,15 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 				const Boost=32+Math.round(56*W);
 				if(Boost>Score)
 				{
-					Match=Item.Concept?.aliases?.[0]??Item.Concept?.terms?.[0]??Item.Label;
+					Match=title(Item);
 					Related="概念线索 · "+Topic.Name;
 				}
 				Score=Math.min(99,Math.max(Score,Boost)+Math.round(Score*.09*W));
 			}
 		}
-		if(Score) { Hits.push({Item,Match,...(Related?{Related}:{}),Score:Score+(Item.Curated||Item.Checked||Item.Via==="user"?2:0)}); }
+		if(Score) { Hits.push({Item,Match,...(Related?{Related}:{}),Score:Score+bonus(Item)}); }
 	}
-	return Hits.sort((A,B)=>B.Score-A.Score || A.Item.Page-B.Item.Page);
+	return Hits.sort(by_score);
 }
 
 export function find_concepts(Entries:readonly Location[],Query:string):ConceptHit[]
@@ -353,10 +358,20 @@ export class ConceptIndex<T extends Location>
 		}
 		const Pool=new Set<T>();
 		for(const K of Keys) { for(const I of this.Postings.get(K)??[]) { Pool.add(I); } }
+		const Ranked=rank(Pool,Plan);
+		// A dense-only bucket did not match any lexical, structural or
+		// topic posting. Score it once, not once per occurrence in a book.
 		if(Plan.Vector) for(const Row of this.Vectors.values())
 		{
-			if(similarity(Row.Vector,Plan.Vector)>=Plan.Threshold) { for(const I of Row.Items) { Pool.add(I); } }
+			const S=similarity(Row.Vector,Plan.Vector);
+			if(S<Plan.Threshold) { continue; }
+			const Weight=hybrid(0,S);
+			for(const Item of Row.Items)
+			{
+				if(Pool.has(Item) || Plan.Features.length&&incompatible(Plan.Features,meanings(Item))) { continue; }
+				Ranked.push({Item,Score:Weight+bonus(Item),Match:title(Item),Related:"本地语义向量"});
+			}
 		}
-		return rank([...Pool].sort((A,B)=>this.Order.get(A)!-this.Order.get(B)!),Plan);
+		return Ranked.sort((A,B)=>by_score(A,B)||this.Order.get(A.Item)!-this.Order.get(B.Item)!);
 	}
 }

@@ -70,6 +70,7 @@ export function verify_item(Source:NamedItem,Actual:BookData,Symbol?:string)
 	const Selected=Symbol && Source.Notations?.find(S=>S.symbol===Symbol);
 	const Current=Symbol && notation_table(Actual.Locations).get(location_id(Source))?.find(S=>S.symbol===Symbol);
 	if(!Item || Item.Through!==Source.Through || JSON.stringify(Item.Concept)!==JSON.stringify(Source.Concept) ||
+		JSON.stringify(Item.Criteria)!==JSON.stringify(Source.Criteria) ||
 		Symbol && (!Current || !Selected || Current.meaning!==Selected.meaning || Current.from!==Selected.from))
 	{ throw Error("条目或记号已变化，请刷新后重新对照"); }
 }

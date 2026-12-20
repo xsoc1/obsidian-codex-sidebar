@@ -12,6 +12,7 @@ window.testNetwork=async({Root,User,Answer,Session,View,Path,Width,wait,find})=>
 	View.refresh();await View.render_messages();await wait();
 	const box=find(".codex-answer-network"),Closed=box&&!box.open;
 	box.open=true;await wait();
+	if(box.querySelector(".codex-basis-tree")) { box.querySelector(":scope > button").click();await wait(); }
 	const Selector=box.querySelector("select"),Nodes=()=>[...box.querySelectorAll(".codex-network-item button")];
 	const Before=Selector.value==="定理 3.4"&&Nodes().length===3;
 	Nodes()[0].click();await wait();
@@ -30,8 +31,10 @@ window.testNetwork=async({Root,User,Answer,Session,View,Path,Width,wait,find})=>
 		View.refresh();await View.render_messages();await wait();
 		const network=find(".codex-answer-network"),Track=find(".codex-object-track");
 		network.open=true;Track.open=true;await wait();
+		const Tree=network.querySelectorAll(".codex-basis-tree li").length===5;
+		network.querySelector(":scope > button").click();await wait();
 		View.MessagesElement.scrollTop=View.MessagesElement.scrollHeight;
-		return {Grounded:network.querySelectorAll(".codex-network-item").length===3 && network.textContent.includes("最佳逼近"),
+		return {Tree,Grounded:network.querySelectorAll(".codex-network-item").length===3 && network.textContent.includes("最佳逼近"),
 			Spans:Track.querySelector("button").textContent.includes("17–18"),NoJson:!!find(".codex-message-body pre[hidden]"),
 			NoOverflow:Root.scrollWidth<=Width+1};
 	};

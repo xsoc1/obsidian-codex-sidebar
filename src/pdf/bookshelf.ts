@@ -2,6 +2,7 @@ import { ConceptIndex, type ConceptHit } from "./concepts";
 import { address, endpoint, neighbours_in, notation_table, type BookEdge, type NamedItem, type Volume } from "./book-network";
 import type { BookStore } from "./book-store";
 import { location_id, type BookIdentity, type BookSnapshot } from "./textbook";
+import { trails, type Bridge, type Trail } from "./book-routes";
 
 export interface ShelfEntry
 {
@@ -16,6 +17,7 @@ export class Bookshelf
 	private readonly Index=new ConceptIndex<NamedItem>();
 	private readonly Books=new Map<string,ShelfEntry>();
 	private readonly Nodes=new Map<string,NamedItem>();
+	private readonly Internal:Bridge[]=[];
 	readonly Unchecked:string[]=[];
 	Edges:BookEdge[]=[];
 	constructor(private readonly Store:BookStore,private readonly Stamp:(Path:string)=>string|undefined) {}
@@ -67,6 +69,15 @@ export class Bookshelf
 				}
 			}
 			this.Books.set(Id.Path,{Path:Id.Path,Entries});
+			for(const L of B.Data.Links)
+			{
+				if(!L.Confirmed) { continue; }
+				const end=(Item:string)=>({Path:B.Path,Version:B.Version,Item});
+				const Left=end(L.From),Right=end(L.To);
+				const From=this.Nodes.get(address(Left)),To=this.Nodes.get(address(Right));
+				if(From && To)
+				{ this.Internal.push({From,To,Internal:L,Edge:{Left,Right,Kind:L.Kind?"basis":"concept"}}); }
+			}
 			if(performance.now()-Last>120) { Progress?.(Done,Total);Last=performance.now(); }
 		}
 		Progress?.(Total,Total);
@@ -80,6 +91,37 @@ export class Bookshelf
 			if(!Other || !this.current(Other.Volume)) { return []; }
 			return [{...Row,Item:Other}];
 		});
+	}
+
+	routes(Start:NamedItem)
+	{
+		const Checked=new Map<Volume,boolean>();
+		const Live=(I:NamedItem)=>{
+			if(!Checked.has(I.Volume)) { Checked.set(I.Volume,this.current(I.Volume)); }
+			return Checked.get(I.Volume);
+		};
+		const Bridges=this.Internal.filter(B=>Live(B.From)&&Live(B.To));
+		for(const Edge of this.Edges)
+		{
+			const From=this.Nodes.get(address(Edge.Left)),To=this.Nodes.get(address(Edge.Right));
+			if(!From || !To || !Live(From) || !Live(To)) { continue; }
+			if(Edge.Kind==="notation" && (!From.Notations?.some(S=>S.symbol===Edge.Left.Symbol) ||
+				!To.Notations?.some(S=>S.symbol===Edge.Right.Symbol))) { continue; }
+			Bridges.push({From,To,Edge});
+		}
+		return trails(Start,Bridges);
+	}
+
+	async inspect(T:Trail,Check:()=>void)
+	{
+		const Current=()=>{
+			Check();
+			if(!this.current(T.Start.Volume) || T.Steps.some(S=>!this.current(S.Item.Volume)))
+			{ throw Error("路径中的教材已变化，请刷新索引"); }
+		};
+		Current();
+		await this.Store.inspect(T,Current);
+		Current();
 	}
 
 	search(Item:NamedItem,Text:string):ConceptHit<NamedItem>[]

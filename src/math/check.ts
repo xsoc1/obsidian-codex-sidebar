@@ -65,6 +65,8 @@ function exact(Goal:string,Given:string):Verdict
 	const Rule=parse(interval_formula(compact(Goal))??Goal);
 	if(!Rule.Relations.length) { return unknown("请用 =、<、≤ 等写出要核验的结论。"); }
 	const Terms=Rule.Terms.map(T=>Engine.eval(T,Env));
+	if([...Engine.Variables].some(X=>/^[A-ZΑ-Ω]/.test(X)) && Engine.Variables.size>1)
+	{ return unknown("不能确定这些大写字母是否代表算子或矩阵，请先给出标量值。"); }
 	const Values=[...Env].map(([X,V])=>X+"="+show(V)).join("，");
 	const Basis=Values?(Stated?"按所列取值 ":"代入 ")+Values+"，":"";
 	let Inconclusive=false,Symbolic=false;

@@ -2,12 +2,14 @@ import { heading_label, math_label, printed_heading } from "../interactive/math-
 import type { DependencyGraph } from "../interactive/dependencies";
 import type { Bookmark } from "./outline";
 import { relation_kinds, valid_concept, type Concept, type RelationKind } from "../interactive/math-protocol";
+import { valid_criteria, type Criteria } from "../math/comparison";
 import { chapter_hint, find_concepts, join_concept, title_concept } from "./concepts";
 
 export interface Location
 {
 	Label:string; Page:number; Via:"bookmark"|"text"|"answer"|"user"; Checked?:boolean;
 	Concept?:Concept; Curated?:boolean; Through?:number; Owner?:string;
+	Criteria?:Criteria;
 }
 export interface Link { From:string; To:string; Confirmed?:boolean; Kind?:RelationKind; }
 export interface Chapter { Title:string; Page:number; Depth:number; }
@@ -40,6 +42,7 @@ export function valid_book(B:BookIdentity,Data:BookData):boolean
 		!Data.Locations.every(L=>L && typeof L.Label==="string" && L.Label.length<=72 && (math_label(L.Label)===L.Label || printed_heading(L.Label)) &&
 			page(L.Page) && ["bookmark","text","answer","user"].includes(L.Via) && (L.Checked===undefined || typeof L.Checked==="boolean") &&
 			(L.Curated===undefined || typeof L.Curated==="boolean") && (L.Concept===undefined || valid_concept(L.Concept)) &&
+			(L.Criteria===undefined || valid_criteria(L.Criteria)) &&
 			(L.Through===undefined || page(L.Through) && L.Through>L.Page) &&
 			(L.Owner===undefined || typeof L.Owner==="string" && L.Owner.length<=78)) ||
 		!Array.isArray(Data.Chapters) || Data.Chapters.length>3000 ||
@@ -53,8 +56,8 @@ export function valid_book(B:BookIdentity,Data:BookData):boolean
 			(E.Confirmed===undefined || typeof E.Confirmed==="boolean"));
 }
 
-// This is a navigation index. Neither replies, quotes, rendered images nor
-// mathematical claims belong in it. An edge needs two observed anchors.
+// Import anchors only. In particular, an answer's assumptions and checks
+// are not reader-confirmed comparison criteria.
 export function from_graph(Graph:DependencyGraph,Book:BookIdentity):BookDelta
 {
 	const Locations:Location[]=[], Ids=new Map<string,string>(), Links:Link[]=[];

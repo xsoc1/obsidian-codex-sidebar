@@ -2,7 +2,10 @@
 
 在 Obsidian 中与 Codex 对话, 随时解释笔记、追问回答, 并通过差异预览审核笔记修改.
 
-**[3.7.0 正式版](docs/releases/3.7.0.md) · 找到另一种说法，核对定理能不能用。** 读过[三次测量，一个系数](examples/pdf/projection-trail.pdf)第 3–4 页后，试着在「上下文 → 教材索引」搜“使偏差平方最小的参数”。即使书里用的是“最佳逼近系数”，也可以按数学目标找回定理。
+**[3.8.0](docs/releases/3.8.0.md) · 先在本机验算，再回原页核对。** 打开「上下文 → 核验一步 → 试用示例 → 临界值」。把取值改成 `k=1/2`，再点「本地核验」，看看严格不等式为什么改变结果。这一步不需要 API Key。
+
+- **按公式找原文**：打开[同一组数据，三个斜率](examples/pdf/three-losses.pdf)，点「教材索引 → 读取目录」。用 `min_t Σ w_i (y_i−t x_i)^2`、`min_t Σ w_i |r_i(t)|` 和 `min_t max_i |r_i(t)|` 分别查三种拟合。字母可以换，损失函数不能混。
+- **继续追溯**：在「跨书」中核对原页、条件和记号。两条关联连起来之后，展开「跨书路径」查看中间出处和两端的条件差异。[三书示例](docs/pdf-support.md)
 
 - **跨书对照**：再打开[过原点的标定线](examples/pdf/calibration.pdf)，读第 1 页的加权最小二乘。展开「教材索引 → 跨书」，对照两张原页，确认 $T(f)$ 与 $a_0$ 在相同数据下的对应。候选只在本机生成，关系由你选择并确认。[两书对读示例](docs/pdf-support.md)
 - **条件核对**：在《过原点的标定线》第 5 页问「这里可以用压缩映射原理吗？」展开回答中的「条件核对」，查看具体假设、依据及冲突。点「追问这一步」只填入草稿。[怎样判断提示](docs/interactive-answers.md)
@@ -56,7 +59,7 @@ Windows 可用本机 Codex、其他本机 Agent 或 API 直连；iPad 使用 API
 
 `math-writing` 目前是独立私有依赖, 本仓库不提供其下载包, 也不承诺它由 OpenAI 官方供应. 已取得技能的用户按 Codex 支持目录安装启用, 再在插件设置中运行“环境检查”. 获取边界与安装说明见 [开发与依赖](docs/development.md).
 
-**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.7.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
+**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.8.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
 
 **手动安装**:
 
