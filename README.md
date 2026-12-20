@@ -2,7 +2,10 @@
 
 在 Obsidian 中与 Codex 对话, 随时解释笔记、追问回答, 并通过差异预览审核笔记修改.
 
-**[3.8.0](docs/releases/3.8.0.md) · 先在本机验算，再回原页核对。** 打开「上下文 → 核验一步 → 试用示例 → 临界值」。把取值改成 `k=1/2`，再点「本地核验」，看看严格不等式为什么改变结果。这一步不需要 API Key。
+**[3.9.0](docs/releases/3.9.0.md) · 忘了定理名可以按意思找，证明写到一半可以逐行验。** 打开「上下文 → 核验推导」，选「漏掉零点」。把第一支的 `x>0` 改为 `x>=0` 再核验，看看结论正确的证明为什么仍会漏掉一支。不需要 API Key。
+
+- **按描述找教材**：在「教材索引」中写下记得的对象、条件和结论。例如「函数在两个端点同值，为什么中间能找到水平切线？」找到原页后，可在「检索词 → 我的问法」记下自己的说法，只用于本机查找。[检索用法](docs/pdf-support.md)
+- **逐步核验**：选中一段推导，或把算式粘贴到本地窗口。能定位失败的步骤、给出反例或指出遗漏的条件。支持部分实数运算、逻辑推理、分情况证明与多项式递推归纳。[四段可直接试的证明](examples/interactive/proof-check.md) · [核验范围](docs/interactive-answers.md)
 
 - **按公式找原文**：打开[同一组数据，三个斜率](examples/pdf/three-losses.pdf)，点「教材索引 → 读取目录」。用 `min_t Σ w_i (y_i−t x_i)^2`、`min_t Σ w_i |r_i(t)|` 和 `min_t max_i |r_i(t)|` 分别查三种拟合。字母可以换，损失函数不能混。
 - **继续追溯**：在「跨书」中核对原页、条件和记号。两条关联连起来之后，展开「跨书路径」查看中间出处和两端的条件差异。[三书示例](docs/pdf-support.md)
@@ -59,7 +62,7 @@ Windows 可用本机 Codex、其他本机 Agent 或 API 直连；iPad 使用 API
 
 `math-writing` 目前是独立私有依赖, 本仓库不提供其下载包, 也不承诺它由 OpenAI 官方供应. 已取得技能的用户按 Codex 支持目录安装启用, 再在插件设置中运行“环境检查”. 获取边界与安装说明见 [开发与依赖](docs/development.md).
 
-**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.8.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
+**使用 BRAT：**添加仓库 `xsoc1/obsidian-codex-sidebar`，更新到本版请选择 **3.9.0**。只需稳定版时请以 [GitHub Latest](https://github.com/xsoc1/obsidian-codex-sidebar/releases/latest) 的版本号为准。社区目录中的 Tandem 也使用 `codex-sidebar`；两者不能同库并装，已有 Tandem 时不要覆盖其目录。
 
 **手动安装**:
 

@@ -5,7 +5,10 @@ import Topics from "../math/topics.json";
 // also look at evidence distributed over the reader's own heading, keywords
 // and symbol definitions. A chapter number is not a piece of such evidence.
 type Bag={Letters:Set<string>;Words:Set<string>;Parts:string[]};
-export type Description=Bag & {Weight:number;Profiles:Map<string,number>};
+export type Description=Bag & {
+	Weight:number;Profiles:Map<string,number>;
+	Matches:WeakMap<Bag,number>;Reasons:WeakMap<Bag,string>;
+};
 const Stop=new Set([..."的是什么与在理一学定上之能这有其否两等用们可和它以到吗下多对个那么了果做如何某被最要从把先再为何需要时候作让也就对于现在后如果换同其他想怎看见出只样叫此而将去给还为每"]);
 const Fields=new WeakMap<object,Bag>();
 export const phrase_key=(S:string)=>S.trim().replace(/\s+/gu,"").replace(/[？?。]$/,"");
@@ -84,7 +87,8 @@ export function description(Query:string):Description|undefined
 	// sentence the same phrase often describes just one of the premises.
 	const Size=Parts.reduce((N,T)=>N+(/^[a-z]/.test(T)?3:T.length),0);
 	const Weight=Math.max(12,Math.min(220,(Size-24)*20));
-	return {...Q,Weight,Profiles:Size>=12?profile_matches(Q):new Map<string,number>()};
+	return {...Q,Weight,Profiles:Size>=12?profile_matches(Q):new Map<string,number>(),
+		Matches:new WeakMap<Bag,number>(),Reasons:new WeakMap<Bag,string>()};
 }
 function evidence_key(L:Location)
 {
@@ -111,7 +115,7 @@ function shared(A:Set<string>,B:Set<string>)
 
 // Use a length-normalized score in each channel. A single shared generic
 // term in a long definition is not enough to create a new match.
-export function alignment(Query:Bag,Row:Bag)
+function coverage(Query:Bag,Row:Bag)
 {
 	const Count=shared(Row.Letters,Query.Letters);
 	if(Count<2) { return 0; }
@@ -120,6 +124,13 @@ export function alignment(Query:Bag,Row:Bag)
 	const Letters=Count/Math.sqrt(Math.max(Row.Letters.size,4)*Query.Letters.size);
 	const Words=Pairs/Math.sqrt(Math.max(Row.Words.size,4)*Math.max(Query.Words.size,1));
 	return Letters+.95*Words;
+}
+export function alignment(Query:Description,Row:Bag)
+{
+	const Ready=Query.Matches.get(Row);
+	if(Ready!==undefined) { return Ready; }
+	const Score=coverage(Query,Row);
+	Query.Matches.set(Row,Score);return Score;
 }
 
 // In a textbook the indexed name may be short while the reader remembers
@@ -174,8 +185,10 @@ function profile_matches(Q:Bag)
 	return new Map([...Hits].sort((A,B)=>B[1]-A[1]).slice(0,6));
 }
 
-export function shared_words(Query:Bag,Row:Bag)
+export function shared_words(Query:Description,Row:Bag)
 {
+	const Ready=Query.Reasons.get(Row);
+	if(Ready) { return Ready; }
 	// Display contiguous overlap, never stitch together fragments from
 	// separate fields. A score or a query fragment is not a source quote.
 	const Matches=new Set<string>();
@@ -195,7 +208,8 @@ export function shared_words(Query:Bag,Row:Bag)
 	}
 	const Items=[...Matches].sort((A,B)=>B.length-A.length)
 		.filter((S,I,All)=>!All.slice(0,I).some(P=>P.includes(S))).slice(0,3);
-	return Items.length?"词组："+Items.join("、"):"描述相近";
+	const Label=Items.length?"词组："+Items.join("、"):"描述相近";
+	Query.Reasons.set(Row,Label);return Label;
 }
 
 // Group entries with the same words. Repeated textbook headings, page
@@ -218,7 +232,7 @@ export class RecallIndex<T extends Location>
 			if(Rows) { Rows.push(B); } else { this.Postings.set(K,[B]); }
 		}
 	}
-	include(Query:Bag,Pool:Set<T>)
+	include(Query:Description,Pool:Set<T>)
 	{
 		const Visited=new Set<Bag>();
 		for(const Key of Query.Letters) for(const B of this.Postings.get(Key)??[])

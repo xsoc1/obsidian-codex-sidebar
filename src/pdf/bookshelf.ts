@@ -127,8 +127,20 @@ export class Bookshelf
 	search(Item:NamedItem,Text:string):ConceptHit<NamedItem>[]
 	{
 		if(!this.current(Item.Volume)) { return []; }
-		const Seen=new Set(this.peers(Item).map(R=>R.Item));
 		const Hits=Text.trim()?this.Index.search(Text,true):this.Index.related(Item);
+		return this.visible(Item,Hits);
+	}
+
+	async search_reader(Item:NamedItem,Text:string,Current:()=>boolean)
+	{
+		const Hits=await this.Index.search_reader(Text,Current);
+		if(!Current() || !Hits) { return; }
+		return this.current(Item.Volume)?this.visible(Item,Hits):[];
+	}
+
+	private visible(Item:NamedItem,Hits:ConceptHit<NamedItem>[])
+	{
+		const Seen=new Set(this.peers(Item).map(R=>R.Item));
 		const Valid=new Map<string,boolean>();
 		return Hits.filter(H=>{
 			const Other=H.Item,Path=Other.Volume.Path;

@@ -9,6 +9,12 @@ import {find_concepts} from "../src/pdf/concepts";
 
 const Kind=["球平均","有界逆算子","Banach 不动点","矩阵交换子","列紧性","控制收敛定理","闭图像定理","正交基","范数完备性","导数定义"];
 const Cases=["最小二乘","z_79","不存在的三角形","定理 4.112","共鸣定理","逐点收敛","压缩映射原理","最小化加权平方误差"];
+const Descriptive=[
+	"我想找出让所有观测值与拟合值之间的加权误差平方相加后最小的参数。这和距离最近的点有什么关系？",
+	"每个固定的输入上取值都有界，能否给整族连续线性算子的范数一个与输入无关的上界？",
+	"把两个向量的距离固定缩小到原来的一半，为什么反复迭代就能找到唯一的不动点？",
+	"可测函数列有一个共同的可积上界，逐点取极限以后再积分，与先积分后取极限是否一样？"
+];
 const A="a".repeat(64);
 const book=(I:number):BookIdentity=>({Scope:"fixture",Path:"课"+I+"/教材.pdf",Version:A,Pages:500,Stamp:(I+1)+":80"});
 function page(I:number,J:number):Location
@@ -44,11 +50,16 @@ async function run()
 	// Keep the same IndexedDB path order for ties (e.g. 10 precedes 2).
 	const All=(await Reader.directory(Origin.Scope)).Books.filter(B=>B.Path!==Origin.Path).flatMap(B=>Store.items(B.Path));
 	const Scan:number[]=[],Fast:number[]=[];
-	const Times=new Map(Cases.map(Q=>[Q,[] as number[]]));
-	for(let N=0;N<4;N++) for(const Q of Cases)
+	const Long=process.argv.includes("--long"),Queries=Long?Descriptive:Cases;
+	const BusyGaps:number[]=[];
+	const Times=new Map(Queries.map(Q=>[Q,[] as number[]]));
+	for(let N=0;N<4;N++) for(const Q of Queries)
 	{
 		let T=performance.now();
-		const Rows=Store.search(Anchor,Q);
+		let Last=T;
+		const Timer=Long?setInterval(()=>{const Now=performance.now();BusyGaps.push(Now-Last);Last=Now;},5):undefined;
+		const Rows=Long?(await Store.search_reader(Anchor,Q,()=>true))!:Store.search(Anchor,Q);
+		if(Timer) { clearInterval(Timer);BusyGaps.push(performance.now()-Last); }
 		Fast.push(performance.now()-T);
 		Times.get(Q)!.push(Fast[Fast.length-1]);
 		T=performance.now();
@@ -59,7 +70,8 @@ async function run()
 	const Recommendations=Store.search(Anchor,"");
 	assert.equal(Recommendations.length,Books-1);
 	console.log(JSON.stringify({Books,entries:Store.count,queries:Fast.length,buildMs:Math.round(Build),perQueryMs:Object.fromEntries([...Times].map(([Q,Ms])=>[Q,stats(Ms).median])),
-		loadTimerIntervalMs:stats(BuildGaps),scanMs:stats(Scan),postingsMs:stats(Fast),suggestions:Recommendations.length}));
+		loadTimerIntervalMs:stats(BuildGaps),scanMs:stats(Scan),postingsMs:stats(Fast),suggestions:Recommendations.length,
+		...(Long?{queryTimerGapMs:stats(BusyGaps)}:{})}));
 	Reader.close();
 }
 void run().catch(E=>{ console.error(E);process.exitCode=1; });

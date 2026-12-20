@@ -2,7 +2,7 @@
 
 ## 构建与验收
 
-[3.8 伴读验收](reading-acceptance.md)列出检索与核验题库、公开教材、原生回放、平板交互、跨版本回读、切换基准和独立 CLI 回环检测。
+[3.9 伴读验收](reading-acceptance.md)列出检索与核验题库、公开教材、原生回放、平板交互、跨版本回读、切换基准和独立 CLI 回环检测。
 
 使用 **Node 24**。CI 在 Ubuntu 与 Windows 上构建并运行离线测试。
 
@@ -23,6 +23,26 @@ npm test
 内置表是 [BGE small zh v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) 在[自编双语数学词表](../scripts/encoding/vocabulary.txt)上的压缩表示。使用 [Xenova 的 ONNX 版](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781)，[上游许可](https://github.com/FlagOpen/FlagEmbedding/blob/897baa67c0ffddbfccf4e6776ff55310d67809d4/LICENSE)为 MIT。原模型权重不随插件分发。只在开发机上运行编码器，输入不含笔记、用户查询或验收题。
 
 将上述固定版本的 `vocab.txt` 和 `onnx/model_quantized.onnx` 放到同一个外部目录，用 Python 3.10、NumPy 2.2.6、ONNX Runtime 1.23.2 执行 `python scripts/encoding/distill.py <目录> src/pdf/math-vectors.json`。先对 512 维 CLS 表示去中心化，同主题短语与组均值混合，投影至 96 维并量化。结果是 237 个主题的 876 条词向量，不是完整句子模型。改变词表、权重或归一化时同时更新向量缓存版本，并重测召回和易混项。
+
+### 3.9 检索与证明复验
+
+使用 Node 24 和 Python 3.10。将下面的 `OLD` 替换为已经安装依赖的 3.8.0 标签检出目录，`TMP` 替换为仓库外的临时目录。在本版仓库根目录执行。采集命令只发送预先写好的公开标题，不是运行时依赖。后续词条修订会改变素材；同一比较的两个版本务必复用同一个文件。
+
+```sh
+python scripts/benchmark-definitions.py TMP/original.json
+python scripts/benchmark-definitions.py TMP/transfer.json --390
+python scripts/benchmark-definitions.py TMP/reserve.json --reserve TMP/transfer.json
+node --import tsx scripts/benchmark-380.ts OLD TMP/original.json
+node --import tsx scripts/benchmark-380.ts . TMP/original.json
+node --import tsx scripts/benchmark-transfer.ts TMP/transfer.json OLD
+node --import tsx scripts/benchmark-transfer.ts TMP/transfer.json .
+node --import tsx scripts/benchmark-transfer.ts TMP/reserve.json OLD reserve
+node --import tsx scripts/benchmark-transfer.ts TMP/reserve.json . reserve
+node --import tsx scripts/benchmark-proofs.ts
+node --import tsx scripts/benchmark-books.ts --long
+```
+
+可选：在隔离环境安装 [z3-solver 4.15.4.0](https://pypi.org/project/z3-solver/4.15.4.0/)，执行 `python scripts/verify-real.py`。不可把求解器打进插件。核验内核见 `src/math/proof/`，先检查前提可满足、分母与分支覆盖，再逐步检查否定结论是否不相容。非线性放松的可行点必须代回原式才是反例，预算不足应输出未判定。检索原型见 `src/math/topics.json` 第三列，仅用于排序，不作为引用证据。
 
 ## math-writing 是独立的私有依赖
 

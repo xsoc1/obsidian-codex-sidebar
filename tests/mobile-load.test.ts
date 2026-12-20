@@ -979,8 +979,8 @@ function desktop_snapshot(F:Awaited<ReturnType<typeof desktop_fixture>>)
 for(const [Prior,Old] of [["3.3.0",process.env.CODEX_PDF_PREVIOUS_BUNDLE],["3.3.1",process.env.CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE],
 	["3.3.2",process.env.CODEX_READING_SPOT_PREVIOUS_BUNDLE],["3.4.0",process.env.CODEX_BOOK_PREVIOUS_BUNDLE],
 	["3.5.0",process.env.CODEX_CONCEPT_PREVIOUS_BUNDLE],["3.6.0",process.env.CODEX_NETWORK_PREVIOUS_BUNDLE],
-	["3.7.0",process.env.CODEX_VERIFIER_PREVIOUS_BUNDLE]] as const)
-if(Old) test("3.8.0 to "+Prior+" and back: preserve focus, directory, long PDF receipts and page references",async()=>{
+	["3.7.0",process.env.CODEX_VERIFIER_PREVIOUS_BUNDLE],["3.8.0",process.env.CODEX_PROOF_PREVIOUS_BUNDLE]] as const)
+if(Old) test("3.9.0 to "+Prior+" and back: preserve focus, directory, long PDF receipts and page references",async()=>{
 	const New=process.env.CODEX_SIDEBAR_TEST_BUNDLE;
 	const {position_snapshot}=await import("../src/reading-position");
 	const Version="a".repeat(64),Path="原稿.pdf";

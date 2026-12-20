@@ -156,9 +156,9 @@ export class ShelfView
 		const Input=Root.createEl("input",{type:"search",attr:{placeholder:"跨书搜概念、符号或编号"}});
 		accessible_name(Input,"跨书查找");Input.value=this.Text;
 		const List=Root.createDiv({cls:"codex-shelf-results"});
-		const Draw=()=>{
+		let Ticket=0;
+		const Draw=(Hits:ReturnType<Bookshelf["search"]>)=>{
 			List.empty();
-			const Hits=S.search(I,this.Text);
 			if(!Hits.length) { List.createDiv({cls:"codex-shelf-note",text:S.total<2?
 				"打开另一本教材并建立索引后，就能在这里对照。":this.Text?"未找到其他匹配条目":"没有更多建议。也可直接搜索另一种说法。"});return; }
 			List.createDiv({cls:"codex-shelf-note",text:this.Text?"匹配条目 · "+Hits.length:"建议对照 · "+Hits.length});
@@ -171,11 +171,24 @@ export class ShelfView
 				Select.createSpan({text:(this.Text?"匹配：":"相关：")+(H.Related??H.Match)});
 				button(Card,"对照",()=>void this.compare(L));
 			}
-			if(Hits.length>this.Limit) { button(List,"查看更多",()=>{this.Limit+=10;Draw();}); }
+			if(Hits.length>this.Limit) { button(List,"查看更多",()=>{this.Limit+=10;Draw(Hits);}); }
 		};
-		const Search=()=>{ this.Text=Input.value;this.Limit=10;Draw(); };
+		const Refresh=()=>{
+			const Id=++Ticket;
+			if(S.count<768 || !this.Text.trim()) { Draw(S.search(I,this.Text));return; }
+			const Current=()=>!this.Stop.signal.aborted && Id===Ticket && Root.contains(List);
+			List.empty();
+			List.createDiv({cls:"codex-shelf-note",attr:{role:"status"},text:"正在查找…"});
+			void S.search_reader(I,this.Text,Current).then(Hits=>{
+				if(Current() && Hits) { Draw(Hits); }
+			}).catch(E=>{ if(Current()) { List.empty();Notify(error_text(E)); } });
+		};
+		const Search=()=>{
+			if(this.Text===Input.value) { return; }
+			this.Text=Input.value;this.Limit=10;Refresh();
+		};
 		Input.addEventListener("input",E=>{ if(!(E as InputEvent).isComposing) { Search(); } });
-		Input.addEventListener("compositionend",Search);Draw();
+		Input.addEventListener("compositionend",Search);Refresh();
 		if(S.Unchecked.length)
 		{
 			const Group=Root.createEl("details");

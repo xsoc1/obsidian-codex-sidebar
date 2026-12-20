@@ -22,6 +22,14 @@ test("neighbouring concepts cannot inherit an ungrounded definition merely by sh
 	assert.equal(topic_anchor("弱导数",["区间上的弱导数"],[]),"clue");
 	assert.equal(topic_anchor("最小二乘法",["线性标定"],["均方误差"]),"clue");
 });
+test("a large live search can stop between batches without affecting subsequent queries",async()=>{
+	const X=new ConceptIndex<Location>();
+	for(let I=0;I<1200;I++) { X.add({...entries[I%entries.length],Page:I+1}); }
+	let Checks=0;
+	assert.equal(await X.search_reader("格",()=>++Checks<3),undefined);
+	for(const Q of ["格","紧算子的有限秩逼近","用算子的像集和正交投影能否推出范数逼近？"])
+	{ assert.deepEqual(await X.search_reader(Q,()=>true),X.search(Q,true),Q); }
+});
 test("unfamiliar wording can combine heading, keywords and variant spellings without weakening an exact identifier",()=>{
 	const Index=new ConceptIndex<Location>();
 	for(const E of entries) { Index.add(E); }

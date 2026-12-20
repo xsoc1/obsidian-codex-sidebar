@@ -82,7 +82,8 @@ const Names=new Set(Topics.map(([Name])=>Name));
 const Titles=new Map<string,Set<string>>();
 function stem(S:string)
 {
-	return surface(S).toLowerCase().replace(/(?:定理|法则|公式|判别法|原理|不等式|恒等式|引理|法)$/u,"");
+	const Base=/^[\u4e00-\u9fffA-Za-z0-9 ]+$/.test(S)?S.replaceAll(" ",""):surface(S);
+	return Base.toLowerCase().replace(/(?:定理|法则|公式|判别法|原理|不等式|恒等式|引理|法)$/u,"");
 }
 
 // A fuzzy topic hint is not enough to inherit a definition. An explicit

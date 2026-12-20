@@ -101,10 +101,15 @@ export function meanings(Item:Location)
 	return Keys;
 }
 
-const Topics=new WeakMap<object,ReturnType<typeof topics>>();
-function anchor(L:Location,Name:string)
+type Subject={Name:string;Weight:number;Anchor?:ReturnType<typeof topic_anchor>};
+const Topics=new WeakMap<object,Subject[]>();
+function anchor(L:Location,Topic:Subject)
 {
-	return topic_anchor(Name,[L.Label,...L.Concept?.aliases??[]],L.Concept?.terms??[]);
+	if(!Topic.Anchor)
+	{
+		Topic.Anchor=topic_anchor(Topic.Name,[L.Label,...L.Concept?.aliases??[]],L.Concept?.terms??[]);
+	}
+	return Topic.Anchor;
 }
 function subjects(L:Location,Repeated?:Map<string,ReturnType<typeof topics>>)
 {
@@ -121,11 +126,13 @@ function subjects(L:Location,Repeated?:Map<string,ReturnType<typeof topics>>)
 		if(Repeated && Repeated.size<4096) { Repeated.set(S,Values); }
 		return Values;
 	};
-	const Result=Fields?.length ? [...heading(Fields[0])] : [];
+	// The heading memo spans many books. Term support belongs to this
+	// entry only, not to another copy of the same heading.
+	const Result:Subject[]=Fields?.length ? heading(Fields[0]).map(T=>({...T})) : [];
 	if((!Result.length || Result[0].Weight<.85) && C?.terms?.length)
 	{
 		for(const T of heading(C.terms.join("；")))
-		{ if(!Result.some(R=>R.Name===T.Name)) { Result.push(T); } }
+		{ if(!Result.some(R=>R.Name===T.Name)) { Result.push({...T}); } }
 	}
 	Topics.set(Ref,Result);return Result;
 }
@@ -182,7 +189,7 @@ function calibrated(Score:number,Plan:Plan,Item:Location,Strength=0)
 	return (Math.max(Score,Strength?36:0)+D.Weight*Strength+bonus(Item))/(1+D.Weight/50);
 }
 
-function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
+function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan,Sort=true):ConceptHit<T>[]
 {
 	const {Needle,Exact,Symbol,Numbers,Printed,Pairs,Tokens,Features}=Plan;
 	const Hits:ConceptHit<T>[]=[];
@@ -204,7 +211,9 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 			if(!Needle || Needle.length===1 && !/\p{Script=Han}/u.test(Needle)) { return; }
 			let Weight=Key===Needle?100:Key.includes(Needle)?85:Key.length>=2 && Needle.includes(Key)?
 				Plan.Long?Math.min(78,32+Key.length*6):78:0;
-			if(!Weight && Pairs.size>=3)
+			// A field of length m contains at most m-1 distinct adjacent
+			// pairs. It cannot cover half of a much longer description.
+			if(!Weight && Pairs.size>=3 && 2*(Key.length-1)>=Pairs.size)
 			{
 				let Common=0;
 				for(const Q of Pairs) { if(Key.includes(Q)) { Common++; } }
@@ -253,7 +262,8 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 					Score=hybrid(Score,Similar);
 				}
 			}
-			if(Plan.Interests.length && Score<100) for(const Topic of subjects(Item))
+			const Subjects=(Plan.Interests.length||Plan.Description?.Profiles.size) && Score<100?subjects(Item):[];
+			if(Plan.Interests.length && Score<100) for(const Topic of Subjects)
 			{
 				const Request=Plan.Interests.find(T=>T.Name===Topic.Name);
 				if(!Request) { continue; }
@@ -262,7 +272,7 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 				if(Boost>Score)
 				{
 					Match=title(Item);
-					Related=anchor(Item,Topic.Name)==="none"?"词义相近":"概念线索 · "+Topic.Name;
+					Related=anchor(Item,Topic)==="none"?"词义相近":"概念线索 · "+Topic.Name;
 				}
 				Score=Math.min(99,Math.max(Score,Boost)+Math.round(Score*.09*W));
 			}
@@ -275,13 +285,13 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 					const Lexical=Plan.Description.Weight*Strength;
 					if(!Score || Lexical>Score) { Related=shared_words(Plan.Description,Row);Match=title(Item); }
 				}
-				if(Plan.Description.Profiles.size) for(const T of subjects(Item))
+				if(Plan.Description.Profiles.size) for(const T of Subjects)
 				{
 					const Affinity=Plan.Description.Profiles.get(T.Name);
 					if(!Affinity) { continue; }
 					const Support=Affinity*T.Weight;
 					if(Support<.14) { continue; }
-					const Link=anchor(Item,T.Name);
+					const Link=anchor(Item,T);
 					if(Link==="none") { continue; }
 					// Prefer a distinctive account of the operation over the
 					// common premise mentioned in many competing descriptions.
@@ -299,7 +309,7 @@ function rank<T extends Location>(Entries:Iterable<T>,Plan:Plan):ConceptHit<T>[]
 		}
 		if(Score || Strength) { Hits.push({Item,Match,...(Related?{Related}:{}),Score:calibrated(Score,Plan,Item,Strength)}); }
 	}
-	return Hits.sort(by_score);
+	return Sort?Hits.sort(by_score):Hits;
 }
 
 export function find_concepts(Entries:readonly Location[],Query:string,Reader=false):ConceptHit[]
@@ -310,6 +320,17 @@ export function find_concepts(Entries:readonly Location[],Query:string,Reader=fa
 function grams(Value:string,Keys:Set<string>)
 {
 	for(let I=1;I<Value.length;I++) { Keys.add(Value.slice(I-1,I+1)); }
+}
+
+// A posted task lets the host paint or deliver the next input event without
+// imposing the browser's nested-timer delay on every batch.
+function yield_to_reader()
+{
+	return new Promise<void>(Done=>{
+		const {port1,port2}=new MessageChannel();
+		port1.onmessage=()=>{port1.close();port2.close();Done();};
+		port2.postMessage(null);
+	});
 }
 
 // Built only for a reader-requested collection. Postings produce candidates;
@@ -389,12 +410,36 @@ export class ConceptIndex<T extends Location>
 	}
 	search(Query:string,Reader=false)
 	{
+		const Batches=this.batches(Query,Reader);
+		let Result=Batches.next();
+		while(!Result.done) { Result=Batches.next(); }
+		return Result.value;
+	}
+	async search_reader(Query:string,Current:()=>boolean)
+	{
+		const Batches=this.batches(Query,true);
+		let Start=performance.now();
+		while(Current())
+		{
+			const Result=Batches.next();
+			if(Result.done) { return Result.value; }
+			if(performance.now()-Start>=6)
+			{
+				await yield_to_reader();
+				Start=performance.now();
+			}
+		}
+	}
+	// Both callers consume exactly the same ordered ranking. The live reader
+	// yields between batches so typing a new query can discard the old one.
+	private *batches(Query:string,Reader:boolean):Generator<void,ConceptHit<T>[]>
+	{
 		const Plan=query_plan(Query,Reader),Keys=new Set<string>();
+		const Single=Plan.Needle.length<2 && /\p{Script=Han}/u.test(Plan.Needle);
 		if(Plan.Printed) { Keys.add("p:"+Plan.Printed); }
 		else if(Plan.Numbers.size) { for(const N of Plan.Numbers) { Keys.add("n:"+N); } }
-		else
+		else if(!Single)
 		{
-			if(Plan.Needle.length<2 && /\p{Script=Han}/u.test(Plan.Needle)) { return rank(this.Entries,Plan); }
 			grams(Plan.Needle,Keys);
 			// A longer match must share a second bigram. Drop the most
 			// common one (e.g. 定理) but keep complete two-character names.
@@ -414,14 +459,30 @@ export class ConceptIndex<T extends Location>
 			for(const T of Plan.Interests) { Keys.add("t:"+T.Name); }
 			if(Plan.Description) for(const Name of Plan.Description.Profiles.keys()) { Keys.add("t:"+Name); }
 		}
-		const Pool=new Set<T>();
-		for(const K of Keys) { for(const I of this.Postings.get(K)??[]) { Pool.add(I); } }
+		const Pool=new Set<T>(Single?this.Entries:[]);
+		for(const K of Keys)
+		{
+			for(const I of this.Postings.get(K)??[]) { Pool.add(I); }
+			yield;
+		}
 		if(Plan.Description) { this.Recall.include(Plan.Description,Pool); }
-		const Ranked=rank(Pool,Plan);
+		const Ranked:ConceptHit<T>[]=[],Batch:T[]=[];
+		for(const Item of Pool)
+		{
+			Batch.push(Item);
+			if(Batch.length===128)
+			{
+				Ranked.push(...rank(Batch,Plan,false));Batch.length=0;
+				yield;
+			}
+		}
+		if(Batch.length) { Ranked.push(...rank(Batch,Plan,false)); }
 		// A dense-only bucket did not match any lexical, structural or
 		// topic posting. Score it once, not once per occurrence in a book.
+		let Compared=0;
 		if(Plan.Vector) for(const Row of this.Vectors.values())
 		{
+			if(++Compared%256===0) { yield; }
 			const S=similarity(Row.Vector,Plan.Vector);
 			if(S<Plan.Threshold) { continue; }
 			const Weight=hybrid(0,S);
@@ -429,6 +490,7 @@ export class ConceptIndex<T extends Location>
 			{
 				if(Pool.has(Item) || Plan.Features.length&&incompatible(Plan.Features,meanings(Item))) { continue; }
 				Ranked.push({Item,Score:calibrated(Weight,Plan,Item),Match:title(Item),Related:"本地语义向量"});
+				if(Ranked.length%256===0) { yield; }
 			}
 		}
 		return Ranked.sort((A,B)=>by_score(A,B)||this.Order.get(A.Item)!-this.Order.get(B.Item)!);
