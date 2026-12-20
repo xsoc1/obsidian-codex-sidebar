@@ -1,5 +1,5 @@
 """Optional public Chinese reference transfer test. Never runs in the plug-in.
-Run once outside test/CI: python scripts/benchmark-definitions.py <temporary.json>
+Run once outside test/CI: python scripts/benchmark-definitions.py <temporary.json> [--390]
 Keep excerpts outside the repository. Rows record page/revision IDs for attribution.
 """
 import collections
@@ -32,6 +32,16 @@ titles = """
 with open("tests/fixtures/semantic-380.tsv", encoding="utf-8") as f:
     cases = list(csv.DictReader(f, delimiter="\t"))
 assert len(titles) == len(cases) == 122
+excluded = set()
+if sys.argv[2:] == ["--390"]:
+    with open("tests/fixtures/transfer-390.tsv", encoding="utf-8") as f:
+        cases = list(csv.DictReader(f, delimiter="\t"))
+    titles = [row["title"] for row in cases]
+    assert len(set(titles)) == len({row["concept"] for row in cases}) == 212
+    with open("docs/releases/3.8-transfer.tsv", encoding="utf-8") as f:
+        excluded = {int(row["publicPageID"]) for row in csv.DictReader(f, delimiter="\t")}
+elif sys.argv[2:]:
+    sys.exit("Expected an output path and optional --390 only.")
 output = Path(sys.argv[1]).resolve()
 if Path.cwd().resolve() in output.parents or output.exists():
     sys.exit("Choose a new output file outside the source checkout.")
@@ -63,7 +73,7 @@ for start in range(0, len(titles), 10):
         text = re.sub(r"\s+", " ", text.replace(r"\displaystyle", ""))
         for name in (titles[i], page["title"], cases[i]["concept"]):
             text = text.replace(re.split(r"[_（( ]", name)[0], " ")
-        if "disambiguation" in page.get("pageprops", {}) or len(text.strip()) < 20:
+        if "disambiguation" in page.get("pageprops", {}) or len(text.strip()) < 20 or page.get("pageid") in excluded:
             continue
         rows.append(dict(concept=cases[i]["concept"], page=page["pageid"],
                          revision=page["lastrevid"], question=text.strip()[:100]))
