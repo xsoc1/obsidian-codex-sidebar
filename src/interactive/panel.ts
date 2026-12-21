@@ -1,8 +1,6 @@
 import type { ContextSnapshot } from "../prompt";
 import type { SourceReference } from "../sources";
 import { interactive_markdown, type InteractiveOutput } from "./protocol";
-import { render_applications } from "./assumption-view";
-import type { Application } from "./assumptions";
 import { InteractiveStateStore, type InteractiveState } from "./state";
 import { plot_values } from "./plot";
 import { render_plot } from "./plot-view";
@@ -18,9 +16,7 @@ export interface InteractivePanelOptions
 	Scope: string; SessionId: string; MessageId: string;
 	Contexts: readonly ContextSnapshot[]; Sources: readonly SourceReference[];
 	MathLinks?:ReadonlyMap<string,import("./math-references").MathLink>;
-	Applications?:readonly Application[];
 	Plan?:ReadingPlan;
-	Check?:(Goal:string,Fact?:string)=>void;
 	Storage: { getItem(Key: string): string | null; setItem(Key: string, Value: string): void };
 	Active: () => boolean;
 	Markdown: (Text: string, Root: HTMLElement) => Promise<void>;
@@ -46,24 +42,21 @@ export async function render_interactive(Parent: HTMLElement, Body: HTMLElement,
 		const S=Output.Spec;
 		const Heavy=!!(S.plots.length||S.symbols.length||S.relations?.length||S.walkthroughs?.length);
 		const Plain=Options.Plan==="plain";
-		const Primary=Options.Plan==="tree" || Options.Plan==="conditions"&&Options.Applications?.length;
-		if(Plain || Primary && Heavy)
+		if(Plain || Options.Plan==="tree" && Heavy)
 		{
-			// The primary check is cheap. Charts, math and interactive state
-			// for secondary views need not delay the first readable answer.
+			// Keep optional charts and extra controls off the initial reading path.
 			const Raw=[...Body.querySelectorAll("pre code")].filter(C=>C.textContent?.trim()===Output.Raw);
 			if(Raw.length===1) { Raw[0].closest("pre")!.hidden=true; }
 			const Host=element(Parent,"section","codex-interactive is-navigation-only");
 			let Alive=true,Dispose:(()=>void)|undefined;
 			const Active=()=>Alive && Options.Active();
-			if(!Plain && Options.Applications?.length) { render_applications(Host,Options.Applications,{...Options,Active}); }
 			const More=element(Host,"details","codex-optional-reading");
 			element(More,"summary","",Plain?"可选阅读工具":"其他阅读工具");
 			More.addEventListener("toggle",function mount(){
 				if(!More.open || !Active()) { return; }
 				More.removeEventListener("toggle",mount);
 				void render_interactive(More,Body,Text,Output,{
-					...Options,Plan:"default",Applications:Plain?Options.Applications:undefined,Active
+					...Options,Plan:"default",Active
 				}).then(Stop=>{ if(Active()) { Dispose=Stop; } else { Stop(); } }).catch(()=>{
 					if(Active()) { element(More,"div","codex-interactive-status","阅读工具未能打开，正文仍可阅读。"); }
 				});
@@ -96,7 +89,6 @@ export async function render_interactive(Parent: HTMLElement, Body: HTMLElement,
 	const Spec = Output.Spec, Disposers: (() => void)[] = [];
 	let Alive = true, Ticket = 0, Store: InteractiveStateStore | undefined, StorageError = "";
 	const Active = () => Alive && Options.Active();
-	if(Options.Applications?.length) { render_applications(Panel,Options.Applications,{...Options,Active}); }
 	let State: InteractiveState = { Values: Object.fromEntries(Spec.plots.map(P => [P.id, plot_values(P)])), Symbol: "" };
 	try { Store = new InteractiveStateStore(Options.Storage, Options.Scope, Options.SessionId, Options.MessageId, Spec); State = Store.load(); }
 	catch(E) { Store = undefined; StorageError = E instanceof Error ? E.message : "本设备交互状态无法读取"; Status.textContent = StorageError + "; 本次调整暂不保存"; }

@@ -9,7 +9,6 @@ import { locate_symbol } from "./symbols";
 import { valid_log } from "../reading-log";
 import { dependencies, prose_paths, type Dependency } from "./dependencies";
 import { answer_network } from "./network-view";
-import { review_applications, type Application } from "./assumptions";
 import { markdown_blocks } from "../markdown-blocks";
 
 function markdown_links(User:ChatMessage, Refs:readonly SourceReference[], Wanted:Set<string>):MathLink[]
@@ -87,16 +86,25 @@ function bind_math(Spec:MathSpec,Links:Map<string,MathLink>,Pages:Map<number,Sou
 		const Item=Visible.get(N.id), Owner=N.owner && Visible.get(N.owner);
 		if(Item && Owner) { Item.Owner=Owner.Label; }
 	}
-	const Edges:Dependency[]=[];
+	const Edges:Dependency[]=[],Legacy:{From:string;To:string}[]=[];
 	for(const E of Spec.edges)
 	{
+		if(E.checks!==undefined)
+		{
+			// These cases may be failed or mutually exclusive. Retain anchors
+			// but don't re-index the pair as a fact, even via a prose arrow.
+			const From=Spec.nodes.find(N=>N.id===E.from)!.label;
+			const To=Spec.nodes.find(N=>N.id===E.to)!.label;
+			Legacy.push({From,To});
+			continue;
+		}
 		const A=Visible.get(E.from),B=Visible.get(E.to);
 		if(A && B && (A.Ref.Kind==="pdf")===(B.Ref.Kind==="pdf"))
 		{
 			Edges.push({From:A.Label,To:B.Label,Kind:E.kind,...(E.reason?{Evidence:A.Label+" → "+B.Label+"："+E.reason}:{})});
 		}
 	}
-	return {Edges,Applications:review_applications(Spec,Visible)};
+	return {Edges,Legacy};
 }
 
 // A page-local number alone could just be a factor or an exercise choice.
@@ -143,8 +151,7 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 	const Links=new Map<string,MathLink>(), Ambiguous=new Set<string>();
 	const Chains:MathLink[][]=[];
 	const Edges:Dependency[]=[];
-	const Applications:Application[]=[];
-	if(User.Task || Text.length>96000) { return {Links,Chains,Edges,Applications}; }
+	if(User.Task || Text.length>96000) { return {Links,Chains,Edges}; }
 	const Control=Output??interactive_output(Text,true);
 	Text=interactive_markdown(Text,Control);
 	const Relations=Control.Status==="ready"?Control.Spec?.relations??[]:[];
@@ -193,11 +200,7 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 			if(Caption && /^式 \d/.test(N.label) && Plain.includes(Caption.normalize("NFKC")+"("+N.label.slice(2)+")")) { Wanted.add(N.label); }
 		}
 	}
-	if(!Wanted.size || !Refs.length)
-	{
-		if(MathMap) { Applications.push(...review_applications(MathMap,new Map())); }
-		return {Links,Chains,Edges,Applications};
-	}
+	if(!Wanted.size || !Refs.length) { return {Links,Chains,Edges}; }
 	const Candidates=[...pdf_citations(Text,Pages,MathMap?Ambiguous:undefined),...markdown_links(User,Refs,Wanted)];
 	for(const R of Relations)
 	{
@@ -230,21 +233,17 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 			const Ref=Pages.get(N.page);
 			if(Ref && (!N.through || cited_pages(Pages,N.page,N.through).length)) { Links.set(N.label,{Label:N.label,Ref}); }
 		}
-		const Bound=bind_math(MathMap,Links,Pages);
-		Applications.push(...Bound.Applications);
-		Edges.push(...Bound.Edges.filter(E=>!Blocked(E.From,E.To)));
 	}
-	// A failed application must not sneak back through an arrow, ordinary
-	// prose or a legacy diagram. Its individual source anchors stay usable.
+	const Bound=MathMap && bind_math(MathMap,Links,Pages);
+	if(Bound) { Edges.push(...Bound.Edges); }
 	function Blocked(From:string,To:string)
 	{
-		const Cases=Applications.filter(A=>A.Rule===From && A.Use===To);
-		return Cases.length>1 || !!Cases[0]?.Blocked;
+		return Bound?.Legacy.some(E=>E.From===From && E.To===To);
 	}
 	// A rejected checklist cannot be superseded by a smooth-sounding claim
 	// in the same answer. Its individual page links are still usable.
 	if(Control.Status==="invalid" && /"(?:checks|requires)"\s*:/.test(Control.Raw??Text))
-	{ return {Links,Chains,Edges,Applications}; }
+	{ return {Links,Chains,Edges}; }
 	if(Links.size>=2)
 	{
 		let Fence="";
@@ -275,7 +274,7 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 			if(Chains.length===4) { break; }
 		}
 	}
-	// A verified typed edge takes precedence over a guess from wording.
+	// An explicit, source-bound edge takes precedence over a guess from wording.
 	for(const E of dependencies(Text,Links,Chains,Relations))
 	{
 		if(Edges.length>=40) { break; }
@@ -286,7 +285,7 @@ export function math_navigation(Text:string, User:ChatMessage, Refs:readonly Sou
 	{
 		if(!Chains.some(C=>C.some(I=>Path.includes(I)))) { Chains.push(Path); }
 	}
-	return {Links,Chains,Edges,Applications};
+	return {Links,Chains,Edges};
 }
 
 type Open=(Route:readonly MathLink[], Index:number, Trigger:HTMLElement)=>void;

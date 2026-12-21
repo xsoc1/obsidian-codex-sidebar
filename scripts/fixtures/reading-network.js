@@ -1,4 +1,4 @@
-// Actual dialogs, indexing, validation and application checks. The browser
+// Actual dialogs, indexing, navigation and saved-answer replay. The browser
 // SDK shell supplies deterministic page images and a two-file test vault.
 window.openNetworkFixture=async()=>{
 	const wait=async predicate=>{
@@ -120,9 +120,9 @@ window.openNetworkFixture=async()=>{
 		candidateOnly:!(await Store.directory(Scope)).Edges.length,listFits:fits()};
 };
 
-window.auditFixture=async({Root,User,Answer,Session,View,Owner,Width,wait,find})=>{
+window.legacyAnswer=async({Root,User,Answer,Session,View,Owner,Width,wait,find})=>{
 	const File="统计/标定线.pdf",Version="b".repeat(64);
-	User.Text="这一步能用压缩映射原理吗？";
+	User.Text="核对：已知 k=1，故 0≤k<1 成立吗？";
 	User.ContextLabel=File+" · 第 5 页";
 	User.Context=Sidebar.position_snapshot(File,"阅读",{Page:5});
 	User.Sources=[4,5].map(Page=>({Kind:"pdf",Host:"desktop-read",Id:"review-"+Page,Path:File,Version,CapturedAt:"test",
@@ -134,17 +134,33 @@ window.auditFixture=async({Root,User,Answer,Session,View,Owner,Width,wait,find})
 		edges:[{from:"p",to:"e",kind:"application",checks:requires.map((condition,i)=>({condition,status:"met",fact:["实数轴满足条件","像仍是实数","k=1"][i],by:"e"}))}]};
 	Answer.Text="例 3.2 中，步长取临界值时，两点间的距离没有缩短。定理 3.1 要求严格压缩，不能由它推出迭代收敛。\n\n~~~codex-ui\n"+JSON.stringify({schemaVersion:1,plots:[],symbols:[],math})+"\n~~~";
 	View.refresh();await View.render_messages();await wait();
-	const box=find(".codex-audit");
-	if(!box)throw Error("no review");
-	box.open=true;await wait();View.MessagesElement.scrollTop=View.MessagesElement.scrollHeight;
-	const ask=box.querySelector(".codex-audit-group > button");
-	window.followCheck=async()=>{
-		View.Input.value="我的草稿";View.Input.dispatchEvent(new Event("input"));ask.click();await wait();
-		const protectedDraft=View.Input.value==="我的草稿"&&!Owner.AnswerQuote;
-		View.Input.value="";View.Input.dispatchEvent(new Event("input"));ask.click();await wait();
-		const staged=View.Input.value.includes("0≤k<1")&&Owner.AnswerQuote?.SourceText===Answer.Text;
-		return {protectedDraft,staged};
+	const body=find(".codex-assistant .codex-message-body");
+	const anchors=body.querySelectorAll(".codex-math-anchor").length;
+	const report={
+		prose:body.textContent.includes("两点间的距离没有缩短") && !body.innerText.includes("schemaVersion"),
+		anchors:anchors===2,isolated:!find(".codex-answer-network"),
+		noLocalVerdict:!find(".codex-audit,.codex-reader-verdict")
 	};
-	return {conflict:!!box.querySelector('[data-state="conflict"]'),noFalseEdge:!find(".codex-answer-network"),
-		sourceButtons:box.querySelectorAll(".codex-audit-links button").length===2,auditWidth:Root.scrollWidth<=Width+1};
+	const draft=View.Input.value;
+	User.Text="请检查这一步。";
+	Answer.Text="先将两边同乘正数。\n\n> [!example]- 核验推导\n> 已知：$0<t<1$\n> 目标：$t²<t$\n> 1. $1-t>0$";
+	View.refresh();await View.render_messages();await wait();
+	const message=find(".codex-assistant .codex-message-body");
+	report.readable=message.textContent.includes("1-t>0")&&!find(".codex-proof-entry");
+	const selection=window.getSelection(),range=document.createRange();
+	range.selectNodeContents(message.querySelector("p"));
+	selection.removeAllRanges();selection.addRange(range);document.dispatchEvent(new Event("selectionchange"));await wait();
+	const actions=find(".codex-explanation-actions");
+	report.followups=!actions.hidden && actions.textContent.includes("展开这一步") && !actions.textContent.includes("核验推导");
+	selection.removeAllRanges();
+	const prompts=[];
+	Owner.ask_selection=P=>prompts.push(P);
+	if(find(".codex-context-popover").hidden) { find(".codex-context-trigger").click(); }
+	await wait();
+	const buttons=Array.from(Root.querySelectorAll(".codex-context-questions button"));
+	report.shortcuts=buttons.map(b=>b.textContent).join(",")==="解释选区,检查证明";
+	buttons.find(b=>b.textContent==="检查证明").click();await wait();
+	report.aiProof=prompts.length===1&&prompts[0].includes("检查选中的证明")&&View.Input.value===draft;
+	report.fits=Root.scrollWidth<=Width+1;
+	return report;
 };

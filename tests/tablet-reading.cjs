@@ -25,15 +25,17 @@ async function run(){
 			const shot=label=>page.screenshot({path:path.join(Directory,[Name,width,label].join("-")+".png")});
 			const tap=label=>page.getByRole("button",{name:label,exact:true}).first().tap();
 			try{
-				const init=await page.evaluate(async({theme,width,height})=>{
+				const init=await page.evaluate(async({theme,width})=>{
 					document.body.className="theme-"+theme+" is-mobile is-tablet";
 					await window.reading_case(Math.min(width,416));
 					document.querySelector(".codex-navigation").open=false;
 					const {Root,Report:V}=window.reading_test;
-					Root.style.height=height+"px";
+					// Resize the simulated Obsidian pane with the viewport on rotation.
+					Root.style.width="min(416px, 100vw)";
+					Root.style.height="100dvh";
 					const start=await window.openNetworkFixture();
 					return {bodyWidth:innerWidth,ime:V.IME,...start};
-				},{theme,width,height});
+				},{theme,width});
 				assert.equal(init.bodyWidth,width);assert.ok(init.indexOnly&&init.suggestion&&init.listFits&&init.ime,JSON.stringify(init));
 				const input=page.locator(".codex-shelf input[type=search]").last();
 				await input.fill("使偏差平方最小的参数");
@@ -81,44 +83,18 @@ async function run(){
 				assert.equal(await page.locator(".codex-path-list li").count(),3);
 				await page.locator(".codex-comparison > summary").tap();
 				await page.locator(".codex-comparison > summary").tap();
-				const audit=await page.evaluate(async()=>{window.networkFixture.close();return window.reading_test.audit();});
-				assert.ok(Object.values(audit).every(Boolean),JSON.stringify(audit));
-				await page.locator(".codex-audit summary").tap();
-				assert.equal(await page.locator(".codex-audit").getAttribute("open"),null);
-				await page.locator(".codex-audit summary").tap();
-				await shot("audit");
-				await tap("改值核对");
-				const result=page.locator(".codex-check-output");
-				assert.equal(await result.getAttribute("data-verdict"),"conflict");
-				const fact=page.locator(".codex-check-fields textarea").last();
-				await fact.fill("k=1/2");await tap("本地核验");
-				assert.equal(await result.getAttribute("data-verdict"),"consistent");
-				await page.locator(".codex-check-samples > summary").tap();await tap("临界值");
-				assert.match(await result.innerText(),/1 < 1 不成立/);
+				const replay=await page.evaluate(async()=>{window.networkFixture.close();return window.reading_test.legacy();});
+				assert.ok(Object.values(replay).every(Boolean),JSON.stringify(replay));
+				const contextButton=page.locator(".codex-context-trigger");
+				await contextButton.tap();
+				const questions=page.locator(".codex-context-questions button");
+				assert.deepEqual(await questions.allTextContents(),["解释选区","检查证明"]);
+				await shot("questions");
 				await page.setViewportSize({width:height,height:width});
-				assert.equal(await fact.inputValue(),"k = |1 − 30/15|");
-				await shot("verifier");
-				await page.setViewportSize({width,height});
-				await page.evaluate(()=>window.reading_test.closeCheck());
-				await tap("追问这一步");
-				assert.match(await page.locator(".codex-send-tools textarea").inputValue(),/0≤k<1/);
-				const receipt=await page.evaluate(()=>window.reading_test.proof());
-				assert.ok(Object.values(receipt).every(Boolean),JSON.stringify(receipt));
-				const proof=page.locator(".codex-proof-input textarea");
-				const state=page.locator(".codex-proof-summary");
-				await page.setViewportSize({width:height,height:width});
-				assert.equal(await state.getAttribute("data-verdict"),"gap");
-				assert.match(await state.innerText(),/x=0/);
-				await page.setViewportSize({width,height});
-				await tap("定位第 2 行");
-				assert.equal(await proof.evaluate(E=>E.value.slice(E.selectionStart,E.selectionEnd)),"情形 x>0");
-				await proof.fill((await proof.inputValue()).replace("x>0","x≥0"));
-				assert.equal(await state.getAttribute("data-verdict"),null);
-				await tap("逐步核验");
-				assert.equal(await state.getAttribute("data-verdict"),"verified");
-				await page.locator(".codex-proof-trace summary").tap();
-				await shot("proof");
-				await page.evaluate(()=>window.reading_test.closeCheck());
+				await page.waitForFunction(()=>window.reading_test.Root.clientHeight<=innerHeight);
+				await page.getByRole("button",{name:"检查证明",exact:true}).tap();
+				assert.equal(await page.locator(".codex-context-popover").isVisible(),false);
+				assert.equal(await page.locator(".codex-proof-entry,.codex-audit,.codex-reader-verdict").count(),0);
 				assert.deepEqual(errors,[]);
 				console.log(Name,browser.version(),width,height,theme,"ok");
 			} catch(e){await shot("failure");console.error(errors);throw e;}

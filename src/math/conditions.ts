@@ -1,27 +1,29 @@
-import { Algebra, compare, difference, numeric, type Fraction } from "./algebra";
 import { compact, format_order, quantified } from "./notation";
-import { parse, variable, type Relation } from "./parse";
 
-export interface Verdict
-{
-	State:"consistent"|"conflict"|"gap"|"match"|"unknown";
-	Reason:string;
-	Kind:"value"|"identity"|"condition"|"scope"|"domain"|"unsupported";
-}
+// Textbook comparison only: preserve exact endpoint order without loading
+// an expression parser. Compound bounds stay unmatched.
+export const variable=/^[a-zA-Zα-ωΑ-Ω](?:_\d{1,4})?$/;
+type Relation="="|"<"|"≤"|">"|"≥";
+interface Fraction { N:bigint; D:bigint; }
 
 interface End { At:Fraction; Closed:boolean; }
 interface Interval { Variable:string; Lower?:End; Upper?:End; }
 
-const reverse:Record<Relation,Relation>={"<":">",">":"<","≤":"≥","≥":"≤","=":"=","≠":"≠"};
+const reverse:Record<Relation,Relation>={"<":">",">":"<","≤":"≥","≥":"≤","=":"="};
 function number(Text:string)
 {
-	if(!/^[+-]?\d{1,12}(?:[./]\d{1,12})?$/.test(Text)) { throw Error("暂不比较含参数的端点。"); }
-	const F=new Algebra().eval(parse(Text).Terms[0],new Map());
-	if(!numeric(F)) { throw Error("需要有理数端点。"); }
-	return F;
+	const Match=/^([+-]?\d{1,12})(?:([./])(\d{1,12}))?$/.exec(Text);
+	if(!Match) { throw Error("暂不比较含参数的端点。"); }
+	const [,Whole,Separator,Tail]=Match;
+	if(Separator===".") { return {N:BigInt(Whole+Tail),D:10n**BigInt(Tail.length)}; }
+	const D=Separator==="/"?BigInt(Tail):1n;
+	if(!D) { throw Error("端点分母为零。"); }
+	return {N:BigInt(Whole),D};
 }
 
-export function interval_formula(S:string)
+function difference(A:Fraction,B:Fraction) { return A.N*B.D-B.N*A.D; }
+
+function interval_formula(S:string)
 {
 	const M=/^([a-zA-Zα-ωΑ-Ω](?:_\d+)?)∈([[(])([^,]+),([^,]+)([\])])$/u.exec(S);
 	if(!M) { return; }
@@ -31,7 +33,7 @@ export function interval_formula(S:string)
 	if(Lower||Upper) { return Lower+X+Upper; }
 }
 
-export function interval(Text:string):Interval|undefined
+function interval(Text:string):Interval|undefined
 {
 	const S=compact(Text);
 	const Parts=(interval_formula(S)??S).split(/([<≤>≥=])/);
@@ -70,16 +72,16 @@ function empty(Upper?:End,Lower?:End)
 }
 function inside(A:Interval,B:Interval)
 {
-	const within=(E:End|undefined,F:End|undefined,Side:Relation)=>{
+	const within=(E:End|undefined,F:End|undefined,Side:"<"|">")=>{
 		if(!F) { return true; }
 		if(!E) { return false; }
 		const D=difference(E.At,F.At);
-		return compare(D,Side) || !D && (!E.Closed||F.Closed);
+		return D===0n ? !E.Closed||F.Closed : Side===">" ? D>0n : D<0n;
 	};
 	return within(A.Lower,B.Lower,">")&&within(A.Upper,B.Upper,"<");
 }
 
-export function range_relation(X:Interval,Y:Interval):Comparison
+function range_relation(X:Interval,Y:Interval):Comparison
 {
 	if(X.Variable!==Y.Variable) { return "unknown"; }
 	if(empty(X.Upper,Y.Lower)||empty(Y.Upper,X.Lower)) { return "disjoint"; }
@@ -122,8 +124,7 @@ function scope_difference(A:string,B:string)
 	{
 		const before=(X:typeof L)=>X.Order.slice(0,X.Order.findIndex(T=>T.Variable===Q.Variable)).filter(T=>T.Kind==="∀").map(T=>T.Variable);
 		const Left=before(L),Right=before(R);
-		const Additional=Right.find(V=>!Left.includes(V));
-		if(Additional) { return {Needed:Q.Variable,Depends:Additional}; }
+		if(Right.some(V=>!Left.includes(V))) { return true; }
 	}
 }
 
@@ -143,29 +144,4 @@ export function compare_conditions(Left:string,Right:string):Comparison
 		return X&&Y?range_relation(X,Y):"unknown";
 	}
 	catch { return "unknown"; }
-}
-
-export function check_condition(Condition:string,Fact:string):Verdict|undefined
-{
-	if(!Fact) { return; }
-	const A=compact(Condition),B=compact(Fact);
-	const Kind="condition";
-	const Difference=scope_difference(A,B);
-	if(Difference)
-	{
-		const {Needed,Depends}=Difference;
-		return {State:"gap",Kind:"scope",Reason:"已给条件允许 "+Needed+" 随 "+Depends+" 变化，要求却需先选定 "+Needed+"。还缺统一选取的依据。"};
-	}
-	if(opposite(A,B)||opposite(B,A)) { return {State:"conflict",Kind,Reason:"条件与所给事实对同一对象作出了相反陈述。"}; }
-	if(A===B && (/^∀|^∃/.test(A)||/\p{Script=Han}/u.test(A)))
-	{ return {State:"match",Kind,Reason:"条件与事实文字相同，仍需查看依据。"}; }
-	// A literal assignment is handled by exact substitution, not text.
-	if(/^[a-zA-Zα-ωΑ-Ω](?:_\d+)?=/.test(B)) { return; }
-	switch(compare_conditions(Condition,Fact))
-	{
-		case "disjoint":return {State:"conflict",Kind:"domain",Reason:"两组取值范围没有交集。"};
-		case "stronger":case "overlap":return {State:"gap",Kind:"domain",Reason:"所给范围还允许条件以外的取值，不能据此使用这一步。"};
-		case "weaker":return {State:"consistent",Kind:"domain",Reason:"比较端点和开闭性，已给范围包含在要求范围内。"};
-		case "same":if(interval_formula(A) || /[<>≤≥]/.test(A)) { return {State:"match",Kind,Reason:"条件表述或范围相同，仍需查看依据。"}; }
-	}
 }

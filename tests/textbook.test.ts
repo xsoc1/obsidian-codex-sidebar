@@ -147,14 +147,14 @@ test("a bare formula or subheading needs a visible page-specific citation in add
  Reopened.close();
 });
 
-test("an absolute value in a symbol cannot invalidate a separate application or introduce a link",()=>{
+test("old answer symbols still index without reactivating a conditional use or introducing a link",()=>{
  const U=question([4,9]);
  const nodes=[{id:"t",label:"定义 1.3",page:4,requires:["0≤k<1"]},
   {id:"v",label:"引理 2.1",page:9,symbols:[{symbol:"|1−30η|",meaning:"距离倍率"}]}];
  const edges=[{from:"t",to:"v",kind:"application",checks:[{condition:"0≤k<1",status:"met",by:"v",fact:"k=|1−30/15|"}]}];
  const render=()=>protocol({nodes,edges},A+"用于"+B+"。");
  const M=math_navigation(render(),U,U.Sources!);
- assert.equal(M.Applications[0].Rows[0].State,"conflict");
+ assert.equal(M.Links.size,2);
  assert.equal(M.Edges.length,0);
  const Data=message_index(U,{...Reply,Text:render()},Identity);
  assert.equal(find_concepts(Data.Locations!,"|1-30η|")[0].Item.Page,9);

@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 const Browser = process.env.CODEX_LAYOUT_BROWSER, Css = process.env.CODEX_LAYOUT_APP_CSS;
 if(!Browser || !Css) { throw Error("Set CODEX_LAYOUT_BROWSER and CODEX_LAYOUT_APP_CSS"); }
 const Directory = mkdtempSync(join(tmpdir(), "codex-material-browser-"));
-await build({ stdin: { contents: 'export { CheckDialog } from "./src/interactive/check-dialog"; export { ProofDialog } from "./src/interactive/proof-dialog"; export { pdf_hash } from "./src/pdf/types"; export { BookStore } from "./src/pdf/book-store"; export { TextbookDialog } from "./src/pdf/book-panel"; export { SessionShelf } from "./src/session-shelf"; export { ComposerDraftStore } from "./src/composer-draft"; export { position_snapshot } from "./src/reading-position"; export { CodexView } from "./src/view"; export { context_window } from "./src/markdown-blocks"; export { answer_quote } from "./src/quote";', resolveDir: process.cwd(), loader: "ts" }, bundle: true, external: ["obsidian"], platform: "browser", format: "iife", globalName: "Sidebar", outfile: join(Directory, "view.js") });
+await build({ stdin: { contents: 'export { pdf_hash } from "./src/pdf/types"; export { BookStore } from "./src/pdf/book-store"; export { TextbookDialog } from "./src/pdf/book-panel"; export { SessionShelf } from "./src/session-shelf"; export { ComposerDraftStore } from "./src/composer-draft"; export { position_snapshot } from "./src/reading-position"; export { CodexView } from "./src/view"; export { context_window } from "./src/markdown-blocks"; export { answer_quote } from "./src/quote";', resolveDir: process.cwd(), loader: "ts" }, bundle: true, external: ["obsidian"], platform: "browser", format: "iife", globalName: "Sidebar", outfile: join(Directory, "view.js") });
 const Fixture = readFileSync("scripts/fixtures/stream-render.js", "utf8") + "\n" + readFileSync("scripts/fixtures/reading-receipt.js","utf8")+"\n"+readFileSync("scripts/fixtures/textbook.js","utf8")+"\n"+readFileSync("scripts/fixtures/reading-network.js","utf8");
 const Image = "data:image/jpeg;base64," + readFileSync("examples/pdf/scanned-page.jpg").toString("base64");
 const Case = `
@@ -104,13 +104,12 @@ try
 		await call("Emulation.setDeviceMetricsOverride",{width:Width,height:980,deviceScaleFactor:2,mobile:false});
 		const Preview=await call("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:Width,height:980,scale:1}});
 		writeFileSync(join(Directory,"projection-"+Width+".png"),Buffer.from(Preview.data,"base64"));
-		for(const [Name,Expression] of [["audit","reading_test.audit()"],["verify-local","reading_test.check()"],["shelf","openNetworkFixture()"],
+		for(const [Name,Expression] of [["legacy","reading_test.legacy()"],["shelf","openNetworkFixture()"],
 			["pair","networkFixture.compare()"],["linked","networkFixture.save()"]])
 		{
 			Report.push({Width,...await run(Expression)});
 			const Shot=await call("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:Width,height:980,scale:1}});
 			writeFileSync(join(Directory,Name+"-"+Width+".png"),Buffer.from(Shot.data,"base64"));
-			if(Name==="verify-local") { await run("closeAfterShot()"); }
 		}
 		Report.push({Width,...await run("networkFixture.undo()")});
 		await run("openNetworkFixture()");
@@ -118,13 +117,6 @@ try
 		const Trail=await call("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:Width,height:980,scale:1}});
 		writeFileSync(join(Directory,"path-"+Width+".png"),Buffer.from(Trail.data,"base64"));
 		await run("networkFixture.close()");
-		Report.push({Width,...await run("followCheck()")});
-		for(const [Label,Test] of [["gap","reading_test.proof()"],["steps","completeProof()"]]){
-			Report.push({Width,...await run(Test)});
-			const Proof=await call("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:Width,height:980,scale:1}});
-			writeFileSync(join(Directory,Label+"-"+Width+".png"),Buffer.from(Proof.data,"base64"));
-		}
-		await run("reading_test.closeCheck()");
 		Report.push({Width,...await run("reading_test.interrupt()")});
 		await run("reading_test.View.onClose().then(()=>reading_test.Root.remove())");
 	}

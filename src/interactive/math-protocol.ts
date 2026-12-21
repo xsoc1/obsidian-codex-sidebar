@@ -18,14 +18,16 @@ export interface MathNode extends Concept
 	owner?:string;
 	requires?:string[];
 }
-export interface ConditionCheck
+// Read old v1 payloads without rejecting the rest of the answer or treating
+// the model's status as evidence. New answers use ordinary navigation edges.
+interface LegacyCheck
 {
 	condition:string;
 	status:"met"|"missing"|"unknown"|"failed";
 	fact?:string;
 	by?:string;
 }
-export interface MathEdge { from:string; to:string; kind:RelationKind; reason?:string; checks?:ConditionCheck[]; }
+export interface MathEdge { from:string; to:string; kind:RelationKind; reason?:string; checks?:LegacyCheck[]; }
 export interface MathSpec { nodes:MathNode[]; edges:MathEdge[]; }
 
 function identifier(Value:unknown):string
@@ -86,7 +88,7 @@ export function statement(Value:unknown):string
 	term(Value.replaceAll("<","＜").replaceAll(">","＞").replaceAll("|","∣"),160);
 	return Value.trim();
 }
-function obligations(Values:unknown,Ids:Map<string,MathNode>):ConditionCheck[]
+function legacy_checks(Values:unknown,Ids:Map<string,MathNode>):LegacyCheck[]
 {
 	const Seen=new Set<string>();
 	return data_list(Values,12).map(Value=>{
@@ -95,7 +97,7 @@ function obligations(Values:unknown,Ids:Map<string,MathNode>):ConditionCheck[]
 		if(Seen.has(C) || V.status!=="met" && V.status!=="missing" && V.status!=="unknown" && V.status!=="failed")
 		{ throw Error("条件重复或核对状态无效"); }
 		Seen.add(C);
-		const Result:ConditionCheck={condition:C,status:V.status};
+		const Result:LegacyCheck={condition:C,status:V.status};
 		if(V.fact!==undefined) { Result.fact=statement(V.fact); }
 		if(V.by!==undefined)
 		{
@@ -154,7 +156,7 @@ export function validate_math(Value:unknown):MathSpec
 			Link.reason=statement(E.reason);
 			if(Link.reason.length>96) { throw Error("数学依赖说明过长"); }
 		}
-		if(E.checks!==undefined) { Link.checks=obligations(E.checks,ById); }
+		if(E.checks!==undefined) { Link.checks=legacy_checks(E.checks,ById); }
 		// The same theorem can apply on an open interval and fail at its
 		// endpoint. Repeated pairs need separate named and checked cases.
 		const Scenario=Link.kind==="application" && Link.checks?.length && Link.reason ?

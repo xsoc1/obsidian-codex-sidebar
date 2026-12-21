@@ -4,7 +4,6 @@ import { offer_recheck, ui_element as el } from "./symbol-view";
 import { locate_symbol } from "./symbols";
 import { unique_proof_block } from "./proof-basis";
 import type { MarkdownBlock } from "../markdown-blocks";
-import { check_move } from "./reading-plan";
 import { expression,roles } from "../math/expression";
 
 type Section = "formula" | "proof" | "condition" | "game" | "quote";
@@ -117,14 +116,6 @@ export function mount_focus(Body: HTMLElement, Panel: HTMLElement, F: FocusSpec,
 					md(Root,"$$\n" + Line + "\n$$", "codex-focus-equation");
 				}
 				card(Reverse ? "回看原步骤 · 不推断逆命题" : "这一步用到", M.rule, true);
-				const Report=check_move(A,Index);
-				if(Report)
-				{
-					const Local=el(Root,"div","codex-move-verdict");
-					Local.dataset.verdict=Report.Result.State;
-					el(Local,"div","","按实标量核验："+Report.Result.Reason);
-					if(O.Check) { action(Local,"核验这一步",()=>O.Check!(Report.Goal)); }
-				}
 				const Roles=roles(expression(A.lines[Index]));
 				if(Roles.length) { el(Root,"div","codex-step-roles",Roles.join(" · ")); }
 				if(M.detail) { more("展开中间运算", M.detail); }

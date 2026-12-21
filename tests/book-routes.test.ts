@@ -6,6 +6,7 @@ import {BookStore} from "../src/pdf/book-store";
 import {Bookshelf} from "../src/pdf/bookshelf";
 import {endpoint, type ConnectionKind, type NamedItem} from "../src/pdf/book-network";
 import {destination,notation_path,trails} from "../src/pdf/book-routes";
+import {compare_conditions} from "../src/math/conditions";
 import {criteria,differences} from "../src/math/comparison";
 import {book_hints,location_id,type BookIdentity} from "../src/pdf/textbook";
 
@@ -92,4 +93,14 @@ test("a confirmed same-book proof can continue into another book, until a concur
 	await Other.relate(Latest.items(Edge.Left.Path)[0],Latest.items(Edge.Right.Path)[0],{Remove:Edge},check);
 	await assert.rejects(Latest.inspect(T,check),/关联已变化/);
 	Other.close();Store.close();
+});
+
+test("strict bounds distinguish strength, overlap and inconsistent domains without changing the subject",()=>{
+	for(const [A,B,R] of [
+		["0<x≤1","0≤x≤1","stronger"],["0<t<1","t∈(0,1)","same"],["s≥1","s<1","disjoint"],
+		["0≤x≤1","1≤x≤2","overlap"],["x>0","X>0","unknown"],["a₁>2","a₁>0","stronger"],
+		["s≥0","s>0","weaker"],["x≤1","x<1","weaker"],["x>1/3","x≥0.333333333333","stronger"],
+		["t>−0.50","t>-1/2","same"],["t>1/0","t>0","unknown"],["x<+0.5","x<1/2","same"],
+		["空间完备","空间不完备","opposite"],["A 紧","B 非紧","unknown"],["∀u∃v:P","∃v∀u:P","scope"]
+	]) { assert.equal(compare_conditions(A,B),R,A+" vs "+B); }
 });

@@ -125,6 +125,20 @@ test("mobile file access is independent of history, constrained to the frozen Ma
 	finally { P.onunload(); }
 });
 
+test("the compiled plugin keeps AI proof questions and the textbook index but registers no local proof tools", async () =>
+{
+	const {Instance:P} = await mobile_fixture();
+	try
+	{
+		assert.equal(P.commands.get("check-proof"), "检查选区证明");
+		assert.ok(P.commands.has("explain-selection") && P.commands.has("textbook-index"));
+		assert.ok(!P.commands.has("check-proof-steps") && !P.commands.has("check-step"));
+		assert.equal(P.open_proof, undefined);
+		assert.equal(P.open_check, undefined);
+	}
+	finally { P.onunload(); }
+});
+
 test("compiled mobile API sends one managed policy after custom text and snapshot restrictions", async () =>
 {
 	const Requests: any[] = [], F = await mobile_fixture(async Params =>
@@ -147,6 +161,8 @@ test("compiled mobile API sends one managed policy after custom text and snapsho
 			assert.equal(typeof System, "string"); assert.equal(System.split("automatic-v1").length - 1, 1); assert.equal(System.split("可选交互答案 (codex-ui v1)").length - 1, 1);
 			assert.equal(System.split("数学表达规则 v2").length - 1, 1);
 			assert.ok(!System.includes("数学表达规则 v1"));
+			assert.doesNotMatch(System,/核验推导|本地逐步核验|实标量核验|每一使用该定理的边附 checks/);
+			assert.match(System,/定理应用与证明检查/);
 			assert.ok(System.indexOf("Original custom wording.") < System.indexOf("本轮由 Obsidian 侧栏的快照模式发出"));
 		}
 		assert.equal(Requests.length, Tails.length);
@@ -230,6 +246,7 @@ async function mobile_fixture(Http?: (Params: any) => Promise<any>, Saved?: { Fi
 	class FileSystemAdapter { getBasePath() { return "/vault"; } }
 	class Plugin
 	{
+		commands = new Map<string, string>();
 		manifest = { id: "codex-sidebar", dir: ".obsidian/plugins/codex-sidebar" };
 		app = {
 			...(Saved?.Secrets ? { secretStorage: { getSecret: (Name: string) => Saved.Secrets!.get(Name) ?? null } } : {}),
@@ -263,8 +280,9 @@ async function mobile_fixture(Http?: (Params: any) => Promise<any>, Saved?: { Fi
 		} registerView(Name: string, Factory: (Leaf: any) => any)
 		{
 			Views.set(Name, Factory);
-		} addCommand()
+		} addCommand(Command: { id: string; name: string })
 		{
+			this.commands.set(Command.id, Command.name);
 		} addSettingTab(Tab: any)
 		{
 			Tabs.push(Tab);
@@ -979,8 +997,9 @@ function desktop_snapshot(F:Awaited<ReturnType<typeof desktop_fixture>>)
 for(const [Prior,Old] of [["3.3.0",process.env.CODEX_PDF_PREVIOUS_BUNDLE],["3.3.1",process.env.CODEX_PDF_CHAPTER_PREVIOUS_BUNDLE],
 	["3.3.2",process.env.CODEX_READING_SPOT_PREVIOUS_BUNDLE],["3.4.0",process.env.CODEX_BOOK_PREVIOUS_BUNDLE],
 	["3.5.0",process.env.CODEX_CONCEPT_PREVIOUS_BUNDLE],["3.6.0",process.env.CODEX_NETWORK_PREVIOUS_BUNDLE],
-	["3.7.0",process.env.CODEX_VERIFIER_PREVIOUS_BUNDLE],["3.8.0",process.env.CODEX_PROOF_PREVIOUS_BUNDLE]] as const)
-if(Old) test("3.9.0 to "+Prior+" and back: preserve focus, directory, long PDF receipts and page references",async()=>{
+	["3.7.0",process.env.CODEX_VERIFIER_PREVIOUS_BUNDLE],["3.8.0",process.env.CODEX_PROOF_PREVIOUS_BUNDLE],
+	["3.9.0",process.env.CODEX_390_PREVIOUS_BUNDLE]] as const)
+if(Old) test("current release to "+Prior+" and back: preserve focus, directory, long PDF receipts and page references",async()=>{
 	const New=process.env.CODEX_SIDEBAR_TEST_BUNDLE;
 	const {position_snapshot}=await import("../src/reading-position");
 	const Version="a".repeat(64),Path="原稿.pdf";

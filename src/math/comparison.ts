@@ -1,7 +1,6 @@
 import { statement } from "../interactive/math-protocol";
-import { compare_conditions, contradictory, type Comparison } from "./conditions";
+import { compare_conditions, contradictory, variable, type Comparison } from "./conditions";
 import { compact } from "./notation";
-import { variable } from "./parse";
 
 export interface Criteria { Requires:string[]; Conclusion?:string; }
 export interface NotationPair { Left:string; Right:string; }

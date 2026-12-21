@@ -39,8 +39,6 @@ import { interactive_output } from "./interactive/protocol";
 import { render_interactive } from "./interactive/panel";
 import { interactive_contexts } from "./interactive/context";
 import { reading_plan } from "./interactive/reading-plan";
-import { reader_verdict } from "./interactive/reader-step";
-import { proof_actions, selected_proof } from "./interactive/proof-source";
 import { followup_index, operation_label } from "./history-view-state";
 import { HistoryRenderState } from "./history-render-state";
 import { EditViewState } from "./edit-view-state";
@@ -237,17 +235,6 @@ export class CodexView extends ItemView
 		const Questions = ContextPanel.Body.createDiv({ cls: "codex-context-actions codex-context-questions" });
 		this.button(Questions, "解释选区", Leave(() => void this.Owner.ask_selection(ExplainPrompt)));
 		this.button(Questions, "检查证明", Leave(() => void this.Owner.ask_selection(ProofPrompt)));
-		this.button(Questions, "核验推导", Leave(() => {
-			const Material=this.current_material(),Source=Material.Quote??Material.Context;
-			const Text=Source&&!Source.SelectedTruncated?Source.SelectedText:"";
-			this.Owner.open_proof(Text,Text?"已选文字 · 请核对公式":"推导内容");
-		}));
-		this.button(Questions, "核验一步", Leave(() => {
-			const Material=this.current_material();
-			const Source=Material.Quote??Material.Context;
-			const Text=Source&&!Source.SelectedTruncated?Source.SelectedText:"";
-			this.Owner.open_check(Text && Text.length<=320?Text:"");
-		}));
 		this.MessagesElement = Reading.createDiv({ cls: "codex-messages", attr: { role: "log" } });
 		accessible_name(this.MessagesElement, "Codex 对话");
 		this.ActivityElement = Root.createDiv({ cls: "codex-activity", attr: { role: "status", "aria-live": "polite" } });
@@ -308,14 +295,7 @@ export class CodexView extends ItemView
 		});
 		const CaptureAnswer = () => this.capture_answer_selection();
 		this.ExplanationBar?.dispose();
-		this.ExplanationBar = new ExplanationActionBar(Root, (Action, Quote) => this.explain_selection(Action, Quote),Quote=>{
-			try
-			{
-				const S=selected_proof(Quote,this.Owner.Session.Id,this.Owner.Session.Messages);
-				this.Owner.open_proof(S.Text,S.Origin);
-			}
-			catch(E) { new Notice(error_text(E)); }
-		});
+		this.ExplanationBar = new ExplanationActionBar(Root, (Action, Quote) => this.explain_selection(Action, Quote));
 		this.register(() => { this.ExplanationBar?.dispose(); this.ExplanationBar = null; });
 		this.registerDomEvent(this.MessagesElement, "scroll", () => this.ExplanationBar?.hide(), { passive: true });
 		this.registerDomEvent(Root.ownerDocument, "keydown", Event => { if(Event.key === "Escape") { this.ExplanationBar?.hide(); } });
@@ -1478,7 +1458,7 @@ export class CodexView extends ItemView
 						const Navigation=WorkUser && !WorkTask && Message.CompletionStatus==="completed" && Message.Phase!=="commentary" &&
 							(!Message.BackendResult || Message.BackendResult.Status==="completed") ?
 							math_navigation(OriginalText,WorkUser,AnswerRefs,Output) : undefined;
-						const Plan=reading_plan(WorkUser?.Text??"",Output.Spec,Navigation?.Applications,Navigation?.Edges);
+						const Plan=reading_plan(WorkUser?.Text??"",Output.Spec,Navigation?.Edges);
 						const Active = () => RenderScope === this.draft_scope() && RenderSessionId === this.Owner.Session.Id && this.Owner.Session.Messages.some(M => M.Id === Message.Id && M.Text === OriginalText);
 						const Correct = WorkUser && !WorkUser.Task && !WorkUser.Quote ? () =>
 						{
@@ -1501,8 +1481,7 @@ export class CodexView extends ItemView
 							const Contexts = interactive_contexts(Messages, Message);
 							const Dispose = await render_interactive(Card, Body, OriginalText, Output, {
 								Scope: RenderScope, SessionId: RenderSessionId, MessageId: Message.Id, Contexts, Sources: Refs, Storage: localStorage, Active,
-								MathLinks:Navigation?.Links, Applications:Navigation?.Applications,
-								Plan,Check:(Goal,Fact)=>{ if(Active()) { this.Owner.open_check(Goal,Fact); } },
+								MathLinks:Navigation?.Links, Plan,
 								Markdown: async (Text, Root) => { await MarkdownRenderer.render(this.app, Text, Root, Path, RenderComponent); bind_sidebar_links(Root, RenderComponent, this.LinkPreview, Path, Moved || Missing); },
 								OpenSource: async (Ref, Button) => { this.LinkPreview.source(Ref, Button); return ""; },
 								Locate: Ref =>
@@ -1536,13 +1515,6 @@ export class CodexView extends ItemView
 						}
 						if(WorkUser && Navigation)
 						{
-							proof_actions(Card,WorkUser,OriginalText,(Text,Origin)=>{
-								if(Active()) { this.Owner.open_proof(Text,Origin); }
-							});
-							if(Plan!=="plain" && !Navigation.Applications.length)
-							{
-								reader_verdict(Card,WorkUser,(Goal,Given)=>{ if(Active()) { this.Owner.open_check(Goal,Given); } });
-							}
 							const Refs=AnswerRefs;
 							bind_math_navigation(Body,OriginalText,WorkUser,Refs,(Route,Index,Trigger)=>{
 								if(Active()) { this.LinkPreview.trail(Route,Index,Trigger); }
